@@ -118,7 +118,7 @@ BusyOutput(const std::string &label)
     o.label = label;
     o.source = WireRef(0);
     o.rigInput = 7;
-    o.hostKind = 3;
+    o.hostKind = 7; // vec3f
     o.targetKind = TargetKind::IkGoal;
     o.space = Space::World;
     o.weight = SlotRef(1);
@@ -135,7 +135,7 @@ BusyOutput(const std::string &label)
     o.mode = LocomotionMode::Learned;
     o.move = SlotRef(2);
     o.rootInput = 4;
-    o.rootHostKind = 2;
+    o.rootHostKind = 6; // vec3d
     o.maxSpeed = 3.5f;
     o.maxAccel = 20.25f;
     o.turnRate = 90.5f;
@@ -345,6 +345,8 @@ BuildRichProgram()
         o = BusyOutput("additive");
         o.kind = OutputKind::LayerDrive;
         o.source = Ref();
+        o.rigInput = 8;
+        o.hostKind = 1; // float
         p.outputs.push_back(o); // 1
         o = BusyOutput("footstep");
         o.kind = OutputKind::Event;
@@ -357,6 +359,7 @@ BuildRichProgram()
         o.label = "head";
         o.source = ConstRef(Value::Quatf(0, 0.7071f, 0, 0.7071f));
         o.rigInput = 1;
+        o.hostKind = 4; // matrix4d
         o.targetKind = TargetKind::MoverInput;
         o.space = Space::Parent;
         o.weight = ConstRef(Value::Float(0.5f));

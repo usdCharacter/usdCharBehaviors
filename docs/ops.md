@@ -77,13 +77,13 @@ Reading the table:
 | `delay.float` | 1 | `a`: float = 0 | `result`: float | 1 | `a` of the previous tick; 0 on the first tick. Breaks cycles |
 | `random.uniform` | 1 | `min`: float = 0<br>`max`: float = 1 | `result`: float | 0 | uniform between `min` and `max`, a new value every tick; a pure function of seed, tick and node |
 | `random.chance` | 1 | `probability`: float = 0 | `result`: bool | 0 | true with the given probability, drawn anew every tick; a pure function of seed, tick and node |
-| `fresh.bool` | 1 | `value`: bool = false<br>`maxAge`: float = 0 | `result`: bool | 0 | true when the slot feeding `value` was written at most `maxAge` seconds ago; a wire or constant is always fresh |
+| `fresh.bool` | 1 | `value`: bool = false<br>`maxAge`: float = 0 | `result`: bool | 0 | true when the slot feeding `value` was written at most `maxAge` seconds ago; false for a slot never written; a wire or constant is always fresh |
 | `confident.bool` | 1 | `value`: bool = false<br>`min`: float = 0 | `result`: bool | 0 | true when the confidence of the slot feeding `value` is at least `min`; a wire or constant has confidence 1 |
-| `fresh.float` | 1 | `value`: float = 0<br>`maxAge`: float = 0 | `result`: bool | 0 | true when the slot feeding `value` was written at most `maxAge` seconds ago; a wire or constant is always fresh |
+| `fresh.float` | 1 | `value`: float = 0<br>`maxAge`: float = 0 | `result`: bool | 0 | true when the slot feeding `value` was written at most `maxAge` seconds ago; false for a slot never written; a wire or constant is always fresh |
 | `confident.float` | 1 | `value`: float = 0<br>`min`: float = 0 | `result`: bool | 0 | true when the confidence of the slot feeding `value` is at least `min`; a wire or constant has confidence 1 |
-| `fresh.float2` | 1 | `value`: float2 = (0, 0)<br>`maxAge`: float = 0 | `result`: bool | 0 | true when the slot feeding `value` was written at most `maxAge` seconds ago; a wire or constant is always fresh |
+| `fresh.float2` | 1 | `value`: float2 = (0, 0)<br>`maxAge`: float = 0 | `result`: bool | 0 | true when the slot feeding `value` was written at most `maxAge` seconds ago; false for a slot never written; a wire or constant is always fresh |
 | `confident.float2` | 1 | `value`: float2 = (0, 0)<br>`min`: float = 0 | `result`: bool | 0 | true when the confidence of the slot feeding `value` is at least `min`; a wire or constant has confidence 1 |
-| `fresh.float3` | 1 | `value`: float3 = (0, 0, 0)<br>`maxAge`: float = 0 | `result`: bool | 0 | true when the slot feeding `value` was written at most `maxAge` seconds ago; a wire or constant is always fresh |
+| `fresh.float3` | 1 | `value`: float3 = (0, 0, 0)<br>`maxAge`: float = 0 | `result`: bool | 0 | true when the slot feeding `value` was written at most `maxAge` seconds ago; false for a slot never written; a wire or constant is always fresh |
 | `confident.float3` | 1 | `value`: float3 = (0, 0, 0)<br>`min`: float = 0 | `result`: bool | 0 | true when the confidence of the slot feeding `value` is at least `min`; a wire or constant has confidence 1 |
 
 <!-- END GENERATED OP TABLE -->
@@ -95,7 +95,11 @@ Notes that apply to several ops:
   (`type-mismatch`).
 - `fresh.*` and `confident.*` read the metadata of the **slot** feeding
   their `value` input (see "Run the op list" in [tick.md](tick.md)). The
-  value itself is ignored.
+  value itself is ignored. A slot that was never written is infinitely old:
+  `fresh.*` is false for it whatever `maxAge` is, an infinite one included,
+  and its confidence is the default 1. A channel slot is written on every
+  tick (with the channel's default when nobody pushed), so it is always
+  fresh; staleness is something tap and sensor slots show.
 - `random.*` draw from `RandomUnit(seed, tick, node, stream)`, a
   counter-based generator: the result depends only on the instance seed, the
   tick number and the node's index in the program, so it is the same after a
@@ -115,7 +119,9 @@ void Kernel(const brain::OpContext &ctx, const brain::Value *in, brain::Value *o
 `outputCount` values, which the kernel must fill with the declared types.
 `ctx` carries the tick length `dt`, the instance `seed`, the `tick` number,
 the op's `node` index, its `state` words, and per input the age (in ticks)
-and confidence of the slot behind it.
+and confidence of the slot behind it. The age of a slot that was never
+written is `UINT64_MAX`; a kernel that turns ages into seconds must treat
+that value as "never", as `fresh.*` does.
 
 The determinism contract binds every kernel:
 
@@ -224,7 +230,13 @@ model.
 ### Versions
 
 `OpInfo::version` starts at 1. Raise it when an op's behaviour, inputs,
-outputs or state layout change. A node records the version it was compiled
-for, and an instance is created only when that equals the registered
-version, so a brain compiled before the change is refused until it is
-recompiled. There is no per-op upgrader.
+outputs or state layout change. There is no per-op upgrader yet, so only
+the registered version is usable anywhere:
+
+- the compiler refuses a node authored for any other version with
+  `unknown-op`. For an older one the message says which version the node
+  was authored for, which one the registry has, and that op upgrades are
+  not supported yet; a newer one, or version 0, is reported as before;
+- a program records the version of each op, and `Brain::Create` creates an
+  instance only when it equals the registered version, so a `.brainexec`
+  compiled before the change is refused until it is recompiled.

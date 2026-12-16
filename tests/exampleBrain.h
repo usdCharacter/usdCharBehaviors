@@ -5,8 +5,8 @@
 /// worked example, a player character that jumps and lands. Header-only.
 
 #include "brainBinary/binary.h"
+#include "brainBinary/hostKinds.h"
 #include "brainCompile/compile.h"
-#include "brainCompile/hostKinds.h"
 
 #include <cstdint>
 #include <cstdio>

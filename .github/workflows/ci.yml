@@ -1,6 +1,7 @@
 # usdBrain CI: the USD-free band on Linux (GCC, Clang) and Windows (MSVC)
 # without rigExec, one Linux build against a pinned usdRig with brainRig,
-# a sanitizer run, and the textual checks of bin/lint.
+# a run against the checked standard library, a sanitizer run, and the
+# textual checks of bin/lint.
 #
 # No job needs OpenUSD: this pass of usdBrain is the USD-free band only, and
 # usdRig is built in its USD-free configuration.
@@ -168,3 +169,23 @@ jobs:
       # do themselves; its CMakeLists leaves it out of a sanitized build.
       - name: Configure, build and test with sanitizers
         run: bin/build.sh --build-dir build-sanitize --build-type RelWithDebInfo --sanitize address,undefined
+
+  # Any build type but Release and MinSizeRel compiles the repository's
+  # own targets with _GLIBCXX_ASSERTIONS (cmake/brainFlags.cmake), so a bad
+  # vector index or an element taken from an empty vector aborts the test
+  # that did it. Unlike the sanitizer job, this one runs every test.
+  checked:
+    name: linux gcc checked standard library
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure, build and test with library assertions
+        run: bin/build.sh --build-dir build-checked --build-type RelWithDebInfo

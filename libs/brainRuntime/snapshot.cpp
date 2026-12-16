@@ -4,13 +4,15 @@
 #include <cstring>
 
 /// Snapshot layout (all little-endian, written field by field):
-///   u32 magic, u32 layout version, u64 program shape hash,
+///   u32 magic, u32 layout version, u64 program hash,
 ///   the fields of detail::State in declaration order,
 ///   u64 FNV-1a of every byte before it.
-/// The shape hash covers the table sizes, opStateWords, the tick rate,
-/// the instance seed, slot types, output kinds and rig targets, so bytes
-/// from another program or seed are refused; the trailing hash refuses
-/// truncated or damaged bytes. The recording buffer, the recording flag
+/// The program hash covers the table sizes, opStateWords, the tick rate,
+/// the instance seed, slot types, output kinds, rig targets, and the
+/// FNV-1a 64 of the program's .brainexec bytes (its whole content, labels
+/// included), so bytes from another program or seed are refused even when
+/// the tables have the same shape; the trailing hash refuses truncated or
+/// damaged bytes. Layout version 2 added the content hash. The recording buffer, the recording flag
 /// and upstream links are not instance state and are not in a snapshot.
 
 namespace brain {
@@ -20,7 +22,7 @@ using namespace detail;
 namespace {
 
 constexpr uint32_t kMagic = 0x4e535242u; // "BRSN"
-constexpr uint32_t kLayoutVersion = 1;
+constexpr uint32_t kLayoutVersion = 2;
 constexpr uint64_t kFnvBasis = 0xcbf29ce484222325ull;
 constexpr uint64_t kFnvPrime = 0x100000001b3ull;
 
@@ -162,6 +164,13 @@ ReadTarget(Reader &r, TargetState &t)
     t.pending = r.Flag();
     t.pendingHeld = r.Flag();
     t.pendingValue = r.Val();
+    // Every value the input may be sent must fit its kind.
+    if ((t.hasLast && !CanWriteHostKind(t.last.type, t.hostKind)) ||
+        (t.dragMode != kDragNone &&
+         !CanWriteHostKind(t.dragValue.type, t.hostKind)) ||
+        (t.pending && t.pendingHeld &&
+         !CanWriteHostKind(t.pendingValue.type, t.hostKind)))
+        r.ok = false;
 }
 
 void
@@ -332,7 +341,8 @@ Brain::Impl::Restore(const uint8_t *in, size_t size)
         st.fired.push_back(t);
     }
     st.outputs.resize(p.outputs.size());
-    for (OutputState &os : st.outputs) {
+    for (size_t o = 0; o < p.outputs.size(); ++o) {
+        OutputState &os = st.outputs[o];
         os.smoothOn = r.Flag();
         for (int k = 0; k < 4; ++k)
             os.smoothValue[k] = r.F32();
@@ -347,6 +357,11 @@ Brain::Impl::Restore(const uint8_t *in, size_t size)
             os.velocity[k] = r.F32();
         os.prevTrigger = r.Flag();
         os.lastFire = r.U64();
+        // A binding's last value is of its source's type.
+        if (os.hasLast &&
+            (p.outputs[o].kind != OutputKind::RigBinding ||
+             os.lastValue.type != Resolve(p.outputs[o].source).type))
+            r.ok = false;
     }
     st.targets.resize(state.targets.size());
     for (size_t t = 0; t < st.targets.size(); ++t) {

@@ -26,6 +26,14 @@ static_assert(int(BRAIN_QUATF) == int(brain::ValueType::Quatf), "value types");
 static_assert(int(BRAIN_EVENT) == int(brain::ValueType::Event), "value types");
 static_assert(brain::kValueTypeCount == 7, "brain_value_type lists every type");
 static_assert(BRAIN_NONE == brain::kNone, "BRAIN_NONE is brain::kNone");
+static_assert(int(BRAIN_OUTPUT_RIG_BINDING) == int(brain::OutputKind::RigBinding),
+              "output kinds");
+static_assert(int(BRAIN_OUTPUT_LAYER_DRIVE) == int(brain::OutputKind::LayerDrive),
+              "output kinds");
+static_assert(int(BRAIN_OUTPUT_EVENT) == int(brain::OutputKind::Event),
+              "output kinds");
+static_assert(int(BRAIN_OUTPUT_LOCOMOTION) == int(brain::OutputKind::Locomotion),
+              "output kinds");
 
 struct brain_program {
     std::shared_ptr<const brain::Program> program;
@@ -521,6 +529,14 @@ brain_program_find_source(const brain_program *program, const char *label)
     }
 }
 
+const char *
+brain_program_source_label(const brain_program *program, uint32_t source)
+{
+    const brain::Program *p = Get(program);
+    return p && source < p->sources.size() ? p->sources[source].label.c_str()
+                                           : nullptr;
+}
+
 uint32_t
 brain_program_tap_count(const brain_program *program)
 {
@@ -533,6 +549,20 @@ brain_program_tap_rig_output(const brain_program *program, uint32_t tap)
 {
     const brain::Program *p = Get(program);
     return p && tap < p->taps.size() ? p->taps[tap].rigOpOutput : BRAIN_NONE;
+}
+
+uint32_t
+brain_program_tap_slot(const brain_program *program, uint32_t tap)
+{
+    const brain::Program *p = Get(program);
+    return p && tap < p->taps.size() ? p->taps[tap].slot : BRAIN_NONE;
+}
+
+const char *
+brain_program_tap_label(const brain_program *program, uint32_t tap)
+{
+    const brain::Program *p = Get(program);
+    return p && tap < p->taps.size() ? p->taps[tap].label.c_str() : nullptr;
 }
 
 uint32_t
@@ -549,6 +579,14 @@ brain_program_output_label(const brain_program *program, uint32_t output)
     const brain::Program *p = Get(program);
     return p && output < p->outputs.size() ? p->outputs[output].label.c_str()
                                            : nullptr;
+}
+
+uint8_t
+brain_program_output_kind(const brain_program *program, uint32_t output)
+{
+    const brain::Program *p = Get(program);
+    return p && output < p->outputs.size() ? uint8_t(p->outputs[output].kind)
+                                           : uint8_t(0xff);
 }
 
 uint32_t
@@ -576,9 +614,53 @@ brain_program_find_slot(const brain_program *program, const char *label)
     }
 }
 
-/* The instance shares ownership of the program's tables, so freeing the
- * brain_program first is harmless here; the header still asks hosts to
- * keep it. */
+uint8_t
+brain_program_slot_type(const brain_program *program, uint32_t slot)
+{
+    const brain::Program *p = Get(program);
+    return p && slot < p->slots.size() ? uint8_t(p->slots[slot].type)
+                                       : uint8_t(0xff);
+}
+
+const char *
+brain_program_slot_label(const brain_program *program, uint32_t slot)
+{
+    const brain::Program *p = Get(program);
+    return p && slot < p->slots.size() ? p->slots[slot].label.c_str() : nullptr;
+}
+
+uint32_t
+brain_program_machine_count(const brain_program *program)
+{
+    const brain::Program *p = Get(program);
+    return p ? Count(p->machines.size()) : 0;
+}
+
+const char *
+brain_program_machine_label(const brain_program *program, uint32_t machine)
+{
+    const brain::Program *p = Get(program);
+    return p && machine < p->machines.size() ? p->machines[machine].label.c_str()
+                                             : nullptr;
+}
+
+uint32_t
+brain_program_state_count(const brain_program *program)
+{
+    const brain::Program *p = Get(program);
+    return p ? Count(p->states.size()) : 0;
+}
+
+const char *
+brain_program_state_label(const brain_program *program, uint32_t state)
+{
+    const brain::Program *p = Get(program);
+    return p && state < p->states.size() ? p->states[state].label.c_str()
+                                         : nullptr;
+}
+
+/* The instance shares ownership of the program's tables: the
+ * brain_program handle may be freed first. */
 brain_instance *
 brain_create(const brain_program *program, const brain_host *host,
              uint64_t seed, char **error)

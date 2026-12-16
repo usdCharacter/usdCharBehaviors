@@ -29,8 +29,14 @@ bool ReadProgram(const uint8_t *bytes, size_t size, Program *program,
 bool PeekFormatVersion(const uint8_t *bytes, size_t size, uint32_t *version);
 
 /// Checks every cross-reference of \p program (slot, wire, state, output,
-/// op name indices, types of refs where the tables give them). ReadProgram
-/// runs it; brainCompile runs it on what it produced.
+/// op name indices, types of refs where the tables give them) and what
+/// the rig writes need: a RigBinding's source type can be written to its
+/// host kind (hostKinds.h), a LayerDrive targets a double or float input,
+/// a Locomotion root input is vec3d, vec3f or matrix4d, and the outputs
+/// sharing one rig host input are of one output kind, agree on its host
+/// kind and, for RigBindings, have sources of one value type. ReadProgram
+/// runs it, brainCompile runs it on what it produced, and Brain::Create
+/// runs it on what it is given.
 bool ValidateProgram(const Program &program, std::string *error);
 
 /// Refuses a program pinned to another rig or another rigExec. \p table

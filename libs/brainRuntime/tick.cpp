@@ -66,6 +66,29 @@ Merge(MergeRule rule, Value &acc, const Value &v)
 
 } // namespace
 
+/// One writer's value for \p slot. The first writer of a tick assigns
+/// the value and its meta; a later writer of the same tick combines by
+/// the slot's merge rule, keeps the smaller confidence, and leaves the
+/// source only when both writers name the same one.
+void
+Brain::Impl::WriteSlot(uint32_t slot, const Value &value, float confidence,
+                       uint32_t source)
+{
+    SlotMeta &meta = state.meta[slot];
+    if (meta.tick != state.tick) {
+        state.slots[slot] = value;
+        meta.tick = state.tick;
+        meta.confidence = confidence;
+        meta.source = source;
+        return;
+    }
+    Merge(program->slots[slot].merge, state.slots[slot], value);
+    if (confidence < meta.confidence)
+        meta.confidence = confidence;
+    if (meta.source != source)
+        meta.source = kNone;
+}
+
 void
 Brain::Impl::Tick()
 {
@@ -85,9 +108,10 @@ Brain::Impl::Tick()
 }
 
 /// Step 1. A channel slot is written on every tick, by the arbitration
-/// winner or by the default, so its meta tick is always the current tick.
-/// Drag pushes are sampled here too, so the held flag of step 5 and the
-/// overrides of step 6 see the same sample.
+/// winner or by the default, so its meta tick is always the current tick
+/// and the channel is the slot's first writer of the tick even when
+/// nobody pushed. Drag pushes are sampled here too, so the held flag of
+/// step 5 and the overrides of step 6 see the same sample.
 void
 Brain::Impl::SampleInputs()
 {
@@ -115,8 +139,9 @@ Brain::Impl::SampleInputs()
         const ChannelDef &ch = p.channels[c];
         if (ch.direction != ChannelDirection::In)
             continue;
-        uint8_t *set = &st.pushSet[c * sourceCount];
-        Value *pushed = &st.pushValue[c * sourceCount];
+        // With no sources both tables are empty and the offset is 0.
+        uint8_t *set = st.pushSet.data() + c * sourceCount;
+        Value *pushed = st.pushValue.data() + c * sourceCount;
         uint32_t top = kNone;
         for (size_t s = 0; s < sourceCount; ++s) {
             if (!set[s])
@@ -156,11 +181,7 @@ Brain::Impl::SampleInputs()
         }
         if (p.slots[ch.slot].type == ValueType::Bool && ch.type == ValueType::Event)
             v = Value::Bool(v.i != 0);
-        st.slots[ch.slot] = v;
-        SlotMeta &meta = st.meta[ch.slot];
-        meta.tick = st.tick;
-        meta.confidence = 1;
-        meta.source = top;
+        WriteSlot(ch.slot, v, 1, top);
         for (size_t s = 0; s < sourceCount; ++s) {
             set[s] = 0;
             pushed[s] = Value();
@@ -195,7 +216,8 @@ Brain::Impl::SampleInputs()
         sample(t);
 }
 
-/// Step 2. A tap nobody fed keeps its slot and meta, so its age grows.
+/// Step 2, taps in tap order, then sensors in sensor order. A tap nobody
+/// fed keeps its slot and meta, so its age grows.
 void
 Brain::Impl::ReadTapsAndSensors()
 {
@@ -206,23 +228,14 @@ Brain::Impl::ReadTapsAndSensors()
         if (!ts.fed)
             continue;
         const TapDef &td = p.taps[t];
-        st.slots[td.slot] = ts.acc;
-        SlotMeta &meta = st.meta[td.slot];
-        meta.tick = st.tick;
-        meta.confidence = td.confidence;
-        meta.source = kNone;
+        WriteSlot(td.slot, ts.acc, td.confidence, kNone);
         ts = TapState();
     }
     for (size_t s = 0; s < p.sensors.size(); ++s) {
         SensorState &ss = st.sensors[s];
         if (!ss.hasAnswer)
             continue;
-        const uint32_t slot = p.sensors[s].resultSlot;
-        st.slots[slot] = ss.answer;
-        SlotMeta &meta = st.meta[slot];
-        meta.tick = st.tick;
-        meta.confidence = ss.confidence;
-        meta.source = kNone;
+        WriteSlot(p.sensors[s].resultSlot, ss.answer, ss.confidence, kNone);
         ss.hasAnswer = false;
         ss.answer = Value();
         ss.confidence = 1;
@@ -278,8 +291,9 @@ Brain::Impl::RunOps()
             const Ref &r = op.inputs[k];
             in[k] = Resolve(r);
             if (r.kind == RefKind::Slot) {
-                // A slot never written has meta tick 0: its age is the tick.
-                age[k] = st.tick - st.meta[r.index].tick;
+                // A slot never written has meta tick 0 and is infinitely old.
+                const uint64_t written = st.meta[r.index].tick;
+                age[k] = written ? st.tick - written : UINT64_MAX;
                 confidence[k] = st.meta[r.index].confidence;
             }
         }
@@ -460,27 +474,16 @@ Brain::Impl::StepMachines()
     }
 }
 
-/// Step 5.
+/// Step 5. Slot writes land in table order, each through WriteSlot, so
+/// they merge with one another and with what steps 1 and 2 wrote on this
+/// tick; the manip held flag is the tick's last writer.
 void
 Brain::Impl::CommitSlots()
 {
     const Program &p = *program;
     State &st = state;
-    for (size_t w = 0; w < p.slotWrites.size(); ++w) {
-        const uint32_t slot = p.slotWrites[w].slot;
-        if (!slotWritten[slot]) {
-            slotWritten[slot] = 1;
-            st.slots[slot] = pendingWrites[w];
-        } else {
-            Merge(p.slots[slot].merge, st.slots[slot], pendingWrites[w]);
-        }
-        SlotMeta &meta = st.meta[slot];
-        meta.tick = st.tick;
-        meta.confidence = 1;
-        meta.source = kNone;
-    }
-    for (const SlotWriteDef &w : p.slotWrites)
-        slotWritten[w.slot] = 0;
+    for (size_t w = 0; w < p.slotWrites.size(); ++w)
+        WriteSlot(p.slotWrites[w].slot, pendingWrites[w], 1, kNone);
 
     if (p.manipHeldSlot != kNone) {
         bool held = false;
@@ -488,11 +491,7 @@ Brain::Impl::CommitSlots()
             held |= t.dragMode == kDragHeld;
         for (const TargetState &t : st.extraTargets)
             held |= t.dragMode == kDragHeld;
-        st.slots[p.manipHeldSlot] = Value::Bool(held);
-        SlotMeta &meta = st.meta[p.manipHeldSlot];
-        meta.tick = st.tick;
-        meta.confidence = 1;
-        meta.source = kNone;
+        WriteSlot(p.manipHeldSlot, Value::Bool(held), 1, kNone);
     }
 }
 

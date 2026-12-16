@@ -2,7 +2,8 @@
 
 #include "testUtil.h"
 
-#include "brainCompile/hostKinds.h"
+#include "brainBinary/hostKinds.h"
+#include "brainOps/ops.h"
 
 #include <cmath>
 #include <limits>
@@ -100,6 +101,45 @@ TestOps()
         EXPECT_ERROR(b.d, "unknown-op", "'Future'", "version 0");
         b.d.nodes[n].opVersion = 1;
         EXPECT_OK(b.d, nullptr);
+    }
+    { // only the registered version compiles: there is no op upgrader
+        OpInfo info;
+        info.name = "test.versioned";
+        info.version = 3;
+        info.inputCount = 1;
+        info.inputTypes[0] = ValueType::Bool;
+        info.inputDefaults[0] = Value::Bool(false);
+        info.inputNames[0] = "a";
+        info.outputCount = 1;
+        info.outputTypes[0] = ValueType::Bool;
+        info.outputNames[0] = "result";
+        info.kernel = [](const OpContext &, const Value *in, Value *out) {
+            out[0] = in[0];
+        };
+        CHECK(RegisterOp(info));
+        Base b;
+        const uint32_t n = b.Node("Old", "test.versioned", {DescRef::Slot(b.flag)});
+        for (uint16_t version : {uint16_t(1), uint16_t(2)}) {
+            b.d.nodes[n].opVersion = version;
+            const std::string authored =
+                "authored for version " + std::to_string(version);
+            EXPECT_ERROR(b.d, "unknown-op", "'Old'", "'test.versioned'",
+                         authored.c_str(), "registry has version 3",
+                         "op upgrades are not supported yet");
+        }
+        b.d.nodes[n].opVersion = 4;
+        EXPECT_ERROR(b.d, "unknown-op", "'Old'", "version 4",
+                     "registry holds version 3");
+        b.d.nodes[n].opVersion = 3;
+        Program p;
+        if (EXPECT_OK(b.d, &p))
+            CHECK_EQ(p.ops[0].opVersion, 3);
+        // A refused version is reported once; refs to the node add nothing.
+        b.d.nodes[n].opVersion = 2;
+        b.Node("User", "bool.not", {DescRef::Node(n)});
+        std::vector<Diagnostic> diags;
+        CHECK(!Compile(b.d, &p, &diags));
+        CHECK_EQ(Count(diags, kError), 1);
     }
     { // an unknown op is reported once; refs to it add nothing
         Base b;
@@ -516,6 +556,100 @@ TestOutputs()
         b.d.outputs[o].maxSpeed = -1;
         EXPECT_ERROR(b.d, "bad-value", "'Walk'", "max speed");
     }
+    { // a root input takes the velocity: vec3d, vec3f or matrix4d
+        for (LocomotionMode mode :
+             {LocomotionMode::RootMotion, LocomotionMode::Capsule,
+              LocomotionMode::Procedural, LocomotionMode::Learned}) {
+            Base b;
+            const uint32_t o = b.Locomotion("Walk", DescRef::Slot(b.pos));
+            b.d.outputs[o].mode = mode;
+            b.d.outputs[o].rootInput = 1;
+            for (uint8_t kind = 0; kind <= kHostKindCount; ++kind) {
+                b.d.outputs[o].rootHostKind = kind;
+                if (kind == kHostKindVec3d || kind == kHostKindVec3f ||
+                    kind == kHostKindMatrix4d)
+                    EXPECT_OK(b.d, nullptr);
+                else
+                    EXPECT_ERROR(b.d, "type-mismatch", "'Walk'", "root input",
+                                 HostKindName(kind),
+                                 "must be vec3d, vec3f or matrix4d");
+            }
+            // With no root input the kind is not looked at.
+            b.d.outputs[o].rootInput = kNone;
+            b.d.outputs[o].rootHostKind = kHostKindToken;
+            EXPECT_OK(b.d, nullptr);
+        }
+    }
+    { // outputs sharing a rig input: what stays legal
+        Base b;
+        b.RigBinding("A", DescRef::Slot(b.speed), 0, kHostKindDouble);
+        b.RigBinding("B", DescRef::Const(Value::Float(2)), 0, kHostKindDouble);
+        b.RigBinding("C", DescRef::Slot(b.speed), 0, kHostKindDouble);
+        b.LayerDrive("L1", 1, kHostKindFloat, 1);
+        b.LayerDrive("L2", 1, kHostKindFloat, 0.5);
+        std::vector<Diagnostic> diags;
+        CHECK(EXPECT_OK(b.d, nullptr, &diags));
+        CHECK(diags.empty());
+    }
+    { // ...agreeing on the input's kind
+        Base b;
+        b.RigBinding("Scalar", DescRef::Slot(b.speed), 0, kHostKindDouble);
+        b.RigBinding("Other", DescRef::Slot(b.pos), 1, kHostKindVec3d);
+        b.RigBinding("Narrow", DescRef::Slot(b.speed), 0, kHostKindFloat);
+        EXPECT_ERROR(b.d, "type-mismatch", "'Scalar'", "'Narrow'", "rig input 0",
+                     "double", "float");
+        Base l;
+        l.LayerDrive("L1", 1, kHostKindFloat, 1);
+        l.LayerDrive("L2", 1, kHostKindDouble, 1);
+        EXPECT_ERROR(l.d, "type-mismatch", "'L1'", "'L2'", "rig input 1");
+    }
+    { // ...and, for bindings, on the value type: they blend
+        Base b;
+        const uint32_t turn = b.Slot("turn", ValueType::Quatf);
+        b.SlotWrite(DescRef::Const(Value::Quatf(0, 0, 0, 1)), turn);
+        b.RigBinding("Move", DescRef::Slot(b.pos), 1, kHostKindMatrix4d);
+        b.RigBinding("Turn", DescRef::Slot(turn), 1, kHostKindMatrix4d);
+        EXPECT_ERROR(b.d, "type-mismatch", "'Move'", "'Turn'", "rig input 1",
+                     "float3", "quatf");
+    }
+    { // output kinds may not share an input
+        Base b;
+        b.RigBinding("Bind", DescRef::Slot(b.speed), 0, kHostKindDouble);
+        b.LayerDrive("Layer", 0, kHostKindDouble, 1);
+        EXPECT_ERROR(b.d, "shared-rig-input", "'Bind'", "'Layer'", "rig input 0",
+                     "a rig binding", "a layer drive");
+        Base r;
+        const uint32_t walk = r.Locomotion("Walk", DescRef::Slot(r.pos));
+        r.d.outputs[walk].rootInput = 1;
+        r.d.outputs[walk].rootHostKind = kHostKindVec3d;
+        r.RigBinding("Bind", DescRef::Slot(r.pos), 1, kHostKindVec3d);
+        EXPECT_ERROR(r.d, "shared-rig-input", "'Walk'", "'Bind'", "rig input 1",
+                     "a locomotion root", "a rig binding");
+        Base d;
+        const uint32_t root = d.Locomotion("Walk", DescRef::Slot(d.pos));
+        d.d.outputs[root].rootInput = 0;
+        d.d.outputs[root].rootHostKind = kHostKindVec3d;
+        d.LayerDrive("Layer", 0, kHostKindDouble, 1);
+        EXPECT_ERROR(d.d, "shared-rig-input", "'Walk'", "'Layer'");
+        // Every later output on the input is reported against the first.
+        b.LayerDrive("Layer2", 0, kHostKindDouble, 1);
+        std::vector<Diagnostic> diags;
+        Program p;
+        CHECK(!Compile(b.d, &p, &diags));
+        CHECK(Has(diags, kError, "shared-rig-input", {"'Bind'", "'Layer'"}));
+        CHECK(Has(diags, kError, "shared-rig-input", {"'Bind'", "'Layer2'"}));
+        CHECK_EQ(Count(diags, kError), 2);
+    }
+    { // an event's stray rigInput shares nothing
+        Base b;
+        b.RigBinding("Bind", DescRef::Slot(b.speed), 0, kHostKindDouble);
+        const uint32_t e = b.Event("Ping", DescRef::Slot(b.flag));
+        b.d.outputs[e].rigInput = 0;
+        b.d.outputs[e].rootInput = 0;
+        const uint32_t walk = b.Locomotion("Walk", DescRef::Slot(b.pos));
+        b.d.outputs[walk].rigInput = 0;
+        EXPECT_OK(b.d, nullptr);
+    }
     { // unknown kind
         Base b;
         OutputDesc o;
@@ -740,6 +874,68 @@ TestWarnings()
         diags.clear();
         CHECK(EXPECT_OK(c.d, &p, &diags));
         CHECK(diags.empty());
+    }
+    { // a top-level machine that is not the entry machine never runs
+        Base b;
+        const uint32_t spare = b.Machine("Spare");
+        b.State("Lonely", spare);
+        // A machine nested under a state of the entry machine does run.
+        const uint32_t nested = b.Machine("Nested", b.run);
+        b.State("Inner", nested);
+        std::vector<Diagnostic> diags;
+        Program p;
+        CHECK(EXPECT_OK(b.d, &p, &diags));
+        CHECK(Has(diags, kWarning, "unused-machine", {"'Spare'", "'Main'"}));
+        CHECK(!Has(diags, kWarning, "unused-machine", {"machine 'Nested' is"}));
+        CHECK(!Has(diags, kWarning, "unused-machine", {"machine 'Main' is"}));
+        CHECK_EQ(Count(diags, kWarning), 1);
+        CHECK_EQ(p.machines[spare].parentState, kNone);
+    }
+    { // fields the runtime stores and does not apply yet
+        Base b;
+        const uint32_t bind = b.RigBinding("Bind", DescRef::Slot(b.speed), 0,
+                                           kHostKindDouble);
+        const uint32_t walk = b.Locomotion("Walk", DescRef::Slot(b.pos));
+        std::vector<Diagnostic> diags;
+        Program p;
+        // The defaults (character space, capsule, deterministic) and world
+        // space say nothing.
+        CHECK(EXPECT_OK(b.d, &p, &diags));
+        CHECK(diags.empty());
+        b.d.outputs[bind].space = Space::World;
+        b.d.outputs[walk].mode = LocomotionMode::Procedural;
+        CHECK(EXPECT_OK(b.d, &p, &diags));
+        CHECK(diags.empty());
+
+        b.d.outputs[bind].space = Space::Parent;
+        CHECK(EXPECT_OK(b.d, &p, &diags));
+        CHECK(Has(diags, kWarning, "not-implemented", {"'Bind'", "parent space"}));
+        CHECK_EQ(Count(diags, kWarning), 1);
+        CHECK(p.outputs[bind].space == Space::Parent); // still stored
+        b.d.outputs[bind].space = Space::Character;
+
+        for (LocomotionMode mode :
+             {LocomotionMode::RootMotion, LocomotionMode::Learned}) {
+            b.d.outputs[walk].mode = mode;
+            CHECK(EXPECT_OK(b.d, &p, &diags));
+            CHECK(Has(diags, kWarning, "not-implemented",
+                      {"'Walk'", mode == LocomotionMode::Learned ? "Learned"
+                                                                 : "RootMotion",
+                       "moves nothing"}));
+            CHECK_EQ(Count(diags, kWarning), 1);
+            CHECK(p.outputs[walk].mode == mode);
+        }
+        b.d.outputs[walk].mode = LocomotionMode::Capsule;
+        b.d.outputs[walk].deterministic = false;
+        CHECK(EXPECT_OK(b.d, &p, &diags));
+        CHECK(Has(diags, kWarning, "not-implemented", {"'Walk'", "deterministic"}));
+        CHECK_EQ(Count(diags, kWarning), 1);
+        CHECK(!p.outputs[walk].deterministic);
+        // A failed compile reports errors only.
+        b.d.outputs[walk].maxSpeed = -1;
+        diags.clear();
+        CHECK(!Compile(b.d, &p, &diags));
+        CHECK_EQ(Count(diags, kWarning), 0);
     }
     { // prims without labels are named by index
         Builder b;

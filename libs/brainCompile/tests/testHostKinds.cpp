@@ -1,4 +1,6 @@
-// The value type to rig host kind table.
+// The value type to rig host kind table. The table lives in
+// brainBinary/hostKinds.h; this test reaches it through the forwarding
+// header at its former path, which must keep working.
 
 #include "testUtil.h"
 

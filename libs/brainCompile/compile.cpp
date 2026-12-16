@@ -1,7 +1,7 @@
 #include "brainCompile/compile.h"
 
 #include "brainBinary/binary.h"
-#include "brainCompile/hostKinds.h"
+#include "brainBinary/hostKinds.h"
 #include "brainOps/ops.h"
 
 #include <algorithm>
@@ -102,6 +102,9 @@ private:
     std::vector<std::vector<std::string>> slotWriters;
     std::vector<uint8_t> slotRead;
     std::vector<uint8_t> outputNamed;
+    /// Per output, for a RigBinding whose source resolved: its value type.
+    std::vector<uint8_t> bindingTyped;
+    std::vector<ValueType> bindingType;
     std::vector<uint8_t> transitionOk;
 
     void Error(const char *code, const std::string &message)
@@ -448,6 +451,16 @@ private:
                       "'; the registry holds version " +
                       std::to_string(op->version) +
                       (n.opVersion == 0 ? " and versions start at 1" : ""));
+                continue;
+            }
+            if (n.opVersion < op->version) {
+                // The runtime binds an op only at the registered version.
+                Error("unknown-op",
+                      NodeName(i) + " was authored for version " +
+                      std::to_string(n.opVersion) + " of op '" + n.op +
+                      "'; the registry has version " +
+                      std::to_string(op->version) +
+                      ", and op upgrades are not supported yet");
                 continue;
             }
             nodeOps[i] = op;
@@ -876,6 +889,8 @@ private:
     void Outputs()
     {
         p.outputs.resize(d.outputs.size());
+        bindingTyped.assign(d.outputs.size(), 0);
+        bindingType.assign(d.outputs.size(), ValueType::Float);
         for (size_t i = 0; i < d.outputs.size(); ++i) {
             const OutputDesc &o = d.outputs[i];
             OutputDef &def = p.outputs[i];
@@ -891,6 +906,8 @@ private:
                 def.rigInput = o.rigInput;
                 def.hostKind = o.hostKind;
                 RigInput(o.rigInput, owner, "rig input", false);
+                bindingTyped[i] = known && TypeOk(type);
+                bindingType[i] = type;
                 if (known && TypeOk(type) && !CanWriteHostKind(type, o.hostKind))
                     Error("type-mismatch",
                           "source of " + owner + " is " + ValueTypeName(type) +
@@ -954,6 +971,14 @@ private:
                 def.rootInput = o.rootInput;
                 def.rootHostKind = o.rootHostKind;
                 RigInput(o.rootInput, owner, "root input", true);
+                // The root takes the velocity, a Float3.
+                if (o.rootInput != kNone &&
+                    !CanWriteHostKind(ValueType::Float3, o.rootHostKind))
+                    Error("type-mismatch",
+                          owner + " names a root input of kind " +
+                          HostKindName(o.rootHostKind) + " (" +
+                          std::to_string(unsigned(o.rootHostKind)) +
+                          "); a root input must be vec3d, vec3f or matrix4d");
                 def.maxSpeed = Narrow(o.maxSpeed, owner, "max speed", false);
                 def.maxAccel = Narrow(o.maxAccel, owner, "max acceleration", false);
                 def.turnRate = Narrow(o.turnRate, owner, "turn rate", false);
@@ -962,6 +987,68 @@ private:
             default:
                 Error("bad-value", owner + " has an unknown kind (" +
                                    std::to_string(unsigned(uint8_t(o.kind))) + ")");
+            }
+        }
+        SharedRigInputs();
+    }
+
+    /// The outputs that write one rig host input must be of one output
+    /// kind and agree on the input's host kind, and RigBindings sharing an
+    /// input must have sources of one value type, or they could not blend.
+    /// Each output is compared with the first output on its input.
+    void SharedRigInputs()
+    {
+        static const char *const kinds[] = {"a rig binding", "a layer drive",
+                                            "an event", "a locomotion root"};
+        std::vector<std::pair<uint32_t, uint32_t>> firstUse; // rig input, output
+        for (size_t i = 0; i < d.outputs.size(); ++i) {
+            const OutputDesc &o = d.outputs[i];
+            uint32_t input = kNone;
+            uint8_t hostKind = o.hostKind;
+            if (o.kind == OutputKind::RigBinding || o.kind == OutputKind::LayerDrive) {
+                input = o.rigInput;
+            } else if (o.kind == OutputKind::Locomotion) {
+                input = o.rootInput;
+                hostKind = o.rootHostKind;
+            }
+            if (input == kNone)
+                continue;
+            auto it = std::find_if(firstUse.begin(), firstUse.end(),
+                                   [input](const std::pair<uint32_t, uint32_t> &u) {
+                                       return u.first == input;
+                                   });
+            if (it == firstUse.end()) {
+                firstUse.emplace_back(input, uint32_t(i));
+                continue;
+            }
+            const size_t f = it->second;
+            const OutputDesc &first = d.outputs[f];
+            const uint8_t firstKind = first.kind == OutputKind::Locomotion
+                                          ? first.rootHostKind
+                                          : first.hostKind;
+            const std::string both = OutputName(f) + " and " + OutputName(i) +
+                                     " both write rig input " +
+                                     std::to_string(input);
+            if (first.kind != o.kind) {
+                Error("shared-rig-input",
+                      both + ", one as " + kinds[uint8_t(first.kind)] +
+                      " and the other as " + kinds[uint8_t(o.kind)] +
+                      "; outputs of different kinds cannot share a rig input");
+            } else if (firstKind != hostKind) {
+                Error("type-mismatch",
+                      both + " but disagree on its kind: " +
+                      HostKindName(firstKind) + " (" +
+                      std::to_string(unsigned(firstKind)) + ") and " +
+                      HostKindName(hostKind) + " (" +
+                      std::to_string(unsigned(hostKind)) + ")");
+            } else if (o.kind == OutputKind::RigBinding && bindingTyped[f] &&
+                       bindingTyped[i] && bindingType[f] != bindingType[i]) {
+                Error("type-mismatch",
+                      both + " but their sources are " +
+                      ValueTypeName(bindingType[f]) + " and " +
+                      ValueTypeName(bindingType[i]) +
+                      "; bindings that share an input blend and need one "
+                      "value type");
             }
         }
     }
@@ -1141,6 +1228,41 @@ private:
                      StateName(s) + " of " + MachineName(d.states[s].machine) +
                      " is not an initial state and no transition or goal "
                      "enters it");
+
+        // Only the entry machine and the machines nested under its states
+        // run.
+        for (size_t m = 0; m < d.machines.size(); ++m)
+            if (d.machines[m].parentState == kNone && m != d.entryMachine)
+                Warn("unused-machine",
+                     MachineName(m) + " is top-level but is not the entry "
+                     "machine (" + MachineName(d.entryMachine) +
+                     "); it never runs and the outputs its states name stay "
+                     "off");
+
+        // Fields the runtime stores and does not apply yet. Space::Character
+        // is the default and is not reported: no space is converted.
+        for (size_t i = 0; i < d.outputs.size(); ++i) {
+            const OutputDesc &o = d.outputs[i];
+            if (o.kind == OutputKind::RigBinding && o.space == Space::Parent)
+                Warn("not-implemented",
+                     OutputName(i) + " asks for parent space; spaces are "
+                     "stored but not applied yet, and its value is written "
+                     "to the rig input as given");
+            if (o.kind != OutputKind::Locomotion)
+                continue;
+            if (o.mode == LocomotionMode::RootMotion ||
+                o.mode == LocomotionMode::Learned)
+                Warn("not-implemented",
+                     OutputName(i) + " uses locomotion mode " +
+                     (o.mode == LocomotionMode::RootMotion ? "RootMotion"
+                                                           : "Learned") +
+                     ", which computes a velocity and moves nothing yet");
+            if (!o.deterministic)
+                Warn("not-implemented",
+                     OutputName(i) + " sets deterministic to false; the "
+                     "flag is stored but not applied yet, and the output "
+                     "runs deterministically");
+        }
 
         if (d.sources.empty()) {
             std::string list;

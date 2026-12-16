@@ -1,5 +1,5 @@
 # Fails when the shared library LIBRARY exports a defined symbol that is
-# not part of the C API, or lacks a function HEADER declares.
+# not a function HEADER declares with BRAIN_C_API, or lacks one of those.
 #   cmake -DNM=<nm> -DLIBRARY=<libbrain_c.so> -DHEADER=<brain_c.h>
 #         -P checkSymbols.cmake
 cmake_minimum_required(VERSION 3.26)
@@ -59,25 +59,33 @@ if (_foreign)
         "${LIBRARY} exports ${_count} symbol(s) outside the C API:\n  ${_text}")
 endif()
 
-# Every function the header declares is exported.
-file(READ "${HEADER}" _header)
-string(REGEX MATCHALL "(brain_[a-z0-9_]+)[ \t\r\n]*\\(" _declared "${_header}")
+# Every function the header declares with BRAIN_C_API is exported.
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/brainCApiFunctions.cmake")
+brain_c_api_functions("${HEADER}" _declared)
+list(LENGTH _declared _declared_count)
 set(_missing)
-set(_declared_count 0)
-foreach(_declaration IN LISTS _declared)
-    string(REGEX REPLACE "[ \t\r\n]*\\($" "" _function "${_declaration}")
-    math(EXPR _declared_count "${_declared_count} + 1")
+foreach(_function IN LISTS _declared)
     if (NOT _function IN_LIST _exported)
         list(APPEND _missing "${_function}")
     endif()
 endforeach()
-if (_declared_count EQUAL 0)
-    message(FATAL_ERROR "found no function declarations in ${HEADER}")
-endif()
 if (_missing)
     list(JOIN _missing "\n  " _text)
     message(FATAL_ERROR
         "${LIBRARY} does not export function(s) ${HEADER} declares:\n  ${_text}")
+endif()
+
+# And nothing is exported under a brain_ name the header does not declare.
+set(_undeclared)
+foreach(_symbol IN LISTS _exported)
+    if (NOT _symbol IN_LIST _declared)
+        list(APPEND _undeclared "${_symbol}")
+    endif()
+endforeach()
+if (_undeclared)
+    list(JOIN _undeclared "\n  " _text)
+    message(FATAL_ERROR
+        "${LIBRARY} exports brain_* symbol(s) ${HEADER} does not declare:\n  ${_text}")
 endif()
 
 list(LENGTH _exported _count)

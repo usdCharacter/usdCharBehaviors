@@ -3,13 +3,6 @@
 // it. Every brain here goes BrainDesc -> Compile -> WriteProgram ->
 // ReadProgram before it runs, and every scripted run is repeated through
 // the C API and compared bit for bit.
-//
-// Where the libraries disagree with each other or with their headers,
-// the check sits in a KNOWN_ISSUE block: it states the correct behaviour
-// and the wrong behaviour seen today, and passes on the wrong one while
-// the block's flag is true. After the fix, set the flag to false; the
-// block then demands the correct behaviour. A flag left true after its
-// issue was fixed fails the test, so it cannot go stale.
 #include "cRunner.h"
 #include "e2eSupport.h"
 #include "exampleBrain.h"
@@ -19,6 +12,7 @@
 #include "brainOps/ops.h"
 
 #include <functional>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -26,51 +20,6 @@
 using namespace e2e;
 
 namespace {
-
-// KNOWN_ISSUE flags. True: the issue is present and the test expects
-// the wrong behaviour described at the block. Flip to false once fixed.
-const bool KNOWN_ISSUE_OP_VERSION_STAMP = true;
-const bool KNOWN_ISSUE_MERGE_TAPS = true;
-const bool KNOWN_ISSUE_MERGE_CHANNEL_AND_WRITE = true;
-const bool KNOWN_ISSUE_SHARED_RIG_INPUT_KINDS = true;
-const bool KNOWN_ISSUE_SHARED_RIG_INPUT_OUTPUT_KINDS = true;
-const bool KNOWN_ISSUE_LOCOMOTION_ROOT_KIND = true;
-const bool KNOWN_ISSUE_EVENT_OUT_CHANNEL_TYPE = true;
-const bool KNOWN_ISSUE_SNAPSHOT_FOREIGN_PROGRAM = true;
-// This one cannot be observed in-process: the wrong behaviour is an
-// abort. While true, the test skips the tick that would abort.
-const bool KNOWN_ISSUE_NO_SOURCES_TICK = true;
-
-/// One KNOWN_ISSUE check. With \p present, \p wrong must hold (and
-/// \p correct holding instead says the issue was fixed and the flag must
-/// be flipped); without, \p correct must hold.
-void
-KnownIssue(const char *name, bool present, bool correct, bool wrong,
-           const char *file, int line)
-{
-    if (!present) {
-        if (!correct) {
-            std::printf("FAIL %s:%d: %s: the correct behaviour does not hold\n",
-                        file, line, name);
-            ++Failures();
-        }
-        return;
-    }
-    if (wrong && !correct) {
-        std::printf("KNOWN_ISSUE %s: still present (%s:%d)\n", name, file, line);
-        return;
-    }
-    if (correct)
-        std::printf("FAIL %s:%d: %s now behaves correctly: set its "
-                    "KNOWN_ISSUE flag to false\n", file, line, name);
-    else
-        std::printf("FAIL %s:%d: %s shows neither the correct nor the known "
-                    "wrong behaviour\n", file, line, name);
-    ++Failures();
-}
-
-#define KNOWN_ISSUE(flag, correct, wrong) \
-    KnownIssue(#flag, flag, (correct), (wrong), __FILE__, __LINE__)
 
 struct Built {
     std::shared_ptr<const Program> program; // as read back from `bytes`
@@ -172,6 +121,13 @@ CheckCParity(const Built &built, uint64_t ticks, const FeedFn &feed,
         }
     }
     CHECK_MSG(c->log.lines == tail, "%s: host calls after the rollback", label);
+}
+
+/// Contains without the printed complaint, for searching several messages.
+bool
+Mentions(const std::string &text, const char *part)
+{
+    return text.find(part) != std::string::npos;
 }
 
 size_t
@@ -443,10 +399,9 @@ TestEveryOp()
                  "EveryOp");
 }
 
-/// The compiler accepts a node that asks for an older version of an op
-/// than the registry holds (compile.h refuses only a newer one), and it
-/// stamps the authored version into the program. The runtime binds an op
-/// only at exactly the registered version.
+/// The runtime binds an op only at exactly the registered version, and
+/// there is no op upgrader, so the compiler refuses every other version:
+/// whatever it accepts, Brain::Create binds.
 void
 TestOpVersion()
 {
@@ -498,25 +453,31 @@ TestOpVersion()
         CHECK(HasDiagnostic(diagnostics, Diagnostic::Severity::Error,
                             "unknown-op"));
     }
-    // An older version: whatever the compiler accepts, the runtime must
-    // run. Correct is either a compile error or a program that binds.
+    // An older version is a compile error too, and says why.
     {
         Program program;
         std::vector<Diagnostic> diagnostics;
-        const bool compiled = Compile(make(1), &program, &diagnostics);
+        CHECK(!Compile(make(1), &program, &diagnostics));
+        CHECK(HasDiagnostic(diagnostics, Diagnostic::Severity::Error,
+                            "unknown-op"));
+        bool explained = false;
+        for (const Diagnostic &d : diagnostics)
+            explained |= Mentions(d.message, "authored for version 1") &&
+                         Mentions(d.message, "registry has version 2") &&
+                         Mentions(d.message, "upgrades are not supported");
+        CHECK(explained);
+    }
+    // A program stamped with another version (from elsewhere) is refused
+    // by Create with both versions named.
+    {
+        Program program;
+        std::vector<Diagnostic> diagnostics;
+        CHECK(Compile(make(2), &program, &diagnostics));
+        program.ops[0].opVersion = 1;
         std::string error;
-        std::unique_ptr<Brain> brain;
-        if (compiled)
-            brain = Brain::Create(std::make_shared<const Program>(program),
-                                  nullptr, &error);
-        // KNOWN_ISSUE: the compiler accepts opVersion 1 and writes it into
-        // OpDef::opVersion; Brain::Create then refuses the program
-        // ("was compiled for 'e2e.passthrough' version 1, the registry
-        // has 2").
-        KNOWN_ISSUE(KNOWN_ISSUE_OP_VERSION_STAMP, !compiled || brain != nullptr,
-                    compiled && !brain &&
-                        error.find("version 1, the registry has 2") !=
-                            std::string::npos);
+        CHECK(!Brain::Create(std::make_shared<const Program>(program), nullptr,
+                             &error));
+        CHECK(Contains(error, "version 1, the registry has 2"));
     }
 }
 
@@ -631,7 +592,7 @@ TestNestedMachines(bool resetOnEnter)
 /// A second top-level machine is not the entry machine: the runtime
 /// never runs it (runtime.h: GetActiveState is kNone for a machine whose
 /// parent state is not active) and the outputs its states name stay off.
-/// The compiler accepts it without a diagnostic.
+/// The compiler says so with an "unused-machine" warning.
 void
 TestSecondTopLevelMachine()
 {
@@ -661,8 +622,11 @@ TestSecondTopLevelMachine()
     CHECK(runner->GetActiveState(second) == kNone);
     CHECK(HasLine(lines, SetDouble(0, 1.0)));
     CHECK(CountPrefix(lines, "set 1 ") == 0);
-    // Nothing tells the author that Second is dead.
-    CHECK(built.diagnostics.empty());
+    CHECK(built.diagnostics.size() == 1);
+    CHECK(HasDiagnostic(built.diagnostics, Diagnostic::Severity::Warning,
+                        "unused-machine"));
+    for (const Diagnostic &d : built.diagnostics)
+        CHECK(Mentions(d.message, "machine 'Second' is top-level"));
 }
 
 /// A brain with In channels and no source compiles with a "no-sources"
@@ -687,17 +651,6 @@ TestNoSources()
     if (!runner)
         return;
     CHECK(!runner->Push(channel, 0, Value::Float(1)));
-    // KNOWN_ISSUE: with no sources the per-channel push tables are
-    // empty, and SampleInputs (tick.cpp, `&st.pushSet[c * sourceCount]`
-    // and the line after it) indexes element 0 of an empty vector to
-    // take its address. That is undefined behaviour: UBSan reports it,
-    // and a checked standard library (libstdc++ with _GLIBCXX_ASSERTIONS,
-    // MSVC debug iterators) aborts the first Tick.
-    if (KNOWN_ISSUE_NO_SOURCES_TICK) {
-        std::printf("KNOWN_ISSUE KNOWN_ISSUE_NO_SOURCES_TICK: still assumed "
-                    "present, the tick is skipped (%s:%d)\n", __FILE__, __LINE__);
-        return;
-    }
     runner->Tick();
     CHECK(runner->GetSlot(value) == Value::Float(2.5f));
     CheckCParity(built, 6, [](Runner *, uint64_t) {}, "NoSources");
@@ -853,7 +806,8 @@ TestSensors()
         // fresh the age (0.05 s is three ticks).
         CHECK(brain.GetSlot(sure) == Value::Bool(lastConfidence >= 0.5f));
         CHECK(brain.GetSlot(recent) ==
-              Value::Bool(float(tick - lastSeenTick) * brain.GetDt() <= 0.05f));
+              Value::Bool(lastSeenTick != 0 &&
+                          float(tick - lastSeenTick) * brain.GetDt() <= 0.05f));
     }
     CHECK(CountPrefix(runner->log.lines, "event ") > 3);
     CHECK(CountPrefix(runner->log.lines, "set 0 kind 4 ") > 10);
@@ -911,8 +865,9 @@ TestSensors()
     brain_program_free(c);
 }
 
-/// A sensor answer of the wrong type, or of no type at all, is no
-/// answer: through the C++ Host and through the C callbacks alike.
+/// A sensor answer of the wrong type, of no type at all, or with a NaN or
+/// infinite component or confidence, is no answer: through the C++ Host
+/// and through the C callbacks alike.
 void
 TestSensorRefusals()
 {
@@ -930,6 +885,9 @@ TestSensorRefusals()
     };
     static Answer answer;
     static unsigned presetType;
+    static float answerY, answerConfidence;
+    answerY = 2;
+    answerConfidence = 0.5f;
     brain_host host;
     std::memset(&host, 0, sizeof(host));
     host.query_sensor = [](void *, uint32_t, brain_value *result,
@@ -938,11 +896,11 @@ TestSensorRefusals()
         presetType = result->type;
         result->type = answer.type;
         result->f[0] = 1;
-        result->f[1] = 2;
+        result->f[1] = answerY;
         result->f[2] = 3;
         result->f[3] = 4;
         result->i = 9;
-        *confidence = 0.5f;
+        *confidence = answerConfidence;
         return answer.result;
     };
     brain_program *program =
@@ -965,6 +923,17 @@ TestSensorRefusals()
         CHECK(presetType == BRAIN_FLOAT3);
         CHECK(slotAfter(BRAIN_FLOAT, 1) == zero);   // not the slot's type
         CHECK(slotAfter(200, 1) == zero);           // not a type
+        // Not finite, in a component or in the confidence.
+        const float inf = std::numeric_limits<float>::infinity();
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        for (float bad : {nan, inf, -inf}) {
+            answerY = bad;
+            CHECK(slotAfter(BRAIN_FLOAT3, 1) == zero);
+            answerY = 2;
+            answerConfidence = bad;
+            CHECK(slotAfter(BRAIN_FLOAT3, 1) == zero);
+            answerConfidence = 0.5f;
+        }
         // A good answer lands canonical: the stray i and f[3] are gone.
         CHECK(slotAfter(BRAIN_FLOAT3, 1) == Value::Float3(1, 2, 3));
     }
@@ -1053,15 +1022,19 @@ TestMergeRules()
                 CHECK(runner->Tap(left, Value::Bool(true)));
                 CHECK(runner->Tap(right, Value::Bool(false)));
                 runner->Tick();
-                // KNOWN_ISSUE: the compiler accepts the two taps because
-                // the slot declares a merge rule, but the runtime applies
-                // merge rules only among slot writes: taps are stored in
-                // tap order and the last one fed lands, so left = true,
-                // right = false reads false.
-                KNOWN_ISSUE(KNOWN_ISSUE_MERGE_TAPS,
-                            runner->GetSlot(grounded) == Value::Bool(true),
-                            runner->GetSlot(grounded) == Value::Bool(false));
+                CHECK(runner->GetSlot(grounded) == Value::Bool(true));
+                CHECK(runner->Tap(left, Value::Bool(false)));
+                CHECK(runner->Tap(right, Value::Bool(false)));
+                runner->Tick();
+                CHECK(runner->GetSlot(grounded) == Value::Bool(false));
             }
+            CheckCParity(built, 12,
+                         [&](Runner *r, uint64_t tick) {
+                             CHECK(r->Tap(left, Value::Bool(tick % 3 == 0)));
+                             if (tick % 4 != 0)
+                                 CHECK(r->Tap(right, Value::Bool(tick % 2 == 0)));
+                         },
+                         "MergeTaps");
         }
     }
 
@@ -1080,12 +1053,18 @@ TestMergeRules()
             if (runner) {
                 CHECK(runner->Push(ch, script, Value::Float(3)));
                 runner->Tick();
-                // KNOWN_ISSUE: as above; the slot write replaces what the
-                // channel wrote in the same tick instead of adding to it.
-                KNOWN_ISSUE(KNOWN_ISSUE_MERGE_CHANNEL_AND_WRITE,
-                            runner->GetSlot(total) == Value::Float(7),
-                            runner->GetSlot(total) == Value::Float(4));
+                CHECK(runner->GetSlot(total) == Value::Float(7));
+                // Unpushed, the channel still writes first, with its
+                // default 0; the write adds to that.
+                runner->Tick();
+                CHECK(runner->GetSlot(total) == Value::Float(4));
             }
+            CheckCParity(built, 10,
+                         [&](Runner *r, uint64_t tick) {
+                             if (tick % 2)
+                                 CHECK(r->Push(ch, script, Value::Float(float(tick))));
+                         },
+                         "MergeChannelAndWrite");
         }
     }
 }
@@ -1161,8 +1140,8 @@ TestEventRefs()
     }
     CheckCParity(built, 12, feed, "Events");
 
-    // Through the C API the Out channel is listed as an event; its
-    // value should then be an event too.
+    // Through the C API the Out channel is listed as an event, and its
+    // value is an event too, though its slot is a Bool.
     {
         brain_program *program =
             brain_load(built.bytes.data(), built.bytes.size(), nullptr);
@@ -1175,13 +1154,10 @@ TestEventRefs()
             brain_value v;
             CHECK(brain_get_out_channel(brain, chOut, &v) && v.i == 1);
             CHECK(!brain_get_out_channel(brain, chFire, &v));
-            // KNOWN_ISSUE: Brain::GetOutChannel returns the slot's value
-            // as stored, so an Event channel over a Bool slot (which the
-            // compiler and ValidateProgram allow) publishes a Bool. The
-            // upstream link converts it (tick.cpp SampleInputs); a host
-            // reading the channel gets a type other than the channel's.
-            KNOWN_ISSUE(KNOWN_ISSUE_EVENT_OUT_CHANNEL_TYPE,
-                        v.type == BRAIN_EVENT, v.type == BRAIN_BOOL);
+            CHECK(v.type == BRAIN_EVENT);
+            CHECK(FromC(v) == Value::Event(true));
+            brain_value slot;
+            CHECK(brain_get_slot(brain, out, &slot) && slot.type == BRAIN_BOOL);
         }
         brain_destroy(brain);
         brain_program_free(program);
@@ -1398,9 +1374,10 @@ TestUpstream()
 
 // --- outputs sharing a rig input -------------------------------------------------
 
-/// rig.cpp relies on the compiler for this ("the compiler keeps kinds
-/// from sharing an input", "the compiler refuses the pair"): outputs
-/// that write one rig host input must agree on its kind.
+/// Outputs that write one rig host input must be of one output kind,
+/// agree on the input's host kind and, for rig bindings, on the value
+/// type. The compiler refuses anything else, naming both outputs, and so
+/// do ValidateProgram and Brain::Create for a program from elsewhere.
 void
 TestSharedRigInput()
 {
@@ -1421,6 +1398,38 @@ TestSharedRigInput()
             }
         }
     }
+    // Several layer drives on one input stay legal: the largest is written.
+    {
+        DescBuilder b;
+        b.d.label = "SharedLayer";
+        b.d.rigInputCount = 1;
+        b.LayerDrive("Low", 0, kHostKindDouble, 0.25, 0);
+        b.LayerDrive("High", 0, kHostKindDouble, 0.75, 0);
+        Built built;
+        if (Build(b.d, &built)) {
+            auto runner = CppRunner::Create(built.program, 0);
+            CHECK(runner);
+            if (runner) {
+                runner->Tick();
+                CHECK(HasLine(runner->LastTickLines(), SetDouble(0, 0.75)));
+            }
+        }
+    }
+    // \p desc must fail to compile with an error of \p code that names
+    // both outputs.
+    const auto refused = [](const BrainDesc &desc, const char *code,
+                            const char *first, const char *second) {
+        Program program;
+        std::vector<Diagnostic> diagnostics;
+        CHECK_MSG(!Compile(desc, &program, &diagnostics), "'%s' compiles",
+                  desc.label.c_str());
+        bool named = false;
+        for (const Diagnostic &d : diagnostics)
+            named |= d.severity == Diagnostic::Severity::Error && d.code == code &&
+                     Mentions(d.message, first) && Mentions(d.message, second);
+        CHECK_MSG(named, "'%s': no '%s' error names %s and %s",
+                  desc.label.c_str(), code, first, second);
+    };
     // Two bindings that disagree on the input's kind: a double and a
     // vec3d cannot be one input.
     {
@@ -1430,28 +1439,19 @@ TestSharedRigInput()
         b.RigBinding("Scalar", DescRef::Const(Value::Float(2)), 0, kHostKindDouble);
         b.RigBinding("Vector", DescRef::Const(Value::Float3(1, 2, 3)), 0,
                      kHostKindVec3d);
-        Program program;
-        std::vector<Diagnostic> diagnostics;
-        const bool compiled = Compile(b.d, &program, &diagnostics);
-        bool dropped = false;
-        if (compiled) {
-            auto runner =
-                CppRunner::Create(std::make_shared<const Program>(program), 0);
-            CHECK(runner);
-            if (runner) {
-                runner->Tick();
-                const std::vector<std::string> lines = runner->LastTickLines();
-                // The first output's kind wins; the other binding is
-                // skipped without a word.
-                dropped = HasLine(lines, SetDouble(0, 2.0)) &&
-                          CountPrefix(lines, "set ") == 1;
-            }
-        }
-        // KNOWN_ISSUE: the compiler checks each output against its own
-        // hostKind only, so the pair compiles with no diagnostic and the
-        // runtime silently drops the second binding.
-        KNOWN_ISSUE(KNOWN_ISSUE_SHARED_RIG_INPUT_KINDS, !compiled,
-                    compiled && diagnostics.empty() && dropped);
+        refused(b.d, "type-mismatch", "'Scalar'", "'Vector'");
+    }
+    // Two bindings that agree on the kind but not on the value type: a
+    // translation and a rotation of one matrix could not blend.
+    {
+        DescBuilder b;
+        b.d.label = "SharedInputTypes";
+        b.d.rigInputCount = 1;
+        b.RigBinding("Move", DescRef::Const(Value::Float3(1, 2, 3)), 0,
+                     kHostKindMatrix4d);
+        b.RigBinding("Turn", DescRef::Const(Value::Quatf(0, 0, 0, 1)), 0,
+                     kHostKindMatrix4d);
+        refused(b.d, "type-mismatch", "'Move'", "'Turn'");
     }
     // A binding and a layer drive on one input: output kinds may not
     // share an input.
@@ -1462,32 +1462,72 @@ TestSharedRigInput()
         b.RigBinding("Binding", DescRef::Const(Value::Float(2)), 0,
                      kHostKindDouble);
         b.LayerDrive("Layer", 0, kHostKindDouble, 0.25, 0);
-        Program program;
-        std::vector<Diagnostic> diagnostics;
-        const bool compiled = Compile(b.d, &program, &diagnostics);
-        bool dropped = false;
-        if (compiled) {
-            auto runner =
-                CppRunner::Create(std::make_shared<const Program>(program), 0);
-            CHECK(runner);
-            if (runner) {
-                runner->Tick();
-                const std::vector<std::string> lines = runner->LastTickLines();
-                dropped = HasLine(lines, SetDouble(0, 2.0)) &&
-                          CountPrefix(lines, "set ") == 1;
-            }
+        refused(b.d, "shared-rig-input", "'Binding'", "'Layer'");
+    }
+    // A binding and a locomotion root on one input.
+    {
+        DescBuilder b;
+        b.d.label = "SharedInputRoot";
+        b.d.rigInputCount = 1;
+        b.RigBinding("Binding", DescRef::Const(Value::Float3(1, 2, 3)), 0,
+                     kHostKindVec3d);
+        const uint32_t root =
+            b.Locomotion("Root", DescRef::Const(Value::Float2(1, 0)));
+        b.d.outputs[root].mode = LocomotionMode::Procedural;
+        b.d.outputs[root].rootInput = 0;
+        b.d.outputs[root].rootHostKind = kHostKindVec3d;
+        refused(b.d, "shared-rig-input", "'Binding'", "'Root'");
+    }
+    // A program from elsewhere: a compiled one edited into each conflict
+    // is refused by ValidateProgram, by WriteProgram and by Create.
+    {
+        DescBuilder b;
+        b.d.label = "SharedInputForeign";
+        b.d.rigInputCount = 2;
+        b.RigBinding("A", DescRef::Const(Value::Float(2)), 0, kHostKindDouble);
+        b.RigBinding("B", DescRef::Const(Value::Float(4)), 1, kHostKindDouble);
+        Built built;
+        if (Build(b.d, &built)) {
+            const auto foreign = [&](void (*edit)(Program &), const char *want) {
+                Program changed = *built.program;
+                edit(changed);
+                std::string error;
+                CHECK(!ValidateProgram(changed, &error));
+                CHECK_MSG(Contains(error, want) && Contains(error, "'A'") &&
+                              Contains(error, "'B'"),
+                          "%s", error.c_str());
+                std::vector<uint8_t> bytes;
+                CHECK(!WriteProgram(changed, &bytes, nullptr));
+                error.clear();
+                CHECK(!Brain::Create(std::make_shared<const Program>(changed),
+                                     nullptr, &error));
+                CHECK_MSG(Contains(error, want), "%s", error.c_str());
+            };
+            foreign([](Program &p) {
+                        p.outputs[1].rigInput = 0;
+                        p.outputs[1].hostKind = kHostKindFloat;
+                    },
+                    "disagree on its kind");
+            foreign([](Program &p) {
+                        p.outputs[1].rigInput = 0;
+                        p.outputs[1].kind = OutputKind::LayerDrive;
+                    },
+                    "different output kinds");
+            foreign([](Program &p) {
+                        p.outputs[0].hostKind = kHostKindMatrix4d;
+                        p.outputs[0].source.constant = Value::Float3(1, 2, 3);
+                        p.outputs[1].rigInput = 0;
+                        p.outputs[1].hostKind = kHostKindMatrix4d;
+                        p.outputs[1].source.constant = Value::Quatf(0, 0, 0, 1);
+                    },
+                    "cannot blend");
         }
-        // KNOWN_ISSUE: this compiles with no diagnostic; in the runtime
-        // the binding wins (rig.cpp BrainValue) and the layer's weight
-        // never reaches the rig.
-        KNOWN_ISSUE(KNOWN_ISSUE_SHARED_RIG_INPUT_OUTPUT_KINDS, !compiled,
-                    compiled && diagnostics.empty() && dropped);
     }
 }
 
 /// A Procedural locomotion writes its velocity to the root input. The
 /// velocity is a Float3, so hostKinds.h allows a vec3d, vec3f or
-/// matrix4d root and nothing else.
+/// matrix4d root and nothing else; the compiler refuses any other kind.
 void
 TestLocomotionRoot()
 {
@@ -1525,18 +1565,73 @@ TestLocomotionRoot()
     run(kHostKindVec3f, &compiled, &sets);
     CHECK(compiled && sets == 1);
 
-    bool doubleCompiled = false, matrixCompiled = false;
-    size_t doubleSets = 0, matrixSets = 0;
-    run(kHostKindDouble, &doubleCompiled, &doubleSets);
-    run(kHostKindMatrix4d, &matrixCompiled, &matrixSets);
-    // KNOWN_ISSUE: the compiler never looks at rootHostKind, so a double
-    // root compiles; the runtime (runtime.cpp Build) takes only vec3d
-    // and vec3f roots and silently writes nothing for any other kind,
-    // the matrix4d that hostKinds.h allows included.
-    KNOWN_ISSUE(KNOWN_ISSUE_LOCOMOTION_ROOT_KIND,
-                !doubleCompiled && matrixCompiled && matrixSets == 1,
-                doubleCompiled && doubleSets == 0 && matrixCompiled &&
-                    matrixSets == 0);
+    // A matrix4d root takes it as a translation.
+    run(kHostKindMatrix4d, &compiled, &sets);
+    CHECK(compiled && sets == 1);
+    // Anything else cannot take a velocity.
+    for (uint8_t kind : {kHostKindDouble, kHostKindFloat, kHostKindBool,
+                         kHostKindInt, kHostKindToken, kHostKindVec3i,
+                         kHostKindVec3dArray, uint8_t(200)}) {
+        run(kind, &compiled, &sets);
+        CHECK_MSG(!compiled, "root kind %u compiles", unsigned(kind));
+    }
+    // The refusal is a type mismatch naming the output, in every mode.
+    for (LocomotionMode mode : {LocomotionMode::Procedural, LocomotionMode::Capsule,
+                                LocomotionMode::RootMotion, LocomotionMode::Learned}) {
+        DescBuilder b;
+        b.d.rigInputCount = 2;
+        const uint32_t root =
+            b.Locomotion("Root", DescRef::Const(Value::Float2(1, 0)));
+        b.d.outputs[root].mode = mode;
+        b.d.outputs[root].rootInput = 1;
+        b.d.outputs[root].rootHostKind = kHostKindDouble;
+        Program program;
+        std::vector<Diagnostic> diagnostics;
+        CHECK(!Compile(b.d, &program, &diagnostics));
+        bool named = false;
+        for (const Diagnostic &d : diagnostics)
+            named |= d.code == "type-mismatch" && Mentions(d.message, "'Root'") &&
+                     Mentions(d.message, "vec3d, vec3f or matrix4d");
+        CHECK(named);
+    }
+    // The matrix root through the file and the C API: the velocity sits
+    // in the translation row.
+    {
+        DescBuilder b;
+        b.d.label = "ProceduralMatrixRoot";
+        b.d.rigInputCount = 2;
+        const uint32_t script = b.Source("Script", SourceKind::Script, 0);
+        const uint32_t move = b.Slot("move", ValueType::Float2);
+        const uint32_t chMove = b.Channel("Move", ValueType::Float2, move);
+        const uint32_t root = b.Locomotion("Root", DescRef::Slot(move));
+        b.d.outputs[root].mode = LocomotionMode::Procedural;
+        b.d.outputs[root].rootInput = 1;
+        b.d.outputs[root].rootHostKind = kHostKindMatrix4d;
+        b.d.outputs[root].maxSpeed = 2;
+        b.d.outputs[root].maxAccel = 1000;
+        Built built;
+        if (Build(b.d, &built)) {
+            auto runner = CppRunner::Create(built.program, 0);
+            CHECK(runner);
+            if (runner) {
+                CHECK(runner->Push(chMove, script, Value::Float2(0.5f, -0.25f)));
+                runner->Tick();
+                double m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+                m[12] = double(0.5f * 2.0f);
+                m[14] = double(-0.25f * 2.0f);
+                CHECK(HasLine(runner->LastTickLines(),
+                              "set 1 kind 4 " + Hex(m, sizeof(m))));
+            }
+            CheckCParity(built, 8,
+                         [&](Runner *r, uint64_t tick) {
+                             if (tick != 5)
+                                 CHECK(r->Push(chMove, script,
+                                               Value::Float2(0.125f * float(tick),
+                                                             -0.5f)));
+                         },
+                         "ProceduralMatrixRoot");
+        }
+    }
 }
 
 /// runtime.h: Restore is "false, changing nothing, for bytes from
@@ -1570,16 +1665,24 @@ TestSnapshotOfAnotherProgram()
     const std::vector<uint8_t> snapshot = runnerA->Snapshot();
     // Tables of another size are caught.
     CHECK(!runnerC->Restore(snapshot));
+    // So is a program whose tables have the same sizes and whose content
+    // differs: the snapshot carries a hash of the program's bytes.
     const std::vector<uint8_t> before = runnerB->Snapshot();
-    const bool restored = runnerB->Restore(snapshot);
-    // KNOWN_ISSUE: the shape hash a snapshot carries covers table sizes,
-    // slot types, output kinds, rig targets, tick rate and seed
-    // (runtime.cpp ComputeShapeHash), not the program's content, so a
-    // snapshot of a different program with tables of the same sizes is
-    // accepted and B now holds A's state (here: A's active state).
-    KNOWN_ISSUE(KNOWN_ISSUE_SNAPSHOT_FOREIGN_PROGRAM,
-                !restored && runnerB->Snapshot() == before,
-                restored && runnerB->GetActiveState(b.machine) == a.ground);
+    CHECK(!runnerB->Restore(snapshot));
+    CHECK(runnerB->Snapshot() == before);
+    CHECK(runnerB->GetActiveState(b.machine) == b.land);
+    // Through the C++ runtime too, and the same program loaded twice
+    // still exchanges snapshots, between the C API and C++ as well.
+    auto cppB = CppRunner::Create(builtB.program, 42);
+    auto cppA = CppRunner::Create(builtA.program, 42);
+    auto twinA = CRunner::Create(builtA.bytes, *builtA.program, 42);
+    CHECK(cppA && cppB && twinA);
+    if (!cppA || !cppB || !twinA)
+        return;
+    CHECK(!cppB->Restore(snapshot));
+    CHECK(cppA->Restore(snapshot));
+    CHECK(twinA->Restore(snapshot));
+    CHECK(cppA->Snapshot() == snapshot && twinA->Snapshot() == snapshot);
 }
 
 // --- taps and slot metadata --------------------------------------------------------
@@ -1659,9 +1762,9 @@ TestTapMetadata()
         CHECK(runner->GetSlot(sure) == Value::Bool(true));
         CHECK(runner->GetSlot(unsure) == Value::Bool(!fed));
         // Fed for tick 3: its age is 0 there and grows by one a tick;
-        // 0.04 s is 2.4 ticks. A slot never written is as old as the run
-        // (tick.cpp RunOps), so it too reads fresh on ticks 1 and 2.
-        CHECK_MSG(runner->GetSlot(recent) == Value::Bool(tick <= 5),
+        // 0.04 s is 2.4 ticks. Before the first feed the slot was never
+        // written, which is infinitely old: not fresh.
+        CHECK_MSG(runner->GetSlot(recent) == Value::Bool(tick >= 3 && tick <= 5),
                   "tick %llu", (unsigned long long)tick);
     }
     CheckCParity(built, 12, feed, "TapMeta");

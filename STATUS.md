@@ -18,10 +18,10 @@ Readiness levels, as usdRig uses them:
 |---|---|---|---|
 | `libs/brainBinary` | `Program`, `.brainexec` writer, reader and upgrader, `ValidateProgram`, rig pin | Prototype | Format version 1. The upgrader mechanism exists and is tested with made-up steps; no real upgrade step exists because no second version does. |
 | `libs/brainOps` | op registry, 46 built-in logic ops | Prototype | Float, vector, compare, bool, timer, edge, latch, delay, random and slot-metadata ops. No blend ops, no int or quaternion math. |
-| `libs/brainCompile` | `BrainDesc` to `Program`, diagnostics | Prototype | Input is a C++ structure; nothing reads USD yet. |
-| `libs/brainRuntime` | fixed tick, arbitration, state machines, goals, rig bindings, layer drives, drags, events, sensors, capsule locomotion, snapshot, recording | Prototype | Several authored fields are stored and not yet acted on; see [known limitations](docs/tick.md#known-limitations). |
+| `libs/brainCompile` | `BrainDesc` to `Program`, diagnostics | Prototype | Input is a C++ structure; nothing reads USD yet. There is no op upgrader: a node must ask for the registered version of its op. |
+| `libs/brainRuntime` | fixed tick, arbitration, state machines, goals, rig bindings, layer drives, drags, events, sensors, capsule locomotion, snapshot, recording | Prototype | Four authored fields are stored, not yet applied: a locomotion's `turnRate` and `deterministic`, and a rig binding's `space` and `targetKind`. Character-space conversion is not implemented; values are written to the rig as given. Locomotion modes `RootMotion` and `Learned` move nothing. See [known limitations](docs/tick.md#known-limitations). |
 | `libs/brainRig` | `RigHost`, rig table and pin, `TapReader` over the rigExec runtime | Prototype | Built only with `USDBRAIN_WITH_RIGEXEC=ON`. Tracks one usdRig ref ([compat](docs/compat.md)); no real bake publishes op outputs to tap yet. |
-| `capi` (`brain_c`) | C API over brainRuntime and the reading half of brainBinary | Prototype | API version 1. Enough to load, bind, tick, snapshot and restore; several lookups an engine will want are missing ([gaps](docs/c-api.md#gaps)). No engine plugin has been built on it. |
+| `capi` (`brain_c`) | C API over brainRuntime and the reading half of brainBinary | Prototype | API version 1. Enough to load, bind, tick, snapshot and restore, with the lookups the event, tap and sensor bridges and a debugger need; what is still missing is listed under [gaps](docs/c-api.md#gaps). No engine plugin has been built on it. |
 | Build, packaging, CI | CMake package `usdBrain`, boundary checks, `bin/` scripts, GitHub workflow | Prototype | The Linux paths are exercised locally. The Windows job and the workflow as a whole have not run on GitHub yet. |
 
 ## What is tested
@@ -32,19 +32,26 @@ All tests are plain executables or CMake scripts registered with ctest;
 | Area | Tests | What they hold |
 |---|---|---|
 | USD boundary | `boundaryNoUsdHeaders`, `boundaryCheckSelfTest`, `boundaryNoUsdLinkage` | no OpenUSD include or type name in the band; the scanner catches planted violations; `brain_c` links no OpenUSD or TBB (Linux) |
-| Documentation | `docsOpsTableCurrent` | the op table of `docs/ops.md` equals the registry |
-| `.brainexec` | `brainBinaryRoundTripTest`, `brainBinaryRefusalTest`, `brainBinaryFuzzTest`, `brainBinaryUpgradeTest`, `brainBinaryRigPinTest` | write/read round trip and byte-stable output; refusal of truncated, foreign, mis-sized, corrupted, too-new and invalid files; no out-of-bounds read on mutated input; the upgrade chain; the rig pin rules |
+| Documentation | `docsOpsTableCurrent`, `docsCApiCurrent` | the op table of `docs/ops.md` equals the registry; every function `capi/brain_c.h` declares is named in `docs/c-api.md`, exported by `capi/brain_c.map` and called by the C99 driver |
+| `.brainexec` | `brainBinaryRoundTripTest`, `brainBinaryRefusalTest`, `brainBinaryFuzzTest`, `brainBinaryUpgradeTest`, `brainBinaryRigPinTest` | write/read round trip and byte-stable output; refusal of truncated, foreign, mis-sized, corrupted, too-new and invalid files, and of programs whose rig writes could not be carried out (host kinds, outputs sharing a rig input); no out-of-bounds read on mutated input; the upgrade chain; the rig pin rules |
 | Compiler | `brainCompileExample`, `brainCompileErrors`, `brainCompileOrder`, `brainCompileMachines`, `brainCompileHostKinds` | the design's worked example; one case per compile error and warning; op ordering, wire and state layout; transition lists, `fromAny` expansion and nesting; the value type to host kind table |
-| Runtime | `brainRuntimeInputs`, `brainRuntimeOps`, `brainRuntimeMachines`, `brainRuntimeOutputs`, `brainRuntimeDeterminism`, `brainRuntimeNoAlloc` | channel arbitration, taps, sensors and the upstream link; op evaluation, cycle-breaking delays, slot writes and merge rules, seeded random ops, what `Create` refuses; state machines, transitions, blends, nesting and goals; bindings, layer drives, drags, locomotion, events and host kind conversions; identical runs, snapshot and restore, replay, refusal of foreign snapshots; no allocation in a warm tick (left out of sanitizer builds) |
+| Runtime | `brainRuntimeInputs`, `brainRuntimeOps`, `brainRuntimeMachines`, `brainRuntimeOutputs`, `brainRuntimeDeterminism`, `brainRuntimeNoAlloc` | channel arbitration, taps, sensors and the upstream link, a brain with no sources, merge rules across every kind of slot writer, refusal of non-finite inputs, Out channel types; op evaluation, cycle-breaking delays, slot writes and merge rules, seeded random ops, what `Create` refuses; state machines, transitions, blends, nesting and goals; bindings, layer drives, drags, locomotion, events and host kind conversions; identical runs, snapshot and restore, replay, refusal of foreign snapshots (another program of the same shape included); no allocation in a warm tick (left out of sanitizer builds) |
 | brainRig | `brainRigHost`, `brainRigMinimal`, `brainRigDrive` | `RigHost` over a mock of rigExec's host inputs; table and pin of the smallest real `.rigexec`; driving usdRig's rolling-ball rig and reading taps from outputs published by editing the file in memory |
 | C API | `brainCApiSymbols`, `brainE2ECApiC99`, `brainE2ECApiStatic` | the shared library's exported symbols; the API driven from C99, shared and static |
-| End to end | `brainE2EPipeline`, `brainE2EGoldenO0`, `brainE2EGoldenO2`, `brainE2EGoldenSourcesO0`, `brainE2ECrossCheck`, `brainE2EWriteExample`, `brainE2ERig` | description to file to instance, C API against C++ runtime; pinned digests of a scripted run at two optimisation levels; cross-library agreement, with known disagreements recorded; the full loop against a real `.rigexec` (with rigExec) |
+| End to end | `brainE2EPipeline`, `brainE2EGoldenO0`, `brainE2EGoldenO2`, `brainE2EGoldenSourcesO0`, `brainE2ECrossCheck`, `brainE2EWriteExample`, `brainE2ERig` | description to file to instance, C API against C++ runtime; pinned digests of a scripted run at two optimisation levels; cross-library agreement (what the compiler accepts, the file keeps and the runtime and C API do); the full loop against a real `.rigexec` (with rigExec) |
 | Packaging | `bin/test_install.sh` (not a ctest) | install to a scratch prefix; a C program on `usdBrain::brain_c`, the same on `brain_c_static`, a C++ program on the static libraries, a brainRig program, and the engine loop extracted from `docs/c-api.md` build and run against the installed package |
-| Repository | `bin/lint` (not a ctest) | boundary scan and its self-test, whitespace, include guards, every `.cpp` named in its `CMakeLists.txt`, version constants readable |
+| Repository | `bin/lint` (not a ctest) | boundary scan and its self-test, whitespace, include guards, every `.cpp` named in its `CMakeLists.txt`, version constants readable, the C API against its documentation, export list and C99 driver |
 
 CI runs these on Linux with GCC and Clang and on Windows with MSVC without
-rigExec, on Linux against the pinned usdRig with rigExec, and on Linux under
-AddressSanitizer and UndefinedBehaviorSanitizer.
+rigExec, on Linux against the pinned usdRig with rigExec, on Linux against
+the checked standard library, and on Linux under AddressSanitizer and
+UndefinedBehaviorSanitizer.
+
+Outside `Release` and `MinSizeRel`, GCC and Clang builds compile the
+repository's own targets with `_GLIBCXX_ASSERTIONS`
+(`cmake/brainFlags.cmake`), so libstdc++ aborts on an out-of-range vector
+index or an element taken from an empty vector, as MSVC's debug iterators
+do. The default `RelWithDebInfo` build of `bin/build.sh` is such a build.
 
 ## What is not tested
 

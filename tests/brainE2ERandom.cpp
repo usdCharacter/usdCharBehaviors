@@ -204,9 +204,8 @@ private:
     void
     Sources()
     {
-        // At least one: see KNOWN_ISSUE_NO_SOURCES_TICK in
-        // brainE2ECrossCheck.cpp.
-        const uint32_t count = 1 + _r.Below(3);
+        // Now and then none at all: every channel then runs on its default.
+        const uint32_t count = _r.Chance(5) ? 0 : 1 + _r.Below(3);
         for (uint32_t i = 0; i < count; ++i) {
             const SourceKind kind = SourceKind(_r.Below(5));
             const int32_t priority = int32_t(_r.Below(3));
@@ -288,6 +287,40 @@ private:
                                         kHostKindVec3f};
         const uint32_t nodes = uint32_t(_b.d.nodes.size());
         const uint32_t count = _r.Below(7);
+        // What the first output on each rig input made of it. Outputs that
+        // share an input must be of one kind, one host kind and, for
+        // bindings, one value type, so most later outputs follow the first;
+        // now and then one does not, and the compiler must refuse it.
+        struct Use {
+            bool taken = false;
+            OutputKind kind = OutputKind::RigBinding;
+            ValueType type = ValueType::Float;
+            uint8_t hostKind = 0;
+        };
+        Use uses[kRigInputs];
+        // An input for an output of \p kind: mostly a free one or one
+        // outputs of that kind already write.
+        const auto pick = [&](OutputKind kind) {
+            uint32_t input = _r.Below(kRigInputs);
+            if (_r.Chance(95))
+                for (uint32_t k = 0; k < kRigInputs; ++k) {
+                    const uint32_t candidate = (input + k) % kRigInputs;
+                    if (!uses[candidate].taken || uses[candidate].kind == kind) {
+                        input = candidate;
+                        break;
+                    }
+                }
+            return input;
+        };
+        const auto take = [&](uint32_t input, OutputKind kind, ValueType type,
+                              uint8_t hostKind) {
+            if (uses[input].taken)
+                return;
+            uses[input].taken = true;
+            uses[input].kind = kind;
+            uses[input].type = type;
+            uses[input].hostKind = hostKind;
+        };
         for (uint32_t i = 0; i < count; ++i) {
             OutputDesc o;
             o.label = "o" + std::to_string(i);
@@ -297,15 +330,22 @@ private:
                 static const ValueType types[] = {
                     ValueType::Float, ValueType::Bool, ValueType::Int,
                     ValueType::Float3, ValueType::Quatf};
-                const ValueType type = types[_r.Below(5)];
+                ValueType type = types[_r.Below(5)];
+                o.rigInput = pick(o.kind);
+                const Use &use = uses[o.rigInput];
+                const bool follow = use.taken && use.kind == o.kind && _r.Chance(95);
+                if (follow)
+                    type = use.type;
                 o.source = Ref(type, nodes, false);
-                o.rigInput = _r.Below(kRigInputs);
                 std::vector<uint8_t> fit;
                 for (uint8_t kind : kinds)
                     if (CanWriteHostKind(type, kind))
                         fit.push_back(kind);
                 o.hostKind = _r.Chance(99) ? fit[_r.Below(uint32_t(fit.size()))]
                                            : kinds[_r.Below(7)];
+                if (follow)
+                    o.hostKind = use.hostKind;
+                take(o.rigInput, o.kind, type, o.hostKind);
                 if (_r.Chance(30))
                     o.weight = Ref(ValueType::Float, nodes, false);
                 if (_r.Chance(30))
@@ -316,8 +356,12 @@ private:
             case OutputKind::LayerDrive:
                 if (_r.Chance(50))
                     o.source = Ref(ValueType::Float, nodes, false);
-                o.rigInput = _r.Below(kRigInputs);
+                o.rigInput = pick(o.kind);
                 o.hostKind = _r.Chance(99) ? uint8_t(_r.Below(2)) : kHostKindVec3d;
+                if (uses[o.rigInput].taken && uses[o.rigInput].kind == o.kind &&
+                    _r.Chance(95))
+                    o.hostKind = uses[o.rigInput].hostKind;
+                take(o.rigInput, o.kind, ValueType::Float, o.hostKind);
                 o.value = 0.5;
                 o.fadeTime = _r.Chance(50) ? 0.05 : 0;
                 break;
@@ -336,9 +380,15 @@ private:
                              nodes, false);
                 o.mode = LocomotionMode(_r.Below(4));
                 if (_r.Chance(40)) {
-                    o.rootInput = _r.Below(kRigInputs);
-                    o.rootHostKind = _r.Chance(80) ? kHostKindVec3d
+                    static const uint8_t roots[] = {kHostKindVec3d, kHostKindVec3f,
+                                                    kHostKindMatrix4d};
+                    o.rootInput = pick(o.kind);
+                    o.rootHostKind = _r.Chance(97) ? roots[_r.Below(3)]
                                                    : kinds[_r.Below(7)];
+                    if (uses[o.rootInput].taken &&
+                        uses[o.rootInput].kind == o.kind && _r.Chance(95))
+                        o.rootHostKind = uses[o.rootInput].hostKind;
+                    take(o.rootInput, o.kind, ValueType::Float3, o.rootHostKind);
                 }
                 break;
             }

@@ -192,6 +192,13 @@ if (TARGET brainOps)
     endif()
 endif()
 
+# --- The C API against its documentation, export list and C99 driver ----------
+if (USDBRAIN_BUILD_TESTS AND TARGET brain_c)
+    add_test(NAME docsCApiCurrent
+        COMMAND "${CMAKE_COMMAND}" "-DBRAIN_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/checkCApiCoverage.cmake")
+endif()
+
 # --- Install and the usdBrain CMake package ----------------------------------
 # find_package(usdBrain CONFIG) gives usdBrain::brain_c (the shared C API),
 # usdBrain::brain_c_static, and the static C++ libraries usdBrain::brainBinary,
@@ -224,7 +231,7 @@ if (USDBRAIN_INSTALL AND USDBRAIN_BAND_TARGETS)
                 DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/${target}")
         endforeach()
     endfunction()
-    brain_install_headers(brainBinary value.h program.h binary.h)
+    brain_install_headers(brainBinary value.h program.h binary.h hostKinds.h)
     brain_install_headers(brainOps ops.h)
     brain_install_headers(brainCompile desc.h compile.h hostKinds.h)
     brain_install_headers(brainRuntime runtime.h)

@@ -25,7 +25,8 @@ struct OpContext {
     uint32_t node = 0;   // the op's index in Program::ops
     uint32_t *state = nullptr; // OpInfo::stateWords words, zero at reset
     /// Per input: ticks since the value was written and its confidence.
-    /// A wire or constant is age 0, confidence 1.
+    /// A wire or constant is age 0, confidence 1. A slot never written is
+    /// infinitely old: its age is UINT64_MAX.
     const uint64_t *inputAge = nullptr;
     const float *inputConfidence = nullptr;
 };

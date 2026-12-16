@@ -1,5 +1,8 @@
 #include "brainBinary/binary.h"
 
+#include "brainBinary/hostKinds.h"
+
+#include <algorithm>
 #include <cmath>
 #include <sstream>
 
@@ -81,6 +84,94 @@ struct Checker {
         ValueType t;
         if (r.kind != RefKind::None)
             RefType(r, &t, what, owner);
+    }
+
+    static std::string Kind(uint8_t hostKind)
+    {
+        return std::string(HostKindName(hostKind)) + " (" +
+               std::to_string(unsigned(hostKind)) + ")";
+    }
+
+    /// The outputs that write one rig host input must be of one output
+    /// kind and agree on the input's host kind, and RigBindings sharing an
+    /// input must have sources of one value type, or they could not blend.
+    void SharedRigInputs()
+    {
+        struct Use {
+            uint32_t rigInput;
+            uint32_t output;
+            uint8_t hostKind;
+            bool typed;
+            ValueType type;
+        };
+        std::vector<Use> uses;
+        for (size_t i = 0; i < p.outputs.size(); ++i) {
+            const OutputDef &o = p.outputs[i];
+            Use use{kNone, uint32_t(i), o.hostKind, false, ValueType::Float};
+            switch (o.kind) {
+            case OutputKind::RigBinding:
+                use.rigInput = o.rigInput;
+                use.typed = SourceType(o.source, &use.type);
+                break;
+            case OutputKind::LayerDrive:
+                use.rigInput = o.rigInput;
+                break;
+            case OutputKind::Locomotion:
+                use.rigInput = o.rootInput;
+                use.hostKind = o.rootHostKind;
+                break;
+            default:
+                break;
+            }
+            if (use.rigInput != kNone)
+                uses.push_back(use);
+        }
+        std::stable_sort(uses.begin(), uses.end(), [](const Use &a, const Use &b) {
+            return a.rigInput < b.rigInput;
+        });
+        for (size_t k = 1; k < uses.size(); ++k) {
+            // Each output is compared with the first one on its input.
+            size_t first = k - 1;
+            while (first > 0 && uses[first - 1].rigInput == uses[k].rigInput)
+                --first;
+            const Use &a = uses[first], &b = uses[k];
+            if (a.rigInput != b.rigInput)
+                continue;
+            const OutputDef &oa = p.outputs[a.output], &ob = p.outputs[b.output];
+            const std::string both = "outputs '" + oa.label + "' and '" +
+                                     ob.label + "' share rig input " +
+                                     std::to_string(a.rigInput);
+            if (oa.kind != ob.kind)
+                Fail(both + " but are of different output kinds");
+            else if (a.hostKind != b.hostKind)
+                Fail(both + " but disagree on its kind: " + Kind(a.hostKind) +
+                     " and " + Kind(b.hostKind));
+            else if (a.typed && b.typed && a.type != b.type)
+                Fail(both + " but their sources are " + ValueTypeName(a.type) +
+                     " and " + ValueTypeName(b.type) + ", which cannot blend");
+        }
+    }
+
+    // Type of a ref whose indices are in range; reports nothing.
+    bool SourceType(const Ref &r, ValueType *type) const
+    {
+        switch (r.kind) {
+        case RefKind::Const:
+            *type = r.constant.type;
+            return uint8_t(*type) < kValueTypeCount;
+        case RefKind::Slot:
+            if (r.index >= p.slots.size())
+                return false;
+            *type = p.slots[r.index].type;
+            return true;
+        case RefKind::Wire:
+            if (r.index >= p.wires.size())
+                return false;
+            *type = p.wires[r.index];
+            return true;
+        default:
+            return false;
+        }
     }
 };
 
@@ -189,18 +280,28 @@ ValidateProgram(const Program &p, std::string *error)
     }
     for (const OutputDef &o : p.outputs) {
         switch (o.kind) {
-        case OutputKind::RigBinding:
+        case OutputKind::RigBinding: {
+            ValueType t;
             if (o.source.kind == RefKind::None)
                 c.Fail("rig binding '" + o.label + "' has no source");
-            c.RefAny(o.source, "source", o.label);
+            else if (c.RefType(o.source, &t, "source", o.label) &&
+                     !CanWriteHostKind(t, o.hostKind))
+                c.Fail("rig binding '" + o.label + "' source is " +
+                       ValueTypeName(t) + ", which cannot be written to a "
+                       "rig input of kind " + Checker::Kind(o.hostKind));
             c.RefIs(o.weight, ValueType::Float, "weight", o.label, true);
             if (o.rigInput == kNone)
                 c.Fail("rig binding '" + o.label + "' has no target");
             break;
+        }
         case OutputKind::LayerDrive:
             c.RefIs(o.source, ValueType::Float, "source", o.label, true);
             if (o.rigInput == kNone)
                 c.Fail("layer drive '" + o.label + "' has no layer");
+            if (!IsScalarFloatHostKind(o.hostKind))
+                c.Fail("layer drive '" + o.label + "' drives a rig input of "
+                       "kind " + Checker::Kind(o.hostKind) +
+                       "; a layer weight must be double or float");
             break;
         case OutputKind::Event:
             c.RefIs(o.trigger, ValueType::Bool, "trigger", o.label, false);
@@ -214,12 +315,19 @@ ValidateProgram(const Program &p, std::string *error)
             else if (c.RefType(o.move, &t, "move", o.label) &&
                      t != ValueType::Float2 && t != ValueType::Float3)
                 c.Fail("locomotion '" + o.label + "' move must be float2 or float3");
+            // The root takes a velocity, a Float3.
+            if (o.rootInput != kNone &&
+                !CanWriteHostKind(ValueType::Float3, o.rootHostKind))
+                c.Fail("locomotion '" + o.label + "' root input is of kind " +
+                       Checker::Kind(o.rootHostKind) +
+                       "; it must be vec3d, vec3f or matrix4d");
             break;
         }
         default:
             c.Fail("output '" + o.label + "' has an unknown kind");
         }
     }
+    c.SharedRigInputs();
     for (const TapDef &t : p.taps) {
         c.Index(t.slot, p.slots.size(), "slot", t.label);
         if (t.rigOpOutput == kNone)

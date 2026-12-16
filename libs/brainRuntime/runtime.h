@@ -26,15 +26,33 @@
 ///     after steps 1-2) and wires; SlotWrites go to a pending buffer.
 ///  4. Pick the winning Goal (if any), then step state machines, parents
 ///     before children: guards in list order, at most
-///     maxTransitionsPerTick per machine; exit and enter outputs fire.
-///  5. Commit pending slot writes (with merge rules), stamped with the
-///     tick; set the manip held slot.
+///     maxTransitionsPerTick per machine. There is no enter pulse: a
+///     state's onEnter and onUpdate outputs are held while it is active,
+///     and its onExit outputs are active on the tick it exits.
+///  5. Commit pending slot writes, stamped with the tick; set the manip
+///     held slot.
 ///  6. Write the rig: RigBindings, LayerDrives and Locomotion compute
 ///     their values (transition cross-fades, weights, smoothing, fades,
-///     drag overrides and release blends) and go to Host::SetRigInput,
-///     then one CommitRigInputs. Events fire. Sensor queries go out.
-///     Out channels publish their slots.
+///     drag overrides and release blends) and go to Host::SetRigInput or
+///     ResetRigInput; CommitRigInputs is then called once, and only on a
+///     tick that set or reset at least one input. Events fire. Sensor
+///     queries go out. Out channels publish their slots.
 /// The host then evaluates the rig and feeds taps for the next tick.
+///
+/// Slot writers and merge rules: a slot's writers within one tick are, in
+/// this fixed order, In channels (channel order), taps (tap order), sensor
+/// answers (sensor order), slot writes (table order) and the manip held
+/// flag. The first writer of a tick assigns the slot; every later writer
+/// of the same tick combines with it by the slot's MergeRule (None
+/// replaces; the compiler allows None only one writer). A merged slot's
+/// confidence is the smallest of its writers' and its source is kNone
+/// unless every writer named the same one. A channel writes its slot on
+/// every tick, with its default when nobody pushed, so it is always the
+/// first writer of its slot.
+///
+/// Values from outside must be finite: PushInput, PushDrag and FeedTap
+/// refuse a value with a NaN or infinite float component, and a sensor
+/// answer with one (or with such a confidence) is dropped.
 
 #include "brainBinary/program.h"
 
@@ -59,10 +77,14 @@ public:
                              const void *data) = 0;
     /// The input goes back to what the rig holds without a push.
     virtual bool ResetRigInput(uint32_t input) = 0;
+    /// Called once per tick, after its sets and resets, and only on a
+    /// tick that made at least one.
     virtual void CommitRigInputs() = 0;
     /// Starts or answers query \p sensor. True with a result fills
     /// \p result (of the sensor result slot's type) and \p confidence; the
-    /// answer lands in the slot on the next tick. False means no answer.
+    /// answer lands in the slot on the next tick. False means no answer,
+    /// and so does a result of another type or with a NaN or infinite
+    /// component or confidence.
     virtual bool QuerySensor(uint32_t sensor, Value *result,
                              float *confidence) = 0;
     /// Event output \p output fired, with its payload slots' values.
@@ -75,7 +97,7 @@ public:
 
 struct SlotMeta {
     uint64_t tick = 0;     // tick it was last written; 0 before any write
-    float confidence = 1;
+    float confidence = 1;  // the smallest among the writers of that tick
     uint32_t source = kNone; // writer: source index for channel slots
 };
 
@@ -100,7 +122,8 @@ public:
 
     /// Binds \p program's ops to the registry and builds the instance at
     /// its start state (slots at initial values, machines at initial
-    /// states with their enter outputs pending for the first tick).
+    /// states, whose onEnter and onUpdate outputs are active from the
+    /// first tick).
     /// \p seed replaces Program::seed when \p useSeed. Null with the
     /// reason when the program fails ValidateProgram or names an op the
     /// registry lacks. \p host may be null: rig writes, events and
@@ -115,19 +138,25 @@ public:
 
     /// Source \p source writes In channel \p channel; sampled at the next
     /// tick boundary. A later push from the same source to the same
-    /// channel before the tick replaces the earlier one. False for a bad
-    /// index, an Out channel, a disabled source or a type mismatch.
+    /// channel before the tick replaces the earlier one. False, changing
+    /// nothing, for a bad index, an Out channel, a disabled source, a type
+    /// mismatch or a value with a NaN or infinite component.
     bool PushInput(uint32_t channel, uint32_t source, const Value &value);
 
     /// A direct-manipulation drag on rig host input \p rigInput. While
     /// \p held, the dragged value replaces the brain's own write to that
     /// input; on release it blends back to the brain's value over
     /// Program::manipReleaseBlendTicks, then the override ends. The brain
-    /// never reads dragged values; it sees only the held flag.
+    /// never reads dragged values; it sees only the held flag. False,
+    /// changing nothing, for a held value that the input's host kind
+    /// cannot take or that has a NaN or infinite component, and for a
+    /// release of an input with no drag behind it that no output targets.
     bool PushDrag(uint32_t rigInput, const Value &value, bool held);
 
     /// Tap \p tap's value from the rig's last evaluation. Several feeds
     /// of one tap before a tick are reduced by the tap's rule (array taps).
+    /// False, changing nothing, for a bad index, a value not of the tap
+    /// slot's type, or one with a NaN or infinite component.
     bool FeedTap(uint32_t tap, const Value &value);
 
     /// Links upstream source \p source to \p mind: on each tick this
@@ -146,7 +175,8 @@ public:
 
     const Value &GetSlot(uint32_t slot) const;
     SlotMeta GetSlotMeta(uint32_t slot) const;
-    /// The Out channel's published value as of the last tick.
+    /// The Out channel's published value as of the last tick, in the
+    /// channel's type: an Event channel over a Bool slot gives an Event.
     bool GetOutChannel(uint32_t channel, Value *value) const;
     /// kNone for a machine whose parent state is not active.
     uint32_t GetActiveState(uint32_t machine) const;
@@ -165,7 +195,9 @@ public:
     /// are a pure function of that state. Returns the size needed;
     /// writes only when \p cap is large enough.
     size_t Snapshot(uint8_t *out, size_t cap) const;
-    /// False, changing nothing, for bytes from another program or build.
+    /// False, changing nothing, for bytes from another program (one whose
+    /// content differs at all, even with tables of the same sizes),
+    /// another seed or another snapshot layout, and for damaged bytes.
     bool Restore(const uint8_t *in, size_t size);
 
     /// Input history: when recording, every input a tick consumes is

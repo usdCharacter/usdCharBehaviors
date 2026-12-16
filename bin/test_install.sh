@@ -103,7 +103,8 @@ cmake --install "$BUILD" --prefix "$PREFIX" "${config_args[@]+"${config_args[@]}
 
 missing=0
 for file in include/brainBinary/program.h include/brainBinary/value.h \
-            include/brainBinary/binary.h include/brainOps/ops.h \
+            include/brainBinary/binary.h include/brainBinary/hostKinds.h \
+            include/brainOps/ops.h \
             include/brainCompile/desc.h include/brainCompile/compile.h \
             include/brainCompile/hostKinds.h include/brainRuntime/runtime.h \
             include/brain_c.h lib/cmake/usdBrain/usdBrainConfig.cmake \

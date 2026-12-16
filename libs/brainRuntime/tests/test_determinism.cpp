@@ -229,6 +229,49 @@ TestRestoreRefusals()
         CHECK(!other->Restore(good.data(), good.size()));
         CHECK(Snap(*other) == before);
     }
+    {
+        // Another program whose tables have the very same shape: one
+        // constant, one label or one stored-only field apart.
+        const auto differs = [&](const char *what, void (*edit)(Program &)) {
+            Program changed = *Sink::Build();
+            edit(changed);
+            std::string error;
+            auto other = Brain::Create(std::make_shared<const Program>(changed),
+                                       nullptr, &error);
+            CHECK_MSG(other != nullptr, "%s: %s", what, error.c_str());
+            if (!other)
+                return;
+            for (uint64_t t = 1; t <= 50; ++t) {
+                Sink::Feed(*other, t);
+                other->Tick();
+            }
+            const std::vector<uint8_t> theirs = Snap(*other);
+            refuses(theirs, what);
+            CHECK_MSG(!other->Restore(good.data(), good.size()), "%s", what);
+            CHECK_MSG(Snap(*other) == theirs, "%s changed the state", what);
+        };
+        differs("another slot label",
+                [](Program &p) { p.slots[0].label += "'"; });
+        differs("another initial value", [](Program &p) {
+            for (SlotDef &s : p.slots)
+                if (s.type == ValueType::Float) {
+                    s.initial.f[0] += 1;
+                    return;
+                }
+        });
+        differs("another turn rate", [](Program &p) {
+            for (OutputDef &o : p.outputs)
+                o.turnRate += 1;
+        });
+        differs("another tap confidence", [](Program &p) {
+            for (TapDef &t : p.taps)
+                t.confidence = 0.125f;
+        });
+        // The same program built again restores.
+        auto twin = Make(Sink::Build(), nullptr);
+        CHECK(twin->Restore(good.data(), good.size()));
+        CHECK(Snap(*twin) == good);
+    }
     // And the good bytes still restore.
     CHECK(brain->Restore(good.data(), good.size()));
     CHECK(brain->GetTick() == 50);

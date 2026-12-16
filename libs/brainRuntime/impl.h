@@ -6,6 +6,7 @@
 /// to walk; everything else here is derived from the Program in Create or
 /// is per-tick scratch that the next tick rebuilds.
 
+#include "brainBinary/hostKinds.h"
 #include "brainOps/ops.h"
 #include "brainRuntime/runtime.h"
 
@@ -18,15 +19,8 @@
 namespace brain {
 namespace detail {
 
-// Host value kinds, numbered as rigExec::RigExecHostValueKind.
-inline constexpr uint8_t kHostDouble = 0;
-inline constexpr uint8_t kHostFloat = 1;
-inline constexpr uint8_t kHostBool = 2;
-inline constexpr uint8_t kHostInt = 3;
-inline constexpr uint8_t kHostMatrix4d = 4;
-inline constexpr uint8_t kHostVec3d = 6;
-inline constexpr uint8_t kHostVec3f = 7;
-inline constexpr uint8_t kHostNone = 0xff;
+/// No host kind: a value type no rig input can take.
+inline constexpr uint8_t kHostKindNone = 0xff;
 
 inline bool
 ValidType(ValueType t)
@@ -66,19 +60,15 @@ BoolLike(ValueType t, bool b)
     return x;
 }
 
+/// True when every float component \p v's type uses is finite.
 inline bool
-Convertible(ValueType t, uint8_t hostKind)
+IsFinite(const Value &v)
 {
-    switch (t) {
-    case ValueType::Float: return hostKind == kHostDouble || hostKind == kHostFloat;
-    case ValueType::Bool: return hostKind == kHostBool;
-    case ValueType::Int: return hostKind == kHostInt;
-    case ValueType::Float3:
-        return hostKind == kHostMatrix4d || hostKind == kHostVec3d ||
-               hostKind == kHostVec3f;
-    case ValueType::Quatf: return hostKind == kHostMatrix4d;
-    default: return false;
-    }
+    const int n = ValueTypeFloatCount(v.type);
+    for (int k = 0; k < n; ++k)
+        if (!std::isfinite(v.f[k]))
+            return false;
+    return true;
 }
 
 /// The host kind a dragged value takes when no output targets its input.
@@ -86,12 +76,12 @@ inline uint8_t
 InferHostKind(ValueType t)
 {
     switch (t) {
-    case ValueType::Float: return kHostDouble;
-    case ValueType::Bool: return kHostBool;
-    case ValueType::Int: return kHostInt;
-    case ValueType::Float3: return kHostVec3d;
-    case ValueType::Quatf: return kHostMatrix4d;
-    default: return kHostNone;
+    case ValueType::Float: return kHostKindDouble;
+    case ValueType::Bool: return kHostKindBool;
+    case ValueType::Int: return kHostKindInt;
+    case ValueType::Float3: return kHostKindVec3d;
+    case ValueType::Quatf: return kHostKindMatrix4d;
+    default: return kHostKindNone;
     }
 }
 
@@ -137,7 +127,7 @@ inline constexpr uint8_t kDragReleasing = 2;
 /// One rig host input the brain writes or a drag overrides.
 struct TargetState {
     uint32_t rigInput = kNone;
-    uint8_t hostKind = kHostNone;
+    uint8_t hostKind = kHostKindNone;
     bool hasLast = false; // the last action on the input was a Set
     Value last;
     uint8_t dragMode = kDragNone;
@@ -208,6 +198,7 @@ struct Brain::Impl {
     Host *host = nullptr;
     uint64_t seed = 0;
     float dt = 0;
+    uint64_t programHash = 0; // FNV-1a 64 of the program's .brainexec bytes
     uint64_t shapeHash = 0;
 
     // Derived from the program in Create.
@@ -223,7 +214,6 @@ struct Brain::Impl {
     // Scratch, rebuilt by every tick.
     std::vector<Value> wires;
     std::vector<Value> pendingWrites;
-    std::vector<uint8_t> slotWritten;
     std::vector<float> activation;
     std::vector<uint8_t> exitPulse;
     std::vector<uint32_t> mark;
@@ -252,6 +242,8 @@ struct Brain::Impl {
     void StepGoals();
     void StepMachines();
     void CommitSlots();
+    void WriteSlot(uint32_t slot, const Value &value, float confidence,
+                   uint32_t source);
     void ExitState(uint32_t state);
     void Deactivate(uint32_t machine);
     void Activate(uint32_t machine, uint32_t state, bool resumed);

@@ -2,7 +2,7 @@
 
 #include "testUtil.h"
 
-#include "brainCompile/hostKinds.h"
+#include "brainBinary/hostKinds.h"
 
 using namespace braintest;
 

@@ -93,8 +93,10 @@ Rules that follow from it:
   bind time: op names in `Brain::Create`, channel labels in
   `Brain::SetUpstream`, labels in the `brain_program_find_*` calls.
 - brainRuntime is free of rigExec as well. The numbers of rigExec's host
-  value kinds are repeated in `libs/brainCompile/hostKinds.h`; brainRig
-  holds a `static_assert` per kind so the two cannot drift.
+  value kinds are repeated in `libs/brainBinary/hostKinds.h`, the one table
+  `ValidateProgram`, the compiler and the runtime share
+  (`brainCompile/hostKinds.h` forwards to it); brainRig holds a
+  `static_assert` per kind against it so the two cannot drift.
 - brainRig may include rigExec's USD-free headers and nothing else of usdRig.
 
 ### How the build enforces it

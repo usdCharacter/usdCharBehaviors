@@ -26,6 +26,9 @@ include-guards     every header's include guard is spelled from its path
 cmake-sources      every .cpp of a library, of capi and of a test directory is
                    named in the CMakeLists.txt beside it
 versions           the version constants CMake reads are where it reads them
+c-api              every function capi/brain_c.h declares is named in
+                   docs/c-api.md, covered by capi/brain_c.map and called by the
+                   C99 driver tests/brainE2ECApi.c
 EOF
     exit 0
 fi
@@ -217,6 +220,15 @@ check_versions() {
     return $status
 }
 
+check_c_api() {
+    local out
+    if ! out="$(cmake -P cmake/checkCApiCoverage.cmake 2>&1)"; then
+        printf '%s\n' "$out" | grep -vE '^(CMake Error|Call Stack|-- |$)' \
+            | grep -vE 'out of step|^  cmake/' | sed 's/^  //'
+        return 1
+    fi
+}
+
 # --- driver -------------------------------------------------------------------
 failed=()
 run() {
@@ -237,6 +249,7 @@ run whitespace        check_whitespace
 run include-guards    check_include_guards
 run cmake-sources     check_cmake_sources
 run versions          check_versions
+run c-api             check_c_api
 
 if [ "${#failed[@]}" -ne 0 ]; then
     echo

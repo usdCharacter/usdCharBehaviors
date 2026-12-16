@@ -10,5 +10,12 @@ function(brain_apply_flags target)
     else()
         target_compile_options(${target} PRIVATE
             -Wall -Wextra -ffp-contract=off -fno-fast-math)
+        # Outside Release and MinSizeRel, libstdc++ checks every vector
+        # index, front(), back() and iterator dereference it can and aborts
+        # on a bad one, as MSVC's debug iterators do. The macro changes no
+        # layout, so objects built with and without it link together;
+        # other standard libraries ignore it.
+        target_compile_definitions(${target} PRIVATE
+            $<$<NOT:$<CONFIG:Release,MinSizeRel>>:_GLIBCXX_ASSERTIONS>)
     endif()
 endfunction()

@@ -146,10 +146,12 @@ void RandomChance(const OpContext &ctx, const Value *in, Value *out)
 }
 
 // --- slot metadata ---
-// True when input a was written at most b seconds ago.
+// True when input a was written at most b seconds ago. A slot never
+// written (age UINT64_MAX) is not fresh, whatever b is.
 template <VT T> void Fresh(const OpContext &ctx, const Value *in, Value *out)
 {
-    out[0] = B(float(ctx.inputAge[0]) * ctx.dt <= in[1].f[0]);
+    const uint64_t age = ctx.inputAge[0];
+    out[0] = B(age != UINT64_MAX && float(age) * ctx.dt <= in[1].f[0]);
 }
 // True when input a's confidence is at least b.
 template <VT T> void Confident(const OpContext &ctx, const Value *in, Value *out)

@@ -72,6 +72,20 @@ Brain::Impl::Build(std::string *error)
         return false;
     dt = float(1.0 / p.tickRate);
 
+    // The program's content, as its .brainexec bytes, for the snapshot's
+    // program hash. A valid program always serializes.
+    {
+        std::vector<uint8_t> bytes;
+        std::string why;
+        if (!WriteProgram(p, &bytes, &why))
+            return Fail(error, "the program cannot be serialized for its "
+                               "content hash: " + why);
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (uint8_t b : bytes)
+            h = (h ^ b) * 0x100000001b3ull;
+        programHash = h;
+    }
+
     // Ops: bind to the registry and check what ValidateProgram cannot see
     // without it (arity, types, wire and state ranges, evaluation order).
     opInfos.resize(p.ops.size());
@@ -163,6 +177,8 @@ Brain::Impl::Build(std::string *error)
     }
 
     // Rig targets: every host input some output writes, by input index.
+    // ValidateProgram holds that the outputs of one input are of one kind
+    // and agree on its host kind.
     struct Use {
         uint32_t rigInput;
         uint32_t output;
@@ -174,8 +190,7 @@ Brain::Impl::Build(std::string *error)
         if (od.kind == OutputKind::RigBinding || od.kind == OutputKind::LayerDrive)
             uses.push_back({od.rigInput, uint32_t(o), od.hostKind});
         else if (od.kind == OutputKind::Locomotion &&
-                 od.mode == LocomotionMode::Procedural && od.rootInput != kNone &&
-                 (od.rootHostKind == kHostVec3d || od.rootHostKind == kHostVec3f))
+                 od.mode == LocomotionMode::Procedural && od.rootInput != kNone)
             uses.push_back({od.rootInput, uint32_t(o), od.rootHostKind});
     }
     std::stable_sort(uses.begin(), uses.end(), [](const Use &a, const Use &b) {
@@ -187,7 +202,7 @@ Brain::Impl::Build(std::string *error)
         if (targets.empty() || targets.back().rigInput != u.rigInput) {
             TargetState t;
             t.rigInput = u.rigInput;
-            t.hostKind = u.hostKind; // the lowest output's kind wins
+            t.hostKind = u.hostKind;
             targets.push_back(t);
             targetFirst.push_back(uint32_t(targetOutputs.size()));
         }
@@ -202,7 +217,6 @@ Brain::Impl::Build(std::string *error)
     for (size_t w = 0; w < p.wires.size(); ++w)
         wires[w] = Value::Zero(p.wires[w]);
     pendingWrites.resize(p.slotWrites.size());
-    slotWritten.assign(p.slots.size(), 0);
     activation.assign(p.outputs.size(), 0.0f);
     exitPulse.assign(p.outputs.size(), 0);
     mark.assign(p.outputs.size(), 0);
@@ -273,6 +287,7 @@ Brain::Impl::ComputeShapeHash() const
     std::memcpy(&rate, &p.tickRate, sizeof(rate));
     u64(rate);
     u64(seed);
+    u64(programHash);
     for (const SlotDef &s : p.slots)
         u64(uint64_t(s.type));
     for (const OutputDef &o : p.outputs)
@@ -338,7 +353,7 @@ Brain::PushInput(uint32_t channel, uint32_t source, const Value &value)
         return false;
     const ChannelDef &ch = p.channels[channel];
     if (ch.direction != ChannelDirection::In || !p.sources[source].enabled ||
-        value.type != ch.type)
+        value.type != ch.type || !IsFinite(value))
         return false;
     const size_t at = size_t(channel) * p.sources.size() + source;
     impl.state.pushSet[at] = 1;
@@ -361,11 +376,11 @@ Brain::PushDrag(uint32_t rigInput, const Value &value, bool held)
         target->pendingValue = Value();
         return true;
     }
-    if (!ValidType(value.type))
+    if (!ValidType(value.type) || !IsFinite(value))
         return false;
     if (!target) {
         const uint8_t kind = InferHostKind(value.type);
-        if (kind == kHostNone || rigInput == kNone)
+        if (kind == kHostKindNone || rigInput == kNone)
             return false;
         std::vector<TargetState> &extra = impl.state.extraTargets;
         auto it = std::lower_bound(
@@ -376,7 +391,7 @@ Brain::PushDrag(uint32_t rigInput, const Value &value, bool held)
         t.hostKind = kind;
         target = &*extra.insert(it, t);
     }
-    if (!Convertible(value.type, target->hostKind))
+    if (!CanWriteHostKind(value.type, target->hostKind))
         return false;
     target->pending = true;
     target->pendingHeld = true;
@@ -393,7 +408,7 @@ Brain::FeedTap(uint32_t tap, const Value &value)
         return false;
     const TapDef &td = p.taps[tap];
     const ValueType type = p.slots[td.slot].type;
-    if (value.type != type)
+    if (value.type != type || !IsFinite(value))
         return false;
     const Value v = Canon(value);
     TapState &ts = impl.state.taps[tap];
@@ -508,8 +523,12 @@ Brain::GetOutChannel(uint32_t channel, Value *value) const
     if (channel >= p.channels.size() ||
         p.channels[channel].direction != ChannelDirection::Out)
         return false;
-    if (value)
-        *value = _impl->state.slots[p.channels[channel].slot];
+    if (value) {
+        const ChannelDef &ch = p.channels[channel];
+        const Value &v = _impl->state.slots[ch.slot];
+        // An Event channel may sit over a Bool slot.
+        *value = ch.type == ValueType::Event ? Value::Event(v.AsBool()) : v;
+    }
     return true;
 }
 
@@ -596,7 +615,8 @@ Brain::ReplayNextTick(const std::vector<InputEvent> &events)
         case InputEvent::Kind::SensorAnswer:
             // Taken in place of the host's answer when the tick queries.
             if (e.index < p.sensors.size() &&
-                e.value.type == p.slots[p.sensors[e.index].resultSlot].type) {
+                e.value.type == p.slots[p.sensors[e.index].resultSlot].type &&
+                IsFinite(e.value) && std::isfinite(e.confidence)) {
                 SensorState &ss = impl.state.sensors[e.index];
                 ss.hasInjected = true;
                 ss.injected = Canon(e.value);

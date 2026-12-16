@@ -335,6 +335,135 @@ TestInvalidProgram()
     CHECK(error.empty());
 }
 
+/// What ValidateProgram holds about rig writes, so neither the writer,
+/// the reader nor Brain::Create passes a program the runtime could not
+/// carry out as authored. Outputs of the rich program: 0 a Float3 binding
+/// on input 7 (vec3f), 1 a layer drive on input 8 (float), 3 a locomotion
+/// with root input 4 (vec3d), 4 a Quatf binding on input 1 (matrix4d).
+static void
+TestRigWriteRules()
+{
+    const Program rich = BuildRichProgram();
+    std::string error;
+    CHECK(ValidateProgram(rich, &error));
+
+    const auto refused = [&rich](void (*edit)(Program &), const char *part,
+                                 int line) {
+        Program p = rich;
+        edit(p);
+        std::string why;
+        const bool valid = ValidateProgram(p, &why);
+        if (valid || why.find(part) == std::string::npos) {
+            std::fprintf(stderr, "%s:%d: expected a refusal naming \"%s\", got "
+                                 "valid=%d \"%s\"\n",
+                         __FILE__, line, part, int(valid), why.c_str());
+            ++g_failures;
+        }
+        std::vector<uint8_t> bytes;
+        CHECK(!WriteProgram(p, &bytes, nullptr));
+    };
+    const auto accepted = [&rich](void (*edit)(Program &), int line) {
+        Program p = rich;
+        edit(p);
+        std::string why;
+        if (!ValidateProgram(p, &why)) {
+            std::fprintf(stderr, "%s:%d: refused: %s\n", __FILE__, line,
+                         why.c_str());
+            ++g_failures;
+            return;
+        }
+        // And it survives the file.
+        std::vector<uint8_t> bytes;
+        Program back;
+        CHECK(WriteProgram(p, &bytes, nullptr));
+        CHECK(ReadProgram(bytes.data(), bytes.size(), &back, nullptr));
+    };
+
+    // A binding's source must fit its host kind.
+    refused([](Program &p) { p.outputs[0].hostKind = 0; },
+            "'hand' source is float3, which cannot be written", __LINE__);
+    refused([](Program &p) { p.outputs[4].hostKind = 6; },
+            "'head' source is quatf", __LINE__);
+    refused([](Program &p) { p.outputs[0].hostKind = 200; }, "unknown (200)",
+            __LINE__);
+    accepted([](Program &p) { p.outputs[0].hostKind = 4; }, __LINE__);
+    // A layer drive writes a scalar weight.
+    refused([](Program &p) { p.outputs[1].hostKind = 3; },
+            "'additive' drives a rig input of kind int (3)", __LINE__);
+    accepted([](Program &p) { p.outputs[1].hostKind = 0; }, __LINE__);
+    // A locomotion root takes a velocity.
+    refused([](Program &p) { p.outputs[3].rootHostKind = 0; },
+            "'walker' root input is of kind double (0)", __LINE__);
+    refused([](Program &p) { p.outputs[3].rootHostKind = 17; },
+            "must be vec3d, vec3f or matrix4d", __LINE__);
+    accepted([](Program &p) { p.outputs[3].rootHostKind = 7; }, __LINE__);
+    accepted([](Program &p) { p.outputs[3].rootHostKind = 4; }, __LINE__);
+    // With no root input the kind is not looked at.
+    accepted([](Program &p) {
+                 p.outputs[3].rootInput = kNone;
+                 p.outputs[3].rootHostKind = 2;
+             },
+             __LINE__);
+
+    // Outputs sharing an input: one output kind,
+    refused([](Program &p) { p.outputs[1].rigInput = 7; },
+            "outputs 'hand' and 'additive' share rig input 7 but are of "
+            "different output kinds",
+            __LINE__);
+    refused([](Program &p) { p.outputs[3].rootInput = 1; },
+            "outputs 'walker' and 'head' share rig input 1 but are of "
+            "different output kinds",
+            __LINE__);
+    refused([](Program &p) { p.outputs[3].rootInput = 8; },
+            "'additive' and 'walker' share rig input 8", __LINE__);
+    // one host kind,
+    refused([](Program &p) {
+                OutputDef twin = p.outputs[0];
+                twin.label = "hand2";
+                twin.always = true;
+                twin.hostKind = 6;
+                p.outputs.push_back(twin);
+            },
+            "outputs 'hand' and 'hand2' share rig input 7 but disagree on its "
+            "kind: vec3f (7) and vec3d (6)",
+            __LINE__);
+    refused([](Program &p) {
+                OutputDef twin = p.outputs[1];
+                twin.label = "additive2";
+                twin.always = true;
+                twin.hostKind = 0;
+                p.outputs.push_back(twin);
+            },
+            "'additive' and 'additive2' share rig input 8 but disagree",
+            __LINE__);
+    // and, for bindings, one value type.
+    refused([](Program &p) {
+                p.outputs[0].hostKind = 4;
+                p.outputs[0].rigInput = 1;
+            },
+            "outputs 'hand' and 'head' share rig input 1 but their sources "
+            "are float3 and quatf, which cannot blend",
+            __LINE__);
+    // Bindings of one type and kind, and several layer drives, may share.
+    accepted([](Program &p) {
+                 OutputDef twin = p.outputs[0];
+                 twin.label = "hand2";
+                 twin.always = true;
+                 twin.source = Ref();
+                 twin.source.kind = RefKind::Const;
+                 twin.source.constant = Value::Float3(1, 2, 3);
+                 p.outputs.push_back(twin);
+                 twin = p.outputs[1];
+                 twin.label = "additive2";
+                 twin.always = true;
+                 p.outputs.push_back(twin);
+             },
+             __LINE__);
+    // Fields another kind owns share nothing: the event and the
+    // locomotions of the rich program carry rigInput 7 too.
+    CHECK(rich.outputs[2].rigInput == 7 && rich.outputs[3].rigInput == 7);
+}
+
 int
 main()
 {
@@ -344,5 +473,6 @@ main()
     TestCounts();
     TestEnumsAndFlags();
     TestInvalidProgram();
+    TestRigWriteRules();
     return Finish("brainBinaryRefusalTest");
 }

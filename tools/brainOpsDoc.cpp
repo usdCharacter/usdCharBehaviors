@@ -79,7 +79,7 @@ const Note kNotes[] = {
 
 const char *const kFreshNote =
     "true when the slot feeding `value` was written at most `maxAge` seconds "
-    "ago; a wire or constant is always fresh";
+    "ago; false for a slot never written; a wire or constant is always fresh";
 const char *const kConfidentNote =
     "true when the confidence of the slot feeding `value` is at least `min`; "
     "a wire or constant has confidence 1";

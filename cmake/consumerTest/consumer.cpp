@@ -4,6 +4,7 @@
 // libraries behaves.
 
 #include "brainBinary/binary.h"
+#include "brainBinary/hostKinds.h"
 #include "brainBinary/program.h"
 #include "brainBinary/value.h"
 #include "brainCompile/compile.h"

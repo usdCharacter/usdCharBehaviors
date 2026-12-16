@@ -3,6 +3,8 @@
 
 #include "testUtil.h"
 
+#include <limits>
+
 using namespace brainTest;
 
 namespace {
@@ -181,11 +183,10 @@ TestTaps()
     b.Write(W(b.Op("confident.float", {S(latest), CF(0.6f)})), isSure);
     auto brain = Make(b.Done(), nullptr);
 
-    // Never written: the age is the tick number, the confidence is 1.
-    const bool freshBefore[4] = {true, true, false, false};
+    // Never written: infinitely old, so never fresh; the confidence is 1.
     for (int t = 0; t < 4; ++t) {
         brain->Tick();
-        CHECK_MSG(brain->GetSlot(isFresh).AsBool() == freshBefore[t], "tick %d", t + 1);
+        CHECK_MSG(!brain->GetSlot(isFresh).AsBool(), "tick %d", t + 1);
         CHECK(brain->GetSlot(isSure).AsBool());
         CHECK(brain->GetSlot(latest) == Value::Float(-1));
         CHECK(brain->GetSlotMeta(latest).tick == 0);
@@ -346,6 +347,385 @@ TestUpstream()
     CHECK(body->GetSlotMeta(moveSlot).source == kNone);
 }
 
+/// In channels and no source: the push tables are empty, and every tick
+/// writes each channel's default.
+void
+TestNoSources()
+{
+    Builder b;
+    const uint32_t a = b.Slot(Value::Float(0));
+    const uint32_t e = b.Slot(Value::Event(false));
+    const uint32_t out = b.Slot(Value::Float(0));
+    const uint32_t chA = b.Channel(a, Value::Float(2.5f));
+    b.Channel(e, Value::Event(false));
+    b.Write(W(b.Op("math.add", {S(a), CF(1)})), out);
+    b.OutChannel(out, "out");
+    auto brain = Make(b.Done(), nullptr);
+    CHECK(!brain->PushInput(chA, 0, Value::Float(1)));
+    const std::vector<uint8_t> start = Snap(*brain);
+    for (uint64_t t = 1; t <= 3; ++t) {
+        brain->Tick();
+        CHECK(brain->GetSlot(a) == Value::Float(2.5f));
+        CHECK(brain->GetSlotMeta(a).tick == t);
+        CHECK(brain->GetSlotMeta(a).source == kNone);
+        CHECK(brain->GetSlot(e) == Value::Event(false));
+        CHECK(brain->GetSlot(out) == Value::Float(3.5f));
+    }
+    const std::vector<uint8_t> after = Snap(*brain);
+    CHECK(brain->Restore(start.data(), start.size()));
+    CHECK(brain->GetTick() == 0);
+    CHECK(brain->Restore(after.data(), after.size()));
+    CHECK(brain->GetTick() == 3);
+
+    // No channels either, and nothing else: an empty program ticks.
+    Builder empty;
+    auto nothing = Make(empty.Done(), nullptr);
+    nothing->Tick();
+    CHECK(nothing->GetTick() == 1);
+    CHECK(nothing->Restore(Snap(*nothing).data(), Snap(*nothing).size()));
+}
+
+uint32_t
+AddTap(Builder &b, uint32_t slot, float confidence = 1)
+{
+    TapDef t;
+    t.rigOpOutput = uint32_t(b.p.taps.size());
+    t.slot = slot;
+    t.confidence = confidence;
+    b.p.taps.push_back(t);
+    return uint32_t(b.p.taps.size() - 1);
+}
+
+bool
+AnswerFive(uint64_t, uint32_t, Value *result, float *confidence)
+{
+    *result = Value::Float(5);
+    *confidence = 0.25f;
+    return true;
+}
+
+/// A slot's merge rule combines every writer of one tick, whatever the
+/// writers are: channels, taps, sensor answers, slot writes and the manip
+/// held flag, in that order. The first writer of the tick assigns.
+void
+TestMergeAcrossWriters()
+{
+    // Two taps into one Bool slot with Or.
+    {
+        Builder b;
+        const uint32_t grounded = b.Slot(Value::Bool(false), MergeRule::Or);
+        const uint32_t left = AddTap(b, grounded, 0.9f);
+        const uint32_t right = AddTap(b, grounded, 0.4f);
+        auto brain = Make(b.Done(), nullptr);
+        const bool feeds[4][2] = {{false, true}, {true, false}, {false, false},
+                                  {true, true}};
+        for (uint64_t t = 1; t <= 4; ++t) {
+            CHECK(brain->FeedTap(left, Value::Bool(feeds[t - 1][0])));
+            CHECK(brain->FeedTap(right, Value::Bool(feeds[t - 1][1])));
+            brain->Tick();
+            CHECK_MSG(brain->GetSlot(grounded) ==
+                          Value::Bool(feeds[t - 1][0] || feeds[t - 1][1]),
+                      "tick %d", int(t));
+            // The smaller confidence of the two writers.
+            CHECK(brain->GetSlotMeta(grounded).confidence == 0.4f);
+            CHECK(brain->GetSlotMeta(grounded).tick == t);
+        }
+        // One tap alone assigns: its value and its confidence.
+        CHECK(brain->FeedTap(left, Value::Bool(false)));
+        brain->Tick();
+        CHECK(brain->GetSlot(grounded) == Value::Bool(false));
+        CHECK(brain->GetSlotMeta(grounded).confidence == 0.9f);
+        // Nobody fed: the slot and its meta stay.
+        brain->Tick();
+        CHECK(brain->GetSlotMeta(grounded).tick == 5);
+    }
+    // A channel and a slot write into one Float slot with Sum.
+    {
+        Builder b;
+        const uint32_t total = b.Slot(Value::Float(100), MergeRule::Sum);
+        const uint32_t seen = b.Slot(Value::Float(0));
+        const uint32_t src = b.Source(0);
+        const uint32_t ch = b.Channel(total, Value::Float(1));
+        b.Write(CF(4), total);
+        // What the ops read: the channel's value, before the write lands.
+        b.Write(W(b.Op("math.add", {S(total), CF(0)})), seen);
+        auto brain = Make(b.Done(), nullptr);
+        CHECK(brain->PushInput(ch, src, Value::Float(3)));
+        brain->Tick();
+        CHECK(brain->GetSlot(total) == Value::Float(7));
+        CHECK(brain->GetSlot(seen) == Value::Float(3));
+        // Two writers of different kinds: no single source.
+        CHECK(brain->GetSlotMeta(total).source == kNone);
+        CHECK(brain->GetSlotMeta(total).confidence == 1);
+        // Unpushed, the channel still writes first, with its default: the
+        // sum starts over from it and never accumulates across ticks.
+        for (int t = 0; t < 3; ++t) {
+            brain->Tick();
+            CHECK(brain->GetSlot(total) == Value::Float(5));
+            CHECK(brain->GetSlot(seen) == Value::Float(1));
+        }
+    }
+    // Two channels into one Max slot keep the source when both name it.
+    {
+        Builder b;
+        const uint32_t peak = b.Slot(Value::Float(0), MergeRule::Max);
+        const uint32_t low = b.Source(0);
+        const uint32_t high = b.Source(1);
+        const uint32_t chA = b.Channel(peak, Value::Float(-1));
+        const uint32_t chB = b.Channel(peak, Value::Float(-2));
+        auto brain = Make(b.Done(), nullptr);
+        CHECK(brain->PushInput(chA, high, Value::Float(2)));
+        CHECK(brain->PushInput(chB, high, Value::Float(6)));
+        brain->Tick();
+        CHECK(brain->GetSlot(peak) == Value::Float(6));
+        CHECK(brain->GetSlotMeta(peak).source == high);
+        CHECK(brain->PushInput(chA, high, Value::Float(2)));
+        CHECK(brain->PushInput(chB, low, Value::Float(1)));
+        brain->Tick();
+        CHECK(brain->GetSlot(peak) == Value::Float(2));
+        CHECK(brain->GetSlotMeta(peak).source == kNone);
+        // Both defaults.
+        brain->Tick();
+        CHECK(brain->GetSlot(peak) == Value::Float(-1));
+        CHECK(brain->GetSlotMeta(peak).source == kNone);
+    }
+    // A tap, a sensor answer and a slot write into one Sum slot.
+    {
+        Builder b;
+        const uint32_t total = b.Slot(Value::Float(0), MergeRule::Sum);
+        const uint32_t tap = AddTap(b, total, 0.5f);
+        SensorDef s;
+        s.periodTicks = 1;
+        s.resultSlot = total;
+        b.p.sensors.push_back(s);
+        b.Write(CF(100), total);
+        MockHost host;
+        host.answer = AnswerFive;
+        auto brain = Make(b.Done(), &host);
+        brain->Tick(); // the write alone; the first query goes out
+        CHECK(brain->GetSlot(total) == Value::Float(100));
+        CHECK(brain->GetSlotMeta(total).confidence == 1);
+        CHECK(brain->FeedTap(tap, Value::Float(20)));
+        brain->Tick(); // tap 20, the answer 5, the write 100
+        CHECK(brain->GetSlot(total) == Value::Float(125));
+        CHECK(brain->GetSlotMeta(total).confidence == 0.25f);
+        brain->Tick(); // the answer and the write
+        CHECK(brain->GetSlot(total) == Value::Float(105));
+    }
+    // The manip held flag is the last writer of its slot.
+    {
+        Builder b;
+        const uint32_t busy = b.Slot(Value::Bool(false), MergeRule::Or);
+        const uint32_t src = b.Source(0);
+        const uint32_t ch = b.Channel(busy, Value::Bool(false));
+        b.p.manipHeldSlot = busy;
+        b.Binding(CF(1), 0, 0);
+        auto brain = Make(b.Done(), nullptr);
+        brain->Tick();
+        CHECK(brain->GetSlot(busy) == Value::Bool(false));
+        CHECK(brain->PushDrag(0, Value::Float(2), true));
+        brain->Tick();
+        CHECK(brain->GetSlot(busy) == Value::Bool(true));
+        CHECK(brain->PushDrag(0, Value(), false));
+        CHECK(brain->PushInput(ch, src, Value::Bool(true)));
+        brain->Tick();
+        CHECK(brain->GetSlot(busy) == Value::Bool(true));
+        brain->Tick();
+        CHECK(brain->GetSlot(busy) == Value::Bool(false));
+    }
+}
+
+bool
+AnswerNonFinite(uint64_t now, uint32_t, Value *result, float *confidence)
+{
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    *confidence = 1;
+    switch (now) {
+    case 1: *result = Value::Float3(1, nan, 3); break;
+    case 2: *result = Value::Float3(inf, 2, 3); break;
+    case 3: *result = Value::Float3(1, 2, 3); *confidence = nan; break;
+    case 4: *result = Value::Float3(1, 2, 3); *confidence = inf; break;
+    default: *result = Value::Float3(7, 8, 9); break;
+    }
+    return true;
+}
+
+/// A value from outside with a NaN or infinite component is refused and
+/// changes nothing; a sensor answer with one is dropped.
+void
+TestNonFinite()
+{
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    Builder b;
+    const uint32_t f = b.Slot(Value::Float(0));
+    const uint32_t v3 = b.Slot(Value::Float3(0, 0, 0));
+    const uint32_t q = b.Slot(Value::Quatf(0, 0, 0, 1));
+    const uint32_t i = b.Slot(Value::Int(0));
+    const uint32_t tapped = b.Slot(Value::Float2(0, 0));
+    const uint32_t seen = b.Slot(Value::Float3(0, 0, 0));
+    const uint32_t src = b.Source(0);
+    const uint32_t chF = b.Channel(f, Value::Float(0));
+    const uint32_t chV3 = b.Channel(v3, Value::Float3(0, 0, 0));
+    const uint32_t chQ = b.Channel(q, Value::Quatf(0, 0, 0, 1));
+    const uint32_t chI = b.Channel(i, Value::Int(0));
+    const uint32_t tap = AddTap(b, tapped);
+    SensorDef s;
+    s.periodTicks = 1;
+    s.resultSlot = seen;
+    b.p.sensors.push_back(s);
+    b.Binding(CF(1), 0, 0);
+    MockHost host;
+    host.answer = AnswerNonFinite;
+    auto brain = Make(b.Done(), &host);
+    brain->SetRecording(true);
+
+    const std::vector<uint8_t> before = Snap(*brain);
+    CHECK(!brain->PushInput(chF, src, Value::Float(nan)));
+    CHECK(!brain->PushInput(chF, src, Value::Float(inf)));
+    CHECK(!brain->PushInput(chF, src, Value::Float(-inf)));
+    CHECK(!brain->PushInput(chV3, src, Value::Float3(0, 0, nan)));
+    CHECK(!brain->PushInput(chQ, src, Value::Quatf(0, 0, 0, inf)));
+    CHECK(!brain->FeedTap(tap, Value::Float2(nan, 0)));
+    CHECK(!brain->FeedTap(tap, Value::Float2(0, -inf)));
+    CHECK(!brain->PushDrag(0, Value::Float(nan), true));
+    CHECK(!brain->PushDrag(5, Value::Float3(0, inf, 0), true)); // drag-only
+    CHECK(Snap(*brain) == before);
+    CHECK(brain->GetRecording().empty());
+
+    // A component the type does not use is not looked at, and an integer
+    // carries no float.
+    Value stray = Value::Float(4);
+    stray.f[3] = nan;
+    CHECK(brain->PushInput(chF, src, stray));
+    Value count = Value::Int(3);
+    count.f[0] = inf;
+    CHECK(brain->PushInput(chI, src, count));
+    // A good push before a refused one stays.
+    CHECK(brain->PushInput(chV3, src, Value::Float3(1, 2, 3)));
+    CHECK(!brain->PushInput(chV3, src, Value::Float3(nan, 2, 3)));
+    CHECK(brain->FeedTap(tap, Value::Float2(1, 2)));
+    CHECK(!brain->FeedTap(tap, Value::Float2(nan, nan)));
+    // A release carries no value and is not checked.
+    CHECK(brain->PushDrag(0, Value::Float(2), true));
+    host.now = 1;
+    brain->Tick();
+    CHECK(brain->GetSlot(f) == Value::Float(4));
+    CHECK(brain->GetSlot(i) == Value::Int(3));
+    CHECK(brain->GetSlot(v3) == Value::Float3(1, 2, 3));
+    CHECK(brain->GetSlot(tapped) == Value::Float2(1, 2));
+    CHECK(brain->PushDrag(0, Value::Float(nan), false));
+
+    // Sensor answers of ticks 1..4 are not finite and never land; the
+    // answer of tick 5 lands on tick 6.
+    for (uint64_t t = 2; t <= 6; ++t) {
+        CHECK(brain->GetSlot(seen) == Value::Float3(0, 0, 0));
+        CHECK(brain->GetSlotMeta(seen).tick == 0);
+        host.now = t;
+        brain->Tick();
+    }
+    CHECK(brain->GetSlot(seen) == Value::Float3(7, 8, 9));
+    CHECK(brain->GetSlotMeta(seen).tick == 6);
+    size_t answers = 0;
+    for (const InputEvent &e : brain->GetRecording())
+        answers += e.kind == InputEvent::Kind::SensorAnswer;
+    CHECK(answers == 2); // ticks 5 and 6
+
+    // A replayed answer that is not finite is not injected.
+    auto replay = Make(b.Done(), nullptr);
+    InputEvent bad;
+    bad.kind = InputEvent::Kind::SensorAnswer;
+    bad.tick = 1;
+    bad.index = 0;
+    bad.value = Value::Float3(1, nan, 3);
+    const std::vector<uint8_t> fresh = Snap(*replay);
+    replay->ReplayNextTick({bad});
+    CHECK(Snap(*replay) == fresh);
+    bad.value = Value::Float3(1, 2, 3);
+    bad.confidence = nan;
+    replay->ReplayNextTick({bad});
+    CHECK(Snap(*replay) == fresh);
+}
+
+/// GetOutChannel gives a value of the channel's type.
+void
+TestOutChannelType()
+{
+    Builder b;
+    const uint32_t flag = b.Slot(Value::Bool(false));
+    const uint32_t pulse = b.Slot(Value::Event(false));
+    const uint32_t level = b.Slot(Value::Float(1.5f));
+    const uint32_t src = b.Source(0);
+    const uint32_t in = b.Channel(flag, Value::Bool(false));
+    const uint32_t inPulse = b.Channel(pulse, Value::Event(false));
+    const uint32_t outBool = b.OutChannel(flag, "flag");
+    const uint32_t outEvent = b.OutChannel(flag, "flagEvent");
+    b.p.channels[outEvent].type = ValueType::Event; // over the Bool slot
+    b.p.channels[outEvent].defaultValue = Value::Event(false);
+    const uint32_t outPulse = b.OutChannel(pulse, "pulse");
+    const uint32_t outLevel = b.OutChannel(level, "level");
+    auto brain = Make(b.Done(), nullptr);
+    for (int t = 0; t < 4; ++t) {
+        const bool on = t % 2 == 1;
+        if (on) {
+            CHECK(brain->PushInput(in, src, Value::Bool(true)));
+            CHECK(brain->PushInput(inPulse, src, Value::Event(true)));
+        }
+        brain->Tick();
+        Value v;
+        CHECK(brain->GetOutChannel(outBool, &v) && v == Value::Bool(on));
+        CHECK(brain->GetOutChannel(outEvent, &v) && v == Value::Event(on));
+        CHECK(brain->GetOutChannel(outPulse, &v) && v == Value::Event(on));
+        CHECK(brain->GetOutChannel(outLevel, &v) && v == Value::Float(1.5f));
+        // The slot itself keeps its own type.
+        CHECK(brain->GetSlot(flag) == Value::Bool(on));
+    }
+    Value v;
+    CHECK(!brain->GetOutChannel(in, &v));
+    CHECK(!brain->GetOutChannel(99, &v));
+    CHECK(brain->GetOutChannel(outEvent, nullptr));
+}
+
+/// fresh.* on a slot nothing ever wrote is false whatever the limit, and
+/// true on a channel slot, which every tick writes.
+void
+TestFreshNeverWritten()
+{
+    const float inf = std::numeric_limits<float>::infinity();
+    Builder b;
+    const uint32_t never = b.Slot(Value::Float(0));
+    const uint32_t channelSlot = b.Slot(Value::Float(0));
+    const uint32_t tapSlot = b.Slot(Value::Float(0));
+    const uint32_t neverFresh = b.Slot(Value::Bool(true));
+    const uint32_t neverFreshHuge = b.Slot(Value::Bool(true));
+    const uint32_t neverFreshInf = b.Slot(Value::Bool(true));
+    const uint32_t channelFresh = b.Slot(Value::Bool(false));
+    const uint32_t tapFresh = b.Slot(Value::Bool(true));
+    const uint32_t constFresh = b.Slot(Value::Bool(false));
+    b.Channel(channelSlot, Value::Float(0)); // no source: never pushed
+    const uint32_t tap = AddTap(b, tapSlot);
+    b.Write(W(b.Op("fresh.float", {S(never), CF(1)})), neverFresh);
+    b.Write(W(b.Op("fresh.float", {S(never), CF(3.0e38f)})), neverFreshHuge);
+    b.Write(W(b.Op("fresh.float", {S(never), CF(inf)})), neverFreshInf);
+    b.Write(W(b.Op("fresh.float", {S(channelSlot), CF(0)})), channelFresh);
+    b.Write(W(b.Op("fresh.float", {S(tapSlot), CF(inf)})), tapFresh);
+    b.Write(W(b.Op("fresh.float", {CF(0), CF(0)})), constFresh);
+    auto brain = Make(b.Done(), nullptr);
+    for (uint64_t t = 1; t <= 6; ++t) {
+        if (t == 3)
+            CHECK(brain->FeedTap(tap, Value::Float(1)));
+        brain->Tick();
+        CHECK(brain->GetSlot(neverFresh) == Value::Bool(false));
+        CHECK(brain->GetSlot(neverFreshHuge) == Value::Bool(false));
+        CHECK(brain->GetSlot(neverFreshInf) == Value::Bool(false));
+        CHECK(brain->GetSlot(channelFresh) == Value::Bool(true));
+        // Once written, an infinite limit keeps it fresh for good.
+        CHECK(brain->GetSlot(tapFresh) == Value::Bool(t >= 3));
+        CHECK(brain->GetSlot(constFresh) == Value::Bool(true));
+    }
+}
+
 } // namespace
 
 int
@@ -357,5 +737,10 @@ main()
     TestTaps();
     TestSensors();
     TestUpstream();
+    TestNoSources();
+    TestMergeAcrossWriters();
+    TestNonFinite();
+    TestOutChannelType();
+    TestFreshNeverWritten();
     return Finish("brainRuntimeInputs");
 }

@@ -39,6 +39,10 @@ the build.
 - the phase 2 translators.
 
 Known limits of what is here are listed in [docs/tick.md](docs/tick.md#known-limitations).
+Among them: four authored fields are stored and not yet applied (`turnRate`,
+`deterministic`, `space`, `targetKind`), so character-space conversion does
+not happen and a binding's value is written to the rig as given; and there
+is no op upgrader, so a node must ask for the registered version of its op.
 
 ## Build
 
@@ -106,6 +110,12 @@ bin/test_install.sh build --rigexec ...   # install to a scratch prefix, build a
 `bin/lint` prints how to fix each failure. Run it before building and before
 committing; CI runs the same script.
 
+Any build type other than `Release` and `MinSizeRel` compiles the
+repository's own targets with `_GLIBCXX_ASSERTIONS` on GCC and Clang, so a
+bad vector index or an element taken from an empty vector aborts the test
+that did it, as MSVC's debug iterators would. The default build type of
+`bin/build.sh`, `RelWithDebInfo`, is one of them.
+
 ## Use from another project
 
 `cmake --install build --prefix <prefix>` installs the libraries, the public
@@ -155,9 +165,9 @@ Rows marked *not yet* are planned names from the design, with no code here.
 
 | Path | Holds | USD | Uses from usdRig | State |
 |---|---|---|---|---|
-| `libs/brainBinary` | `Program`, `Value`, `.brainexec` read/write/upgrade, `ValidateProgram`, `RigPin`, `HashRigTable` | free | nothing (the pin stores rigExec's two version numbers as plain integers) | built |
+| `libs/brainBinary` | `Program`, `Value`, `.brainexec` read/write/upgrade, `ValidateProgram`, `RigPin`, `HashRigTable`, host kind table | free | nothing (the pin stores rigExec's two version numbers as plain integers; `hostKinds.h` repeats the numbers of `RigExecHostValueKind`) | built |
 | `libs/brainOps` | op registry, built-in ops, `RandomUnit` | free | nothing | built |
-| `libs/brainCompile` | `BrainDesc`, `Compile`, diagnostics, host kind table | free | nothing (`hostKinds.h` repeats the numbers of `RigExecHostValueKind`) | built |
+| `libs/brainCompile` | `BrainDesc`, `Compile`, diagnostics | free | nothing | built |
 | `libs/brainRuntime` | `Brain`, `Host`, tick, snapshot, recording | free | nothing; reaches the rig only through `Host` | built |
 | `libs/brainRig` | `RigHost`, `MakeRigTable`, `MakeRigPin`, `CheckRigPin`, `TapReader` | free | `rigExec::rigExecRuntime` (`rigExec/api/hostInputs.h`, `rigExec/api/registry.h`, `rigExecRuntime/runtime.h`, `rigExecBinary/format.h`), `rigExec::rigExecBuiltins` (`rigExecStdTypes`, `rigExecRigTypes`) | built, with `USDBRAIN_WITH_RIGEXEC=ON` |
 | `capi` | `brain_c.h`, `brain_c` (shared), `brain_c_static` | free | nothing | built |

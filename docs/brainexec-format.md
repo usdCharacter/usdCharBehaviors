@@ -111,7 +111,9 @@ fields a kind does not use hold their defaults.
 | locomotion | enum mode (rootMotion, capsule, procedural, learned), Ref move, `u32` rootInput, `u8` rootHostKind, `f32` maxSpeed, `f32` maxAccel, `f32` turnRate, bool deterministic |
 
 `hostKind` and `rootHostKind` are plain bytes numbered as rigExec's
-`RigExecHostValueKind`; the format does not range-check them.
+`RigExecHostValueKind` (`libs/brainBinary/hostKinds.h`). The reader does
+not range-check the bytes of fields an output's kind does not use;
+`ValidateProgram` checks the ones it does use (below).
 
 Nothing may follow the last table: trailing payload bytes are refused.
 
@@ -163,6 +165,24 @@ transition that stays in its machine; a guard and an event trigger that are
 bool, a weight and a goal score that are float, a locomotion move that is
 float2 or float3; an output named by a state not marked `always`; a tap
 with a rig op output, a sensor with a non-zero period.
+
+And what the rig writes need, so that the runtime never has to skip one:
+
+- a RigBinding's source type can be written to its `hostKind` (Float to
+  double or float, Bool to bool, Int to int, Float3 to vec3d, vec3f or
+  matrix4d, Quatf to matrix4d);
+- a LayerDrive's `hostKind` is double or float;
+- a Locomotion's `rootHostKind` is vec3d, vec3f or matrix4d when it names a
+  root input (`rootInput` is not none), in every mode;
+- the outputs that write one rig host input (a RigBinding's or LayerDrive's
+  `rigInput`, a Locomotion's `rootInput`) are of one output kind, name the
+  same host kind for it, and, for RigBindings, have sources of one value
+  type.
+
+A file that breaks one of these is refused by `ReadProgram` like any other
+invalid program, and `WriteProgram` does not write one. The format itself
+did not change: these are rules about values the version 1 layout already
+held, so the format version stays 1.
 
 It does not consult the op registry. Op arity, input and output types, op
 versions and evaluation order are checked by `Brain::Create`, which is the

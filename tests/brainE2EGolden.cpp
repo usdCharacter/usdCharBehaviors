@@ -24,7 +24,7 @@ namespace {
 
 // Update these only for a deliberate change of behaviour or format; the
 // test prints the values it computed when they differ.
-const uint64_t kGoldenRunDigest = 0x8600748e30aa0319ull;
+const uint64_t kGoldenRunDigest = 0x58cf1f2e43bff532ull;
 const uint64_t kGoldenBrainexecDigest = 0x6cf285ba4417dba4ull;
 
 const uint64_t kTicks = 600;

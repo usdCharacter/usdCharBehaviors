@@ -74,35 +74,35 @@ void
 Send(Host *host, uint32_t input, uint8_t hostKind, const Value &v)
 {
     switch (hostKind) {
-    case kHostDouble: {
+    case kHostKindDouble: {
         const double d = double(v.f[0]);
         host->SetRigInput(input, hostKind, &d);
         break;
     }
-    case kHostFloat:
+    case kHostKindFloat:
         host->SetRigInput(input, hostKind, &v.f[0]);
         break;
-    case kHostBool: {
+    case kHostKindBool: {
         const uint8_t b = v.i != 0;
         host->SetRigInput(input, hostKind, &b);
         break;
     }
-    case kHostInt: {
+    case kHostKindInt: {
         const int32_t i = v.i;
         host->SetRigInput(input, hostKind, &i);
         break;
     }
-    case kHostVec3d: {
+    case kHostKindVec3d: {
         const double d[3] = {double(v.f[0]), double(v.f[1]), double(v.f[2])};
         host->SetRigInput(input, hostKind, d);
         break;
     }
-    case kHostVec3f: {
+    case kHostKindVec3f: {
         const float f[3] = {v.f[0], v.f[1], v.f[2]};
         host->SetRigInput(input, hostKind, f);
         break;
     }
-    case kHostMatrix4d: {
+    case kHostKindMatrix4d: {
         // Row-major, USD row-vector convention: translation in the last row.
         double m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         if (v.type == ValueType::Float3) {
@@ -146,8 +146,6 @@ detail::Blend::Add(const Value &v, float w)
         count = 1;
         return;
     }
-    if (v.type != first.type)
-        return;
     if (!n) {
         if (w > best) {
             first = v;
@@ -288,9 +286,11 @@ Brain::Impl::AccumState(uint32_t s, float weight)
 
 /// Locomotion: the move ref scaled by maxSpeed, its length clamped to
 /// maxSpeed, then the velocity changes by at most maxAccel * dt per tick.
-/// Only Capsule reaches the host here; the rig ops RootMotion, Procedural
-/// and Learned drive belong to a later phase. An inactive locomotion
-/// forgets its velocity.
+/// Capsule hands the velocity to Host::MoveCapsule here. Procedural
+/// writes it to its root input, if it names one, through BrainValue.
+/// RootMotion and Learned compute it and send it nowhere: the rig ops
+/// they drive belong to a later phase. turnRate and deterministic are
+/// not read. An inactive locomotion forgets its velocity.
 void
 Brain::Impl::StepLocomotion()
 {
@@ -338,8 +338,10 @@ Brain::Impl::StepLocomotion()
 }
 
 /// The brain's own value for program target \p t, before any drag.
-/// Bindings win over layer drives, which win over a procedural root
-/// velocity; the compiler keeps kinds from sharing an input.
+/// ValidateProgram holds that the outputs of one input are of one kind:
+/// RigBindings of one value type (blended by weight), LayerDrives (the
+/// largest influence), or procedural Locomotions (the lowest active
+/// output's velocity).
 bool
 Brain::Impl::BrainValue(uint32_t t, Value *out)
 {
@@ -435,8 +437,6 @@ Brain::Impl::UpdateBinding(uint32_t o, Blend *blend, bool *anyHeld)
         return;
     }
     Value v = Resolve(od.source);
-    if (!Convertible(v.type, state.targets[outputTarget[o]].hostKind))
-        return; // the compiler refuses the pair
     const int n = ValueTypeFloatCount(v.type);
     if (od.smoothing > 0 && n) {
         if (!os.smoothOn) {
@@ -553,7 +553,7 @@ Brain::Impl::FinishTarget(TargetState &t, const Value *brainValue)
         v = *brainValue;
         has = true;
     }
-    if (has && Convertible(v.type, t.hostKind)) {
+    if (has) {
         if (host)
             Send(host, t.rigInput, t.hostKind, v);
         t.last = v;
@@ -611,7 +611,9 @@ Brain::Impl::FireEvents()
 
 /// Sensors are queried on ticks divisible by periodTicks. A replayed
 /// answer injected for this tick is taken instead, and the host is not
-/// asked. Either way the answer lands in the slot on the next tick.
+/// asked. Either way the answer lands in the slot on the next tick. An
+/// answer of another type, or with a NaN or infinite component or
+/// confidence, is no answer.
 void
 Brain::Impl::QuerySensors()
 {
@@ -632,7 +634,8 @@ Brain::Impl::QuerySensors()
             ss.injectedConfidence = 1;
         } else if (host && st.tick % p.sensors[s].periodTicks == 0) {
             got = host->QuerySensor(uint32_t(s), &answer, &confidence) &&
-                  answer.type == type;
+                  answer.type == type && IsFinite(answer) &&
+                  std::isfinite(confidence);
             if (got)
                 answer = Canon(answer);
         }

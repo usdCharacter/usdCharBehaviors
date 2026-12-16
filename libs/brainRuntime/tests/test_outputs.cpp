@@ -3,6 +3,8 @@
 
 #include "testUtil.h"
 
+#include "brainBinary/hostKinds.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -390,8 +392,6 @@ TestConversions()
     b.Binding(C(Value::Float3(1, 2, 3)), 5, 7);      // vec3f
     b.Binding(C(Value::Float3(1, 2, 3)), 6, 4);      // translation matrix
     b.Binding(S(quat), 7, 4);                        // rotation matrix
-    b.Binding(C(Value::Float2(1, 2)), 8, 6);         // unsupported: skipped
-    b.Binding(CF(1), 9, 2);                          // unsupported: skipped
     MockHost host;
     auto brain = Make(b.Done(), &host);
     // A quarter turn about +Z.
@@ -445,6 +445,170 @@ TestNullHost()
     CHECK(!host.calls.empty());
 }
 
+/// A Procedural locomotion writes its velocity to a vec3d, vec3f or
+/// matrix4d root input; the matrix takes it as a translation, as a
+/// binding's Float3 does. The other modes write no rig input.
+void
+TestProceduralRoot()
+{
+    Builder b;
+    const uint8_t kinds[3] = {kHostKindVec3d, kHostKindVec3f, kHostKindMatrix4d};
+    for (uint32_t k = 0; k < 3; ++k) {
+        OutputDef root;
+        root.kind = OutputKind::Locomotion;
+        root.mode = LocomotionMode::Procedural;
+        root.move = C(Value::Float3(0.5f, 0, -1));
+        root.maxSpeed = 2;
+        root.maxAccel = 1000;
+        root.rootInput = k;
+        root.rootHostKind = kinds[k];
+        b.Output(root);
+    }
+    for (LocomotionMode mode : {LocomotionMode::RootMotion, LocomotionMode::Learned,
+                                LocomotionMode::Capsule}) {
+        OutputDef other;
+        other.kind = OutputKind::Locomotion;
+        other.mode = mode;
+        other.move = C(Value::Float3(1, 0, 0));
+        other.maxAccel = 1000;
+        other.rootInput = 3 + uint32_t(mode);
+        other.rootHostKind = kHostKindVec3d;
+        b.Output(other);
+    }
+    MockHost host;
+    auto brain = Make(b.Done(), &host);
+    for (int t = 0; t < 2; ++t) {
+        brain->Tick();
+        // (0.5, 0, -1) * 2 is longer than maxSpeed 2: clamped along it.
+        const float len = std::sqrt(1.0f * 1.0f + 2.0f * 2.0f);
+        const float x = 1.0f * (2.0f / len), z = -2.0f * (2.0f / len);
+        const std::string xyz = Num(x) + " 0 " + Num(z);
+        CHECK(host.Take() == "capsule 5 0 0; set 0 v3d " + xyz + "; set 1 v3f " +
+                                 xyz + "; set 2 m4d 1 0 0 0 0 1 0 0 0 0 1 0 " + xyz +
+                                 " 1; commit");
+        Value v;
+        CHECK(brain->GetLastRigWrite(2, &v) && v == Value::Float3(x, 0, z));
+        CHECK(!brain->GetLastRigWrite(3, &v));
+    }
+}
+
+/// Create refuses, through ValidateProgram, a program whose rig writes
+/// could not be carried out as authored; nothing is skipped at run time.
+void
+TestCreateRefusesRigWrites()
+{
+    const auto refused = [](const Builder &b, const char *want) {
+        std::string error;
+        auto brain = Brain::Create(std::make_shared<const Program>(b.p), nullptr,
+                                   &error);
+        CHECK_MSG(!brain && error.find(want) != std::string::npos,
+                  "wanted '%s', got '%s'", want, error.c_str());
+        std::vector<uint8_t> bytes;
+        CHECK(!WriteProgram(b.p, &bytes, nullptr));
+    };
+    const auto accepted = [](const Builder &b) {
+        std::string error;
+        auto brain = Brain::Create(std::make_shared<const Program>(b.p), nullptr,
+                                   &error);
+        CHECK_MSG(brain != nullptr, "%s", error.c_str());
+    };
+    const auto locomotion = [](LocomotionMode mode, uint32_t rootInput,
+                               uint8_t rootHostKind) {
+        OutputDef o;
+        o.kind = OutputKind::Locomotion;
+        o.mode = mode;
+        o.move = C(Value::Float2(1, 0));
+        o.rootInput = rootInput;
+        o.rootHostKind = rootHostKind;
+        return o;
+    };
+    // A source its host kind cannot take.
+    {
+        Builder b;
+        b.Binding(C(Value::Float2(1, 2)), 0, kHostKindVec3d);
+        refused(b, "cannot be written");
+    }
+    {
+        Builder b;
+        b.Binding(CF(1), 0, kHostKindBool);
+        refused(b, "cannot be written");
+    }
+    {
+        Builder b;
+        b.Layer(1, 0, 0, kHostKindInt);
+        refused(b, "must be double or float");
+    }
+    // A root input that cannot take a velocity, in any mode.
+    for (LocomotionMode mode : {LocomotionMode::Procedural, LocomotionMode::Capsule,
+                                LocomotionMode::RootMotion}) {
+        Builder b;
+        b.Output(locomotion(mode, 0, kHostKindDouble));
+        refused(b, "must be vec3d, vec3f or matrix4d");
+    }
+    {
+        // No root input: its kind is not looked at.
+        Builder b;
+        b.Output(locomotion(LocomotionMode::Capsule, kNone, kHostKindDouble));
+        accepted(b);
+    }
+    // Two bindings on one input that disagree on its kind.
+    {
+        Builder b;
+        b.Binding(C(Value::Float3(1, 2, 3)), 4, kHostKindVec3d);
+        b.Binding(CF(1), 5, kHostKindDouble);
+        b.Binding(C(Value::Float3(1, 2, 3)), 4, kHostKindVec3f);
+        refused(b, "disagree on its kind");
+    }
+    // Two bindings that agree on the kind but could not blend.
+    {
+        Builder b;
+        b.Binding(C(Value::Float3(1, 2, 3)), 4, kHostKindMatrix4d);
+        b.Binding(C(Value::Quatf(0, 0, 0, 1)), 4, kHostKindMatrix4d);
+        refused(b, "cannot blend");
+    }
+    // Output kinds sharing an input.
+    {
+        Builder b;
+        b.Binding(CF(1), 2, kHostKindDouble);
+        b.Layer(1, 0, 2, kHostKindDouble);
+        refused(b, "different output kinds");
+    }
+    {
+        Builder b;
+        b.Binding(C(Value::Float3(1, 2, 3)), 2, kHostKindVec3d);
+        b.Output(locomotion(LocomotionMode::Procedural, 2, kHostKindVec3d));
+        refused(b, "different output kinds");
+    }
+    {
+        Builder b;
+        b.Output(locomotion(LocomotionMode::Capsule, 2, kHostKindVec3d));
+        b.Event(CB(true), EventEdge::Rising);
+        b.Layer(1, 0, 2, kHostKindDouble);
+        refused(b, "different output kinds");
+    }
+    // What stays legal: bindings of one type, several layer drives, and
+    // unrelated fields of other kinds that happen to name the same index.
+    {
+        Builder b;
+        b.Binding(CF(1), 2, kHostKindDouble);
+        b.Binding(CF(3), 2, kHostKindDouble);
+        b.Layer(1, 0, 3, kHostKindFloat);
+        b.Layer(0.5f, 0, 3, kHostKindFloat);
+        OutputDef event;
+        event.kind = OutputKind::Event;
+        event.trigger = CB(true);
+        event.rigInput = 2;
+        event.hostKind = kHostKindVec3i;
+        event.rootInput = 3;
+        b.Output(event);
+        OutputDef walk = locomotion(LocomotionMode::Capsule, kNone, 0);
+        walk.rigInput = 2;
+        walk.hostKind = kHostKindToken;
+        b.Output(walk);
+        accepted(b);
+    }
+}
+
 } // namespace
 
 int
@@ -458,6 +622,8 @@ main()
     TestLocomotion();
     TestEvents();
     TestConversions();
+    TestProceduralRoot();
+    TestCreateRefusesRigWrites();
     TestNullHost();
     return Finish("brainRuntimeOutputs");
 }

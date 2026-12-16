@@ -5,8 +5,9 @@ Unity, Godot or ros2_control plugin calls to load a `.brainexec` and tick it.
 No C++ type and no USD type crosses it. This page walks the seven pieces a
 plugin needs, then gives a complete fixed-step loop and the rollback calls.
 
-The header is the reference for each function. What one tick does, in
-order, is in [tick.md](tick.md).
+The header is the reference for each function, and every function it
+declares is listed in the [function index](#function-index) at the end of
+this page. What one tick does, in order, is in [tick.md](tick.md).
 
 ## Linking
 
@@ -30,8 +31,10 @@ if (brain_api_version() != BRAIN_C_API_VERSION) { /* refuse to load */ }
 ## Conventions
 
 - **Handles.** `brain_program` is a loaded, immutable program; any number of
-  `brain_instance`s can be created from one. Keep the program alive for as
-  long as its instances.
+  `brain_instance`s can be created from one. An instance keeps the program
+  alive by itself: `brain_program_free` may be called before
+  `brain_destroy`, and the instance stays fully usable. Only the strings a
+  `brain_program_*` lookup returned die with the handle they came from.
 - **Threads.** One `brain_instance` is used from one thread at a time.
   Separate instances are independent. A `brain_program` may be read from
   several threads.
@@ -40,6 +43,21 @@ if (brain_api_version() != BRAIN_C_API_VERSION) { /* refuse to load */ }
   for `error` is allowed. `int` results are 1 for success and 0 for failure.
 - **Robustness.** Every entry point tolerates NULL handles, NULL pointers
   and out-of-range indices, and no C++ exception leaves the library.
+- **Failure returns of the lookups.** For a NULL program or an index out of
+  range, a count is 0, an index (`brain_program_find_*`,
+  `brain_program_tap_rig_output`, `brain_program_tap_slot`,
+  `brain_program_sensor_origin_input`) is `BRAIN_NONE`, a type or kind
+  returned as `uint8_t` (`brain_program_channel_type`,
+  `brain_program_slot_type`, `brain_program_tap_type`,
+  `brain_program_output_kind`, `brain_program_sensor_kind`,
+  `brain_program_sensor_result_type`) is `0xff`, a string is NULL and a
+  float is 0. `brain_get_slot` and `brain_get_out_channel` return 0 and
+  leave `*value` alone; `brain_get_active_state` returns `BRAIN_NONE`, also
+  for a machine that is not running.
+- **Finite values only.** `brain_push_input`, `brain_push_input_from`,
+  `brain_push_drag` and `brain_feed_tap` return 0 and change nothing for a
+  value with a NaN or infinite float component; a `query_sensor` answer
+  with one, or with such a confidence, is dropped.
 - **Indices, not names.** Channels, sources, slots, taps, outputs, sensors
   and rig inputs are addressed by index. Look labels up once, when binding
   (`brain_program_find_*`), never per tick. `BRAIN_NONE` means "not found".
@@ -79,12 +97,20 @@ Runs when the asset is imported or cooked, and again when it is loaded.
    pre-check. The rules are in
    [brainexec-format.md](brainexec-format.md#the-rig-pin).
 3. Resolve what the other pieces need to indices and store them with the
-   asset: channels (`brain_program_find_channel`, `_channel_type`,
-   `_channel_is_out`), sources (`brain_program_find_source`), taps
-   (`brain_program_tap_count`, `_tap_rig_output`, `_tap_type`), event
-   outputs (`brain_program_output_count`, `_output_label`), sensors
-   (`brain_program_sensor_count` and the `brain_program_sensor_*` getters),
-   debug slots (`brain_program_find_slot`).
+   asset: channels (`brain_program_channel_count`,
+   `brain_program_find_channel`, `brain_program_channel_label`,
+   `brain_program_channel_type`, `brain_program_channel_is_out`), sources
+   (`brain_program_source_count`, `brain_program_find_source`,
+   `brain_program_source_label`), taps (`brain_program_tap_count`,
+   `brain_program_tap_rig_output`, `brain_program_tap_type`,
+   `brain_program_tap_slot`, `brain_program_tap_label`), outputs
+   (`brain_program_output_count`, `brain_program_output_label`,
+   `brain_program_output_kind`), sensors (`brain_program_sensor_count` and
+   the `brain_program_sensor_*` getters), and for a debugger slots
+   (`brain_program_slot_count`, `brain_program_find_slot`,
+   `brain_program_slot_label`, `brain_program_slot_type`), machines
+   (`brain_program_machine_count`, `brain_program_machine_label`) and
+   states (`brain_program_state_count`, `brain_program_state_label`).
 
 `brain_format_version()` is the `.brainexec` version the library reads and
 writes; `brain_load` itself refuses a file it cannot read.
@@ -99,14 +125,17 @@ onto the brain's In channels, and reads its Out channels.
 - Before each tick, push the current value:
   `brain_push_input(brain, channel, &value)` writes from source 0;
   `brain_push_input_from(brain, channel, source, &value)` names the source.
-  A push returns 0 for an unknown index, an Out channel, a disabled source
-  or a value of the wrong type.
+  A push returns 0, and changes nothing, for an unknown index, an Out
+  channel, a disabled source, a value of the wrong type or a value with a
+  NaN or infinite component.
 - A channel nobody pushed takes its default on that tick, so push held
   inputs every tick. An event channel is pushed once, on the frame the
   action triggers.
 - Several sources pushing one channel are arbitrated by priority; see
   "Sample inputs" in [tick.md](tick.md#1-sample-inputs).
-- `brain_get_out_channel` reads an Out channel after a tick. To chain two
+- `brain_get_out_channel` reads an Out channel after a tick. The value has
+  the channel's type (`brain_program_channel_type`): an event channel gives
+  a `BRAIN_EVENT` even when the slot behind it is a bool. To chain two
   brains (a mind driving a body), use `brain_set_upstream(body, source,
   mind, &error)` and tick the mind first on every step.
 
@@ -168,7 +197,10 @@ engine side.
 After the rig evaluates, feed each tap: for tap `t`, read rig op output
 `brain_program_tap_rig_output(program, t)`, convert it to a `brain_value` of
 type `brain_program_tap_type(program, t)`, and call `brain_feed_tap(brain,
-t, &value)`; a value of another type is refused. Which rig types convert to
+t, &value)`; a value of another type, or one with a NaN or infinite
+component, is refused (returns 0) and the tap keeps what it had.
+`brain_program_tap_label` names the tap and `brain_program_tap_slot` is the
+slot it fills, for error messages and debug views. Which rig types convert to
 which brain types is the table in `libs/brainRig/rigBinding.h`. For an array
 output, feed once per element; the brain reduces them by the tap's rule. A
 tap not fed keeps its last value and ages.
@@ -198,9 +230,13 @@ calls this ([limitations](tick.md#known-limitations)).
 void (*emit_event)(void *ctx, uint32_t event, const brain_value *payload, size_t payload_count);
 ```
 
-Called when an Event output fires. `event` is the output's index;
-`brain_program_output_label` gives its name for the bind-time lookup of the
-engine-side handler. `payload` holds the values of the output's payload
+Called when an Event output fires. `event` is the output's index. At bind
+time, walk the outputs once: those for which
+`brain_program_output_kind(program, output)` is `BRAIN_OUTPUT_EVENT` are
+the events, and `brain_program_output_label` gives each one's name for the
+lookup of the engine-side handler. (The other kinds are
+`BRAIN_OUTPUT_RIG_BINDING`, `BRAIN_OUTPUT_LAYER_DRIVE` and
+`BRAIN_OUTPUT_LOCOMOTION`.) `payload` holds the values of the output's payload
 slots, in order, and is valid only during the call (NULL when
 `payload_count` is 0). Events arrive after the rig commit, in output order.
 Do not call back into the same `brain_instance` from the callback; queue the
@@ -216,14 +252,16 @@ Called at the end of a tick for each sensor whose period is due. `*result`
 arrives preset to the zero of the sensor's result type and `*confidence` to
 1, so fill in the components and return 1; return 0 for "no answer". The
 answer lands in the brain's slot on the **next** tick. An answer whose type
-is not the sensor's result type is dropped.
+is not the sensor's result type, or that has a NaN or infinite component or
+confidence, is dropped.
 
 What a sensor asks for is read once, at bind time, from the program:
 `brain_program_sensor_kind` (0 sight, 1 hearing, 2 nav query, 3 raycast,
 4 proximity), `_sensor_range` (metres), `_sensor_fov` (degrees),
 `_sensor_origin_input` (the rig host input of its origin, or `BRAIN_NONE`),
 `_sensor_filter_tag_count` / `_sensor_filter_tag`, `_sensor_result_type`
-(the type an answer must have), `_sensor_period_ticks` and `_sensor_label`.
+(the type an answer must have), `_sensor_period_ticks` and `_sensor_label`
+(each spelled out in the [function index](#function-index)).
 The brain passes only the index per query; how a kind is turned into an
 engine query is the plugin's to define.
 
@@ -513,7 +551,11 @@ size_t wrote = brain_snapshot(brain, buffer, buffer_cap);
 ```
 
 `brain_snapshot` returns the size needed and writes only when `cap` is large
-enough. The size varies with the state, so ask each time or keep headroom.
+enough. **The size is not a constant of the program.** It varies from tick
+to tick with the state (inputs pushed and not yet ticked, drags on inputs
+no output writes, the transitions fired in the last tick), so size every
+call: a buffer that was large enough last tick may be too small now, and a
+return value above `cap` means nothing was written.
 
 Roll back and resimulate:
 
@@ -531,7 +573,16 @@ for (tick = saved_tick + 1; tick <= present_tick; ++tick) {
 Rules:
 
 - A snapshot restores only into an instance of the **same program with the
-  same seed**; anything else returns 0 and changes nothing.
+  same seed**; anything else returns 0 and changes nothing. "The same
+  program" means the same content: a snapshot carries a hash of the
+  program's `.brainexec` bytes, so a recompiled brain that differs in one
+  constant or one label refuses the snapshots of the old one, even though
+  its tables have the same sizes. Instances created from two loads of the
+  same file exchange snapshots freely.
+- Snapshots are for rollback within one run of one build of the library.
+  The layout has a version (2 as of the content hash), and a library with
+  another layout version refuses the bytes; do not store them in save
+  games.
 - The rig is not in the snapshot. Roll the rig runtime back with it, or
   re-evaluate it during the resimulation, so the taps fed at each
   resimulated tick are the ones the original run fed.
@@ -543,19 +594,60 @@ Rules:
 - Upstream links (`brain_set_upstream`) are not part of a snapshot; they
   stay as they are. Snapshot and restore the mind and the body together.
 
+## Function index
+
+Every function `capi/brain_c.h` declares. `docsCApiCurrent` (ctest) and
+`bin/lint` fail when the header declares one that is missing here, that
+`capi/brain_c.map` does not export, or that the C99 driver
+`tests/brainE2ECApi.c` never calls.
+
+| Function | What it does |
+|---|---|
+| `brain_api_version` | the `BRAIN_C_API_VERSION` the library was built with |
+| `brain_format_version` | the `.brainexec` format version it reads and writes |
+| `brain_load` | a `brain_program` from `.brainexec` bytes; NULL with `*error` when refused |
+| `brain_program_free` | frees the handle; instances created from it stay valid |
+| `brain_free_string` | frees an error message |
+| `brain_program_rig_hash`, `brain_program_rigexec_format`, `brain_program_registry_abi` | the rig pin: table hash (0: compiled against no rig), `.rigexec` format version, op registry ABI |
+| `brain_program_tick_rate` | ticks per second |
+| `brain_program_seed` | the authored seed, for `brain_create` |
+| `brain_hash_rig_table` | the hash of a rig's host input and op output tables; never 0 for a table, 0 only for a NULL array with a non-zero count |
+| `brain_program_check_rig` | 1 when the program may run against that rig. `rig_hash` 0 means "no rig is bound": the program must then be pinned to none, and the two versions are not compared |
+| `brain_program_channel_count`, `brain_program_find_channel`, `brain_program_channel_label`, `brain_program_channel_type`, `brain_program_channel_is_out` | channels: count, index by label, label, `brain_value_type`, 1 for an Out channel |
+| `brain_program_source_count`, `brain_program_find_source`, `brain_program_source_label` | sources: count, index by label, label |
+| `brain_program_tap_count`, `brain_program_tap_rig_output`, `brain_program_tap_type`, `brain_program_tap_slot`, `brain_program_tap_label` | taps: count, the rig op output read, the value type to feed, the slot filled, label |
+| `brain_program_output_count`, `brain_program_output_label`, `brain_program_output_kind` | outputs: count, label, `brain_output_kind` (`BRAIN_OUTPUT_EVENT` marks the indices `emit_event` reports) |
+| `brain_program_slot_count`, `brain_program_find_slot`, `brain_program_slot_label`, `brain_program_slot_type` | slots: count, index by label, label, the `brain_value_type` `brain_get_slot` gives |
+| `brain_program_machine_count`, `brain_program_machine_label` | state machines: count, label |
+| `brain_program_state_count`, `brain_program_state_label` | states, numbered program-wide as `brain_get_active_state` returns them: count, label |
+| `brain_program_sensor_count`, `brain_program_sensor_label`, `brain_program_sensor_kind`, `brain_program_sensor_range`, `brain_program_sensor_fov`, `brain_program_sensor_origin_input`, `brain_program_sensor_result_type`, `brain_program_sensor_period_ticks`, `brain_program_sensor_filter_tag_count`, `brain_program_sensor_filter_tag` | sensors: count, label, kind, range in metres, field of view in degrees, the rig input of the origin or `BRAIN_NONE`, the type an answer must have, how often the brain asks, and the filter tags |
+| `brain_create` | an instance of a program with a host and a seed; it keeps the program alive |
+| `brain_destroy` | frees the instance |
+| `brain_push_input`, `brain_push_input_from` | queue a value on an In channel from source 0 / a named source |
+| `brain_push_drag` | queue a drag sample (held) or a release on a rig input |
+| `brain_feed_tap` | feed a tap's value from the rig's last evaluation |
+| `brain_set_upstream` | link an upstream source to a mind's Out channels; NULL unlinks |
+| `brain_tick` | one fixed step |
+| `brain_tick_count` | steps run so far |
+| `brain_get_slot` | a slot's value, in the slot's type |
+| `brain_get_out_channel` | an Out channel's value, in the channel's type |
+| `brain_get_active_state` | the active state of a machine, or `BRAIN_NONE` while it is not running |
+| `brain_snapshot` | the instance's state as bytes; returns the size needed, which varies per tick |
+| `brain_restore` | puts a snapshot of the same program and seed back; 0 and no change otherwise |
+
 ## Gaps
 
 Things an integration will want that `brain_c` (API version 1) does not
 expose yet. Each is available in the C++ API.
 
-- **Tap details.** A tap's value type is available
-  (`brain_program_tap_type`); its label, slot and reduce rule are not.
-- **Machines and states.** `brain_get_active_state` takes a machine index,
-  but there is no machine count, no label lookup for machines or states.
-- **Output kinds.** `brain_program_output_count` and `_output_label` cover
-  every output; nothing says which ones are events.
-- **Slot and source labels by index**, slot types, slot meta (age,
-  confidence), `IsBlending`, fired transitions, the last rig write.
+- **Tap reduce rules.** A tap's label, slot and value type are available;
+  its reduce rule is not (the brain applies it, so a bridge rarely needs
+  it).
+- **Machine structure.** Machines and states have counts and labels, but
+  nothing says which machine a state belongs to, which machine is the entry
+  machine, or which states nest a machine.
+- **Slot meta** (age, confidence, source), `IsBlending`, fired transitions,
+  the last rig write.
 - **Recording and replay** (`SetRecording`, `ReplayNextTick`).
 - **Op registration.** External ops are registered in C++
   ([ops.md](ops.md#register-an-external-op)).

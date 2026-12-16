@@ -1,6 +1,7 @@
 #include "brainRig/rigBinding.h"
 
 #include "brainBinary/binary.h"
+#include "brainBinary/hostKinds.h"
 
 #include "rigExec/api/registry.h"
 #include "rigExecBinary/format.h"
@@ -12,20 +13,33 @@
 
 namespace brain {
 
-// The host kind numbers a brain program stores are rigExec's.
-#define BRAIN_RIG_KIND_IS(name, number)                                        \
-    static_assert(uint8_t(rigExec::RigExecHostValueKind::name) == number,      \
+// The host kind numbers a brain program stores (brainBinary/hostKinds.h)
+// are rigExec's.
+#define BRAIN_RIG_KIND_IS(name)                                                \
+    static_assert(uint8_t(rigExec::RigExecHostValueKind::name) ==              \
+                      kHostKind##name,                                         \
                   "host kind " #name " is not numbered as usdBrain expects")
-BRAIN_RIG_KIND_IS(Double, 0);
-BRAIN_RIG_KIND_IS(Float, 1);
-BRAIN_RIG_KIND_IS(Bool, 2);
-BRAIN_RIG_KIND_IS(Int, 3);
-BRAIN_RIG_KIND_IS(Matrix4d, 4);
-BRAIN_RIG_KIND_IS(Token, 5);
-BRAIN_RIG_KIND_IS(Vec3d, 6);
-BRAIN_RIG_KIND_IS(Vec3f, 7);
-BRAIN_RIG_KIND_IS(Vec3i, 17);
+BRAIN_RIG_KIND_IS(Double);
+BRAIN_RIG_KIND_IS(Float);
+BRAIN_RIG_KIND_IS(Bool);
+BRAIN_RIG_KIND_IS(Int);
+BRAIN_RIG_KIND_IS(Matrix4d);
+BRAIN_RIG_KIND_IS(Token);
+BRAIN_RIG_KIND_IS(Vec3d);
+BRAIN_RIG_KIND_IS(Vec3f);
+BRAIN_RIG_KIND_IS(IntArray);
+BRAIN_RIG_KIND_IS(FloatArray);
+BRAIN_RIG_KIND_IS(DoubleArray);
+BRAIN_RIG_KIND_IS(Vec2fArray);
+BRAIN_RIG_KIND_IS(Vec3fArray);
+BRAIN_RIG_KIND_IS(Vec3dArray);
+BRAIN_RIG_KIND_IS(Matrix4dArray);
+BRAIN_RIG_KIND_IS(TokenArray);
+BRAIN_RIG_KIND_IS(BoolArray);
+BRAIN_RIG_KIND_IS(Vec3i);
 #undef BRAIN_RIG_KIND_IS
+static_assert(uint8_t(rigExec::RigExecHostValueKind::Vec3i) + 1 == kHostKindCount,
+              "hostKinds.h does not list every rigExec host value kind");
 
 namespace {
 

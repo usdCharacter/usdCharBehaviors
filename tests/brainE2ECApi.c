@@ -4,6 +4,7 @@
  * non-zero when a check fails. */
 #include "brain_c.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -189,6 +190,7 @@ main(int argc, char **argv)
     size_t size = 0;
     char *error = NULL;
     brain_program *program;
+    brain_program *spare;
     brain_instance *brain;
     brain_host host;
     host_log log;
@@ -222,6 +224,8 @@ main(int argc, char **argv)
 
     program = brain_load(bytes, size, &error);
     CHECK(program != NULL && error == NULL);
+    spare = brain_load(bytes, size, NULL);
+    CHECK(spare != NULL);
     free(bytes);
     if (!program) {
         printf("brain_load: %s\n", error ? error : "(no reason)");
@@ -244,14 +248,40 @@ main(int argc, char **argv)
     CHECK(brain_program_source_count(program) == 2);
     CHECK(brain_program_find_source(program, "Player") == 0);
     CHECK(brain_program_find_source(program, "Ai") == 1);
+    CHECK(strcmp(brain_program_source_label(program, 0), "Player") == 0);
+    CHECK(strcmp(brain_program_source_label(program, 1), "Ai") == 0);
+    CHECK(brain_program_source_label(program, 2) == NULL);
     CHECK(brain_program_tap_count(program) == 3);
     CHECK(brain_program_tap_rig_output(program, 2) == 2);
     CHECK(brain_program_tap_rig_output(program, 3) == BRAIN_NONE);
     CHECK(brain_program_tap_type(program, 0) == BRAIN_BOOL);
     CHECK(brain_program_tap_type(program, 2) == BRAIN_FLOAT3);
+    CHECK(brain_program_tap_slot(program, 0) ==
+          brain_program_find_slot(program, "footL:contact"));
+    CHECK(brain_program_tap_slot(program, 2) == 5);
+    CHECK(brain_program_tap_slot(program, 3) == BRAIN_NONE);
+    CHECK(strcmp(brain_program_tap_label(program, 1), "FootContactR") == 0);
+    CHECK(brain_program_tap_label(program, 3) == NULL);
     CHECK(brain_program_output_count(program) == 4);
     CHECK(strcmp(brain_program_output_label(program, 0), "CrouchLayer") == 0);
     CHECK(brain_program_output_label(program, 4) == NULL);
+    CHECK(brain_program_output_kind(program, 0) == BRAIN_OUTPUT_LAYER_DRIVE);
+    CHECK(brain_program_output_kind(program, 1) == BRAIN_OUTPUT_RIG_BINDING);
+    CHECK(brain_program_output_kind(program, 2) == BRAIN_OUTPUT_LOCOMOTION);
+    CHECK(brain_program_output_kind(program, 3) == BRAIN_OUTPUT_EVENT);
+    CHECK(brain_program_output_kind(program, 4) == 0xff);
+    {
+        /* An event bridge finds its events by walking the outputs. */
+        uint32_t output, events = 0, last = BRAIN_NONE;
+        for (output = 0; output < brain_program_output_count(program); ++output)
+            if (brain_program_output_kind(program, output) == BRAIN_OUTPUT_EVENT) {
+                ++events;
+                last = output;
+            }
+        CHECK(events == 1);
+        CHECK(last != BRAIN_NONE &&
+              strcmp(brain_program_output_label(program, last), "Landed") == 0);
+    }
     CHECK(brain_program_sensor_count(program) == 0);
     CHECK(brain_program_sensor_label(program, 0) == NULL);
     CHECK(brain_program_sensor_kind(program, 0) == 0xff);
@@ -265,6 +295,19 @@ main(int argc, char **argv)
     CHECK(brain_program_slot_count(program) == 6);
     CHECK(brain_program_find_slot(program, "move") == 0);
     CHECK(brain_program_find_slot(program, "nope") == BRAIN_NONE);
+    CHECK(brain_program_slot_type(program, 0) == BRAIN_FLOAT2);
+    CHECK(brain_program_slot_type(program, 1) == BRAIN_BOOL);
+    CHECK(brain_program_slot_type(program, 5) == BRAIN_FLOAT3);
+    CHECK(brain_program_slot_type(program, 6) == 0xff);
+    CHECK(strcmp(brain_program_slot_label(program, 4), "verticalSpeed") == 0);
+    CHECK(brain_program_slot_label(program, 6) == NULL);
+    CHECK(brain_program_machine_count(program) == 1);
+    CHECK(strcmp(brain_program_machine_label(program, 0), "Main") == 0);
+    CHECK(brain_program_machine_label(program, 1) == NULL);
+    CHECK(brain_program_state_count(program) == 3);
+    CHECK(strcmp(brain_program_state_label(program, 0), "Ground") == 0);
+    CHECK(strcmp(brain_program_state_label(program, 2), "Land") == 0);
+    CHECK(brain_program_state_label(program, 3) == NULL);
 
     /* The rig pin. */
     {
@@ -381,6 +424,33 @@ main(int argc, char **argv)
     v = make_value(9, 0, 0.0f, 0.0f, 0.0f);
     CHECK(!brain_push_input(brain, 0, &v));
     CHECK(!brain_feed_tap(brain, 7, &v));
+    {
+        /* A NaN or an infinity is refused and changes nothing. */
+        size_t before_size = 0, after_size = 0;
+        uint8_t *before = take_snapshot(brain, &before_size);
+        uint8_t *after;
+        v = make_value(BRAIN_FLOAT2, 0, NAN, 0.0f, 0.0f);
+        CHECK(!brain_push_input(brain, 0, &v));
+        CHECK(!brain_push_input_from(brain, 0, 1, &v));
+        v = make_value(BRAIN_FLOAT2, 0, 0.0f, -INFINITY, 0.0f);
+        CHECK(!brain_push_input(brain, 0, &v));
+        v = make_value(BRAIN_FLOAT, 0, INFINITY, 0.0f, 0.0f);
+        CHECK(!brain_push_input_from(brain, 2, 1, &v));
+        v = make_value(BRAIN_FLOAT3, 0, 1.0f, 2.0f, NAN);
+        CHECK(!brain_feed_tap(brain, 2, &v));
+        CHECK(!brain_push_drag(brain, 1, &v, 1));
+        v = make_value(BRAIN_FLOAT, 0, NAN, 0.0f, 0.0f);
+        CHECK(!brain_push_drag(brain, 0, &v, 1));
+        CHECK(!brain_push_drag(brain, 77, &v, 1));
+        after = take_snapshot(brain, &after_size);
+        CHECK(before && after && before_size == after_size &&
+              memcmp(before, after, before_size) == 0);
+        free(before);
+        free(after);
+        /* A component the type does not use is not looked at. */
+        v = make_value(BRAIN_FLOAT2, 0, 1.0f, 0.0f, NAN);
+        CHECK(brain_push_input(brain, 0, &v));
+    }
 
     /* A drag on the foot goal: the dragged value reaches the rig. */
     v = make_value(BRAIN_FLOAT3, 0, 7.0f, 8.0f, 9.0f);
@@ -428,6 +498,35 @@ main(int argc, char **argv)
         CHECK(brain_tick_count(quiet) == 1);
         brain_destroy(quiet);
     }
+    /* The instance keeps the program alive: the handle may go first. */
+    {
+        brain_instance *orphan = brain_create(spare, &host, 42, NULL);
+        const unsigned capsules_before = log.capsules;
+        CHECK(orphan != NULL);
+        brain_program_free(spare);
+        spare = NULL;
+        for (tick = 1; orphan && tick <= 20; ++tick) {
+            v = make_value(BRAIN_FLOAT2, 0, 1.0f, 0.0f, 0.0f);
+            CHECK(brain_push_input(orphan, 0, &v));
+            v = make_value(BRAIN_BOOL, 1, 0.0f, 0.0f, 0.0f);
+            CHECK(brain_feed_tap(orphan, 0, &v));
+            brain_tick(orphan);
+        }
+        CHECK(brain_tick_count(orphan) == 20);
+        CHECK(log.capsules == capsules_before + 20);
+        CHECK(brain_get_slot(orphan, 0, &v) && v.type == BRAIN_FLOAT2 &&
+              v.f[0] == 1.0f);
+        CHECK(!brain_get_slot(orphan, 6, &v));
+        {
+            size_t orphan_size = 0;
+            uint8_t *orphan_bytes = take_snapshot(orphan, &orphan_size);
+            CHECK(orphan_bytes && brain_restore(orphan, orphan_bytes, orphan_size));
+            free(orphan_bytes);
+        }
+        brain_destroy(orphan);
+    }
+    brain_program_free(spare);
+
     brain_tick(NULL);
     brain_destroy(NULL);
     brain_program_free(NULL);
@@ -438,6 +537,16 @@ main(int argc, char **argv)
     CHECK(brain_snapshot(NULL, NULL, 0) == 0);
     CHECK(brain_get_active_state(NULL, 0) == BRAIN_NONE);
     CHECK(brain_program_channel_count(NULL) == 0);
+    CHECK(brain_program_source_label(NULL, 0) == NULL);
+    CHECK(brain_program_tap_slot(NULL, 0) == BRAIN_NONE);
+    CHECK(brain_program_tap_label(NULL, 0) == NULL);
+    CHECK(brain_program_output_kind(NULL, 0) == 0xff);
+    CHECK(brain_program_slot_type(NULL, 0) == 0xff);
+    CHECK(brain_program_slot_label(NULL, 0) == NULL);
+    CHECK(brain_program_machine_count(NULL) == 0);
+    CHECK(brain_program_machine_label(NULL, 0) == NULL);
+    CHECK(brain_program_state_count(NULL) == 0);
+    CHECK(brain_program_state_label(NULL, 0) == NULL);
 
     brain_destroy(brain);
     brain_program_free(program);
