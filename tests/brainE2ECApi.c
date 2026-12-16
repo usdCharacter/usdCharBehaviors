@@ -1,6 +1,7 @@
 /* The C API from C99: includes brain_c.h as a C compiler sees it and
- * drives every function against the example brain's .brainexec, whose
- * path is the one argument (brainE2EWriteExample writes it). Returns
+ * drives every function against the example brain's .brainexec and the
+ * blend brain's (clips, inertializers, a hardware bridge), whose paths
+ * are the two arguments (brainE2EWriteExample writes both). Returns
  * non-zero when a check fails. */
 #include "brain_c.h"
 
@@ -186,6 +187,265 @@ step(brain_instance *brain, const brain_program *program, uint64_t tick)
     brain_tick(brain);
 }
 
+/* What the blend brain's host saw. */
+typedef struct blend_log {
+    unsigned releases;
+    uint32_t released_input;
+    uint8_t released_commit;
+    brain_value released_value;
+    double walk_time; /* last double set on rig input 3 */
+    int walk_time_set;
+    int32_t body_pulse; /* last int set on rig input 13 */
+    double body_duration;
+} blend_log;
+
+static int
+blend_set_rig_input(void *ctx, uint32_t input, uint8_t host_kind,
+                    const void *value)
+{
+    blend_log *log = (blend_log *)ctx;
+    if (input == 3 && host_kind == 0) {
+        memcpy(&log->walk_time, value, sizeof(double));
+        log->walk_time_set = 1;
+    }
+    if (input == 13 && host_kind == 3)
+        memcpy(&log->body_pulse, value, sizeof(int32_t));
+    if (input == 14 && host_kind == 0)
+        memcpy(&log->body_duration, value, sizeof(double));
+    return 1;
+}
+
+static void
+blend_drag_released(void *ctx, uint32_t rig_input, const brain_value *value,
+                    uint8_t commit)
+{
+    blend_log *log = (blend_log *)ctx;
+    ++log->releases;
+    log->released_input = rig_input;
+    log->released_commit = commit;
+    log->released_value = *value;
+}
+
+/* The blend brain: clip time, the manip getters and the release
+ * callback, then its hardware bridge through a joint loop fed with what
+ * the brain wrote. */
+static void
+run_blend(const char *path)
+{
+    enum { JOINTS = 2 };
+    uint8_t *bytes;
+    size_t size = 0;
+    char *error = NULL;
+    brain_program *program;
+    brain_instance *brain;
+    brain_joint_loop *loop;
+    brain_host host;
+    blend_log log;
+    brain_value v;
+    double seconds = -1.0;
+    double targets[JOINTS];
+    double measured[JOINTS] = {0.0, 0.0};
+    double efforts[JOINTS] = {0.0, 0.0};
+    double positions[JOINTS], velocities[JOINTS], command_efforts[JOINTS];
+    uint8_t modes[JOINTS];
+    uint32_t speed, dash, walk = BRAIN_NONE, lean_input, walk_input, k;
+    int tick, step, published = 0;
+    uint8_t trip = BRAIN_TRIP_NONE;
+
+    bytes = read_file(path, &size);
+    if (!bytes) {
+        printf("cannot read %s\n", path);
+        ++failures;
+        return;
+    }
+    program = brain_load(bytes, size, &error);
+    free(bytes);
+    CHECK(program != NULL && error == NULL);
+    if (!program) {
+        brain_free_string(error);
+        return;
+    }
+
+    /* What the program says of itself. */
+    CHECK(brain_program_manip_commit(program) == BRAIN_COMMIT_ANIMATION);
+    CHECK(brain_program_manip_layer_input(program) == BRAIN_NONE);
+    CHECK(brain_program_manip_pause_while_held(program) == 0);
+    CHECK(brain_program_inner_rate(program) == 500.0);
+    for (k = 0; k < brain_program_output_count(program); ++k)
+        if (strcmp(brain_program_output_label(program, k), "Walk") == 0)
+            walk = k;
+    CHECK(walk != BRAIN_NONE);
+    CHECK(brain_program_output_clip_length(program, walk) == 1.1);
+    CHECK(brain_program_output_clip_length(program, 9999) == 0.0);
+    CHECK(brain_program_bridge_count(program) == 1);
+    CHECK(strcmp(brain_program_bridge_label(program, 0), "Arm") == 0);
+    CHECK(brain_program_bridge_rate(program, 0) == 500.0);
+    CHECK(brain_program_bridge_joint_count(program, 0) == JOINTS);
+    CHECK(strcmp(brain_program_bridge_hardware_joint(program, 0, 0),
+                 "lean_joint") == 0);
+    CHECK(strcmp(brain_program_bridge_hardware_joint(program, 0, 1),
+                 "walk_joint") == 0);
+    CHECK(brain_program_bridge_joint_source(program, 0, 1) ==
+          BRAIN_JOINT_FROM_RIG_INPUT);
+    lean_input = brain_program_bridge_joint_index(program, 0, 0);
+    walk_input = brain_program_bridge_joint_index(program, 0, 1);
+    CHECK(lean_input == 17 && walk_input == 2);
+    /* Out of range and NULL. */
+    CHECK(brain_program_bridge_label(program, 1) == NULL);
+    CHECK(brain_program_bridge_rate(program, 1) == 0.0);
+    CHECK(brain_program_bridge_joint_count(program, 1) == 0);
+    CHECK(brain_program_bridge_hardware_joint(program, 0, 2) == NULL);
+    CHECK(brain_program_bridge_joint_source(program, 0, 2) == 0xff);
+    CHECK(brain_program_bridge_joint_index(program, 1, 0) == BRAIN_NONE);
+    CHECK(brain_program_bridge_count(NULL) == 0);
+    CHECK(brain_program_manip_commit(NULL) == 0xff);
+    CHECK(brain_program_manip_layer_input(NULL) == BRAIN_NONE);
+    CHECK(brain_program_manip_pause_while_held(NULL) == 0);
+    CHECK(brain_program_inner_rate(NULL) == 0.0);
+    CHECK(brain_program_output_clip_length(NULL, 0) == 0.0);
+
+    memset(&log, 0, sizeof(log));
+    memset(&host, 0, sizeof(host));
+    host.struct_size = sizeof(host);
+    host.ctx = &log;
+    host.set_rig_input = blend_set_rig_input;
+    host.drag_released = blend_drag_released;
+    brain = brain_create(program, &host, brain_program_seed(program), &error);
+    CHECK(brain != NULL);
+    loop = brain_joint_loop_create(program, 0, &error);
+    CHECK(loop != NULL && error == NULL);
+    CHECK(brain_joint_loop_create(program, 1, &error) == NULL && error != NULL);
+    brain_free_string(error);
+    error = NULL;
+    CHECK(brain_joint_loop_create(NULL, 0, NULL) == NULL);
+    if (!brain || !loop) {
+        brain_joint_loop_destroy(loop);
+        brain_destroy(brain);
+        brain_program_free(program);
+        return;
+    }
+    CHECK(brain_joint_loop_joint_count(loop) == JOINTS);
+    CHECK(brain_joint_loop_trip(loop) == BRAIN_TRIP_NONE);
+
+    speed = brain_program_find_channel(program, "Speed");
+    dash = brain_program_find_channel(program, "Dash");
+    CHECK(speed != BRAIN_NONE && dash != BRAIN_NONE);
+    CHECK(!brain_get_clip_time(brain, walk, &seconds)); /* not playing yet */
+    CHECK(!brain_get_last_rig_write(brain, lean_input, &v));
+
+    /* 30 brain ticks at 30 Hz; after each, the two joint targets are what
+     * the brain wrote, and the joint loop steps 500 / 30 times. */
+    for (tick = 1; tick <= 30; ++tick) {
+        v = make_value(BRAIN_FLOAT, 0, 0.6f, 0.0f, 0.0f);
+        CHECK(brain_push_input(brain, speed, &v));
+        if (tick == 12) {
+            v = make_value(BRAIN_EVENT, 1, 0.0f, 0.0f, 0.0f);
+            CHECK(brain_push_input(brain, dash, &v));
+        }
+        if (tick == 20) {
+            v = make_value(BRAIN_FLOAT, 0, 0.125f, 0.0f, 0.0f);
+            CHECK(brain_push_drag(brain, lean_input, &v, 1));
+        }
+        if (tick == 22)
+            CHECK(brain_push_drag(brain, lean_input, &v, 0));
+        brain_tick(brain);
+        if (tick == 10) {
+            /* Move was entered on tick 1 and its cross-fade let the walk
+             * drive write from tick 2: the clip has played for a while. */
+            CHECK(brain_get_clip_time(brain, walk, &seconds));
+            CHECK(seconds > 0.0 && seconds < 1.1);
+            CHECK(log.walk_time_set && log.walk_time == seconds);
+            CHECK(brain_get_clip_time(brain, walk, NULL));
+        }
+        if (tick == 12) {
+            /* The dash is an inertialize transition: pulse 1, 0.15 s
+             * (4.5 ticks, rounded to 5, of a thirtieth of a second). */
+            CHECK(log.body_pulse == 1);
+            CHECK(fabs(log.body_duration - 5.0 / 30.0) < 1e-12);
+        }
+        targets[0] = 0.0;
+        targets[1] = 0.0;
+        if (brain_get_last_rig_write(brain, lean_input, &v) &&
+            v.type == BRAIN_FLOAT)
+            targets[0] = v.f[0];
+        if (brain_get_last_rig_write(brain, walk_input, &v) &&
+            v.type == BRAIN_FLOAT)
+            targets[1] = v.f[0];
+        published += brain_joint_loop_publish(loop, (uint64_t)tick, targets,
+                                              JOINTS);
+        for (step = 0; step < 17; ++step) {
+            trip = brain_joint_loop_step(loop, 0.002, measured, NULL, efforts,
+                                         positions, velocities,
+                                         command_efforts, modes, JOINTS);
+            CHECK(trip == BRAIN_TRIP_NONE);
+            /* Safety: inside the limits, under the velocity cap. */
+            CHECK(positions[0] >= -0.5 && positions[0] <= 0.75);
+            CHECK(positions[1] >= 0.0 && positions[1] <= 1.0);
+            CHECK(fabs(velocities[0]) <= 1.5 && fabs(velocities[1]) <= 1.5);
+            CHECK(modes[0] == BRAIN_JOINT_POSITION && command_efforts[1] == 0.0);
+            measured[0] = positions[0];
+            measured[1] = positions[1];
+        }
+    }
+    CHECK(published == 30);
+    /* The drag was held on ticks 20 and 21 and released on 22. */
+    CHECK(log.releases == 1 && log.released_input == lean_input);
+    CHECK(log.released_commit == BRAIN_COMMIT_ANIMATION);
+    CHECK(log.released_value.type == BRAIN_FLOAT &&
+          log.released_value.f[0] == 0.125f);
+    /* The lean joint follows the speed the brain was given. */
+    CHECK(positions[0] > 0.3 && positions[0] <= 0.6 + 1e-6);
+
+    /* A refused publication, the e-stop, and the reset rules. */
+    CHECK(!brain_joint_loop_publish(loop, 31, targets, 1));
+    CHECK(!brain_joint_loop_publish(loop, 31, NULL, JOINTS));
+    CHECK(!brain_joint_loop_publish(NULL, 31, targets, JOINTS));
+    brain_joint_loop_set_estop(loop, 1);
+    trip = brain_joint_loop_step(loop, 0.002, measured, NULL, efforts,
+                                 positions, velocities, command_efforts, modes,
+                                 JOINTS);
+    CHECK(trip == BRAIN_TRIP_ESTOP && brain_joint_loop_trip(loop) == BRAIN_TRIP_ESTOP);
+    /* This bridge's Safety damps on a trip. */
+    CHECK(modes[0] == BRAIN_JOINT_DAMP && modes[1] == BRAIN_JOINT_DAMP);
+    CHECK(velocities[0] == 0.0 && command_efforts[0] == 0.0);
+    CHECK(!brain_joint_loop_reset(loop, measured, efforts, JOINTS)); /* requested */
+    brain_joint_loop_set_estop(loop, 0);
+    CHECK(!brain_joint_loop_reset(loop, measured, efforts, JOINTS)); /* no target */
+    CHECK(brain_joint_loop_publish(loop, 31, targets, JOINTS));
+    CHECK(!brain_joint_loop_reset(loop, NULL, NULL, JOINTS));
+    CHECK(!brain_joint_loop_reset(loop, measured, efforts, 1));
+    CHECK(brain_joint_loop_reset(loop, measured, NULL, JOINTS));
+    CHECK(brain_joint_loop_trip(loop) == BRAIN_TRIP_NONE);
+    trip = brain_joint_loop_step(loop, 0.002, measured, NULL, NULL, positions,
+                                 velocities, command_efforts, modes, JOINTS);
+    CHECK(trip == BRAIN_TRIP_NONE && modes[0] == BRAIN_JOINT_POSITION);
+    /* The watchdog: 0.1 s of steps with no brain tick. */
+    for (step = 0; step < 60 && trip == BRAIN_TRIP_NONE; ++step)
+        trip = brain_joint_loop_step(loop, 0.002, NULL, NULL, NULL, positions,
+                                     velocities, command_efforts, modes, JOINTS);
+    CHECK(trip == BRAIN_TRIP_WATCHDOG && step > 45);
+    /* A step that cannot be acted on, and NULL handles. */
+    CHECK(brain_joint_loop_step(loop, 0.002, measured, NULL, NULL, positions,
+                                velocities, command_efforts, NULL, JOINTS) ==
+          BRAIN_TRIP_WATCHDOG); /* the first reason stays */
+    CHECK(brain_joint_loop_step(NULL, 0.002, measured, NULL, NULL, positions,
+                                velocities, command_efforts, modes, JOINTS) ==
+          BRAIN_TRIP_BAD_INPUT);
+    CHECK(brain_joint_loop_joint_count(NULL) == 0);
+    CHECK(brain_joint_loop_trip(NULL) == BRAIN_TRIP_NONE);
+    CHECK(!brain_joint_loop_reset(NULL, measured, NULL, JOINTS));
+    brain_joint_loop_set_estop(NULL, 1);
+    brain_joint_loop_destroy(NULL);
+    CHECK(!brain_get_clip_time(NULL, 0, &seconds));
+    CHECK(!brain_get_clip_time(brain, 9999, &seconds));
+    CHECK(!brain_get_last_rig_write(NULL, 0, &v));
+    CHECK(!brain_get_last_rig_write(brain, lean_input, NULL));
+
+    brain_joint_loop_destroy(loop);
+    brain_destroy(brain);
+    brain_program_free(program);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -206,8 +466,8 @@ main(int argc, char **argv)
     uint32_t ground, state_at_10;
     unsigned events_at_10;
 
-    if (argc != 2) {
-        printf("expected the example .brainexec\n");
+    if (argc != 3) {
+        printf("expected the example .brainexec and the blend .brainexec\n");
         return 2;
     }
     bytes = read_file(argv[1], &size);
@@ -622,6 +882,8 @@ main(int argc, char **argv)
 
     brain_destroy(brain);
     brain_program_free(program);
+
+    run_blend(argv[2]);
 
     if (failures) {
         printf("brainE2ECApi: %d check(s) FAILED\n", failures);

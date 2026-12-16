@@ -8,9 +8,9 @@ What one tick does is in [tick.md](tick.md).
 ## The pipeline
 
 ```
-USD stage                      authored brain prims (schemas: not yet)
+USD stage                      authored brain prims (schemas: libs/usdBrain)
    |
-   |  brainLoader / brainc     scene walk (not yet)
+   |  brainLoader / brainc     scene walk (USD-bound; USDBRAIN_WITH_USD)
    v
 BrainDesc                      neutral description: ids, types, labels, seconds
    |
@@ -36,11 +36,14 @@ Brain  ---- Tick() ---->  Host  ---->  rig
 
 Stage by stage:
 
-1. **USD stage to `BrainDesc`** (not yet). The scene walk reads the brain
-   prims, resolves every rig target to an index into the rig's host inputs
-   or published op outputs, converts nothing else, and fills a `BrainDesc`
-   (`libs/brainCompile/desc.h`). No USD type crosses into the description.
-   Until the walk exists, a `BrainDesc` is built in C++, as the tests do.
+1. **USD stage to `BrainDesc`** (`libs/brainLoader`, driven by
+   `tools/brainc`). The scene walk reads the brain prims the schemas of
+   `libs/usdBrain` define, resolves every rig target to an index into the
+   rig's host inputs or published op outputs, converts nothing else, and
+   fills a `BrainDesc` (`libs/brainCompile/desc.h`). No USD type crosses
+   into the description. It is the one USD-bound step, built only with
+   `USDBRAIN_WITH_USD`; see the READMEs of the three directories. A
+   `BrainDesc` can also be built in C++, as the tests of the band do.
 2. **`BrainDesc` to `Program`** (`brain::Compile`). The compiler checks
    indices and types, resolves op names through the op registry, sorts the
    logic nodes by dependency, converts authored seconds to ticks
@@ -81,9 +84,11 @@ taps->Visit([&](uint32_t tap, const brain::Value &v) { brain->FeedTap(tap, v); }
 
 ## The USD boundary
 
-The rule: **brainBinary, brainOps, brainCompile, brainRuntime, brainRig and
-brain_c include no OpenUSD header and name no OpenUSD type.** OpenUSD stays
-on the authoring side (the schemas and the scene walk, neither built yet).
+The rule: **brainBinary, brainOps, brainCompile, brainRuntime, brainRobot,
+brainRig, brainRigOps and brain_c include no OpenUSD header and name no
+OpenUSD type.** OpenUSD stays on the authoring side: the schemas
+(`libs/usdBrain`), the scene walk (`libs/brainLoader`) and the compiler
+front end (`tools/brainc`).
 An engine that ships a `.brainexec` links no OpenUSD and no TBB.
 
 Rules that follow from it:
@@ -106,7 +111,7 @@ Three checks, all registered with ctest; the first also runs in every build.
 
 | Check | What it does | When |
 |---|---|---|
-| `boundaryNoUsdHeaders` | `cmake/checkNoUsdHeaders.cmake` scans every C and C++ source and header under `libs/brainBinary`, `libs/brainOps`, `libs/brainCompile`, `libs/brainRuntime`, `libs/brainRig`, `capi`, `tests`, `tools` and `cmake/consumerTest`. Outside comments, it refuses an `#include` of `pxr/` in either form (`<pxr/...>`, `"pxr/..."`) and the identifiers `SdfPath`, `TfToken`, `VtValue`, `UsdStage`, `UsdPrim` as whole words. Each hit is reported as `file:line`. | target `boundaryNoUsdHeadersCheck`, part of `ALL` and a dependency of every band library, so the build stops before compiling; ctest; `bin/lint` |
+| `boundaryNoUsdHeaders` | `cmake/checkNoUsdHeaders.cmake` scans every C and C++ source and header under `libs/brainBinary`, `libs/brainOps`, `libs/brainCompile`, `libs/brainRuntime`, `libs/brainRig`, `libs/brainRigOps`, `libs/brainRobot`, `capi`, `tests`, `tools` (without `tools/brainc`, which is USD-bound) and `cmake/consumerTest`. Outside comments, it refuses an `#include` of `pxr/` in either form (`<pxr/...>`, `"pxr/..."`) and the identifiers `SdfPath`, `TfToken`, `VtValue`, `UsdStage`, `UsdPrim` as whole words. Each hit is reported as `file:line`. | target `boundaryNoUsdHeadersCheck`, part of `ALL` and a dependency of every band library, so the build stops before compiling; ctest; `bin/lint` |
 | `boundaryNoUsdLinkage` | `cmake/checkNoUsdLinkage.cmake` inspects the built `brain_c` shared library: `ldd` and `readelf -d` must show no dependency named `libusd_*`, `libpxr*` or `libtbb*`, and `nm -D` no undefined symbol of the `pxr` namespace. | ctest, on Linux. Skipped (not failed) when the `brain_c` target is not in the build, the host is not Linux, or none of the tools is installed |
 | `boundaryCheckSelfTest` | `cmake/checkNoUsdHeadersSelfTest.cmake` runs the scanner on scratch directories: planted violations (both include forms, each identifier position, after block comments, beside strings, inside macro continuations) must fail with the right `file:line`, and files with the words only in comments, in longer identifiers or in prose must pass. | ctest; `bin/lint` |
 
@@ -116,13 +121,17 @@ literals, and an identifier inside an ordinary string literal counts as a
 violation. It does not preprocess, so a header reached only through another
 include is caught by the second check, not the first.
 
-On top of these, no target of the band has an OpenUSD include path: the
-build never calls `find_package(pxr)`, so an include that slipped past the
-scanner would fail to compile.
+On top of these, no target of the band has an OpenUSD include path: only a
+build with `USDBRAIN_WITH_USD` calls `find_package(pxr)`, and only the
+USD-bound targets link it, so an include that slipped past the scanner
+would fail to compile.
 
-When the USD-bound libraries arrive they go outside the scanned directories
-(`libs/usdBrain`, `libs/brainLoader`), and the scan list at the top of
+The USD-bound code is outside the scanned directories (`libs/usdBrain`,
+`libs/brainLoader`, and `tools/brainc`, which the scan of `tools` leaves
+out by name), and the scan list at the top of
 `cmake/checkNoUsdHeaders.cmake` stays the definition of the band.
+`hardware/ros2_control` is outside the build altogether
+([robot.md](robot.md)).
 
 ## Library dependency graph
 
@@ -138,8 +147,13 @@ brainRig      -->  brainBinary, rigExec::rigExecRuntime   PUBLIC
               -->  rigExec::rigExecBuiltins               PRIVATE
                    (includes brainRuntime/runtime.h for class Host;
                     does not link brainRuntime and never calls Brain)
-brain_c       -->  brainRuntime, brainBinary, brainOps    PRIVATE
-brain_c_static --> brainRuntime, brainBinary, brainOps    PRIVATE
+brainRigOps   -->  rigExec::rigExecOpCore                 PUBLIC
+              -->  rigExec::rigExecBuiltins               PRIVATE
+                   (the four blend ops as a rigExec op library; no brain
+                    library at all)
+brainRobot    -->  brainBinary, Threads                   PUBLIC
+brain_c       -->  brainRuntime, brainRobot, brainBinary, brainOps    PRIVATE
+brain_c_static --> brainRuntime, brainRobot, brainBinary, brainOps    PRIVATE
 ```
 
 Consequences:
@@ -149,6 +163,13 @@ Consequences:
   brainOps; the compiler stays in tools.
 - **brainRuntime does not depend on brainRig or rigExec.** A host that has
   its own rig (or none) implements `Host` and needs neither.
+- **brainRobot depends on neither brainRuntime nor rigExec.** A joint loop
+  takes targets as numbers; a robot host may run it with no brain in the
+  process. Only its `Program` structures come from brainBinary.
+- **brainRigOps depends on no brain library.** It is rigExec code that
+  lives here until usdRig takes it
+  ([rigexec-additions.md](rigexec-additions.md)); its kernels include
+  nothing of rigExec either.
 - **brainRig does not depend on brainRuntime at link time.** It implements
   the `Host` interface and hands tap values to a callback; the caller
   connects the two.

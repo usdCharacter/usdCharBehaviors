@@ -1,0 +1,11 @@
+<library path="brain_ros2_control">
+  <class name="brain_ros2_control/BrainJointLoopController"
+         type="brain_ros2_control::BrainJointLoopController"
+         base_class_type="controller_interface::ControllerInterface">
+    <description>
+      Steps a usdBrain JointLoop: interpolates the brain's joint targets and
+      holds Safety (limits, velocity and torque caps, watchdog, e-stop) on
+      every update.
+    </description>
+  </class>
+</library>

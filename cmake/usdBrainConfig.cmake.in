@@ -10,7 +10,9 @@
 #   usdBrain::brainOps        the logic op registry
 #   usdBrain::brainCompile    neutral description to program
 #   usdBrain::brainRuntime    the deterministic tick
+#   usdBrain::brainRobot      the robot path: JointLoop, Safety on every inner step
 #   usdBrain::brainRig        adapter over rigExec (needs the rigExec package)
+#   usdBrain::brainRigOps     the blend ops as a rigExec op library (same)
 #
 # Variables:
 #   usdBrain_FORMAT_VERSION                the .brainexec format read and written
@@ -32,7 +34,8 @@ set(usdBrain_RIGEXEC_VERSION "@USDBRAIN_RIGEXEC_VERSION@")
 set(usdBrain_RIGEXEC_FORMAT_VERSION "@USDBRAIN_RIGEXEC_FORMAT_VERSION@")
 set(usdBrain_RIGEXEC_REGISTRY_ABI_VERSION "@USDBRAIN_RIGEXEC_REGISTRY_ABI_VERSION@")
 
-# usdBrain::brainOps links Threads::Threads (its registry is locked).
+# usdBrain::brainOps links Threads::Threads (its registry is locked), and
+# so does usdBrain::brainRobot.
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
 

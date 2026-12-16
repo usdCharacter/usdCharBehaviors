@@ -11,6 +11,7 @@
 #include "brainCompile/desc.h"
 #include "brainCompile/hostKinds.h"
 #include "brainOps/ops.h"
+#include "brainRobot/jointLoop.h"
 #include "brainRuntime/runtime.h"
 
 #include <cstdio>
@@ -38,6 +39,15 @@ main(int argc, char **argv)
           "hostKinds.h is usable");
 
     // out = in + 1, through one channel, one node and one slot write.
+    // brainRobot comes with the static C API's libraries: a program with
+    // no bridge has no joint loop.
+    {
+        brain::Program empty;
+        std::string why;
+        check(brain::JointLoop::Create(empty, 0, &why) == nullptr && !why.empty(),
+              "JointLoop::Create refuses a bridge the program lacks");
+    }
+
     brain::BrainDesc desc;
     desc.label = "consumer";
     desc.slots.resize(2);

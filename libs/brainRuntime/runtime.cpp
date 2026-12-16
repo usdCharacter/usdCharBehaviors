@@ -48,7 +48,7 @@ MulSize(size_t a, size_t b, size_t *out)
 
 } // namespace
 
-Brain::Brain() = default;
+Brain::Brain(_FactoryTag) {}
 Brain::~Brain() = default;
 
 std::unique_ptr<Brain>
@@ -67,7 +67,7 @@ Brain::Create(std::shared_ptr<const Program> program, Host *host,
         Fail(error, "no program");
         return nullptr;
     }
-    std::unique_ptr<Brain> brain(new Brain);
+    std::unique_ptr<Brain> brain = std::make_unique<Brain>(_FactoryTag(0));
     brain->_impl = std::make_unique<Impl>();
     Impl &impl = *brain->_impl;
     impl.program = std::move(program);
@@ -213,20 +213,70 @@ Brain::Impl::Build(std::string *error)
 
     // Rig targets: every host input some output writes, by input index.
     // ValidateProgram holds that the outputs of one input are of one kind
-    // and agree on its host kind.
+    // and agree on its host kind, and that a clip or inertializer input
+    // has one owner. `owner` is an output, or for the two inertializer
+    // roles an inertializer.
     struct Use {
         uint32_t rigInput;
-        uint32_t output;
+        uint32_t owner;
         uint8_t hostKind;
+        uint8_t role;
     };
     std::vector<Use> uses;
+    clipLength.assign(p.outputs.size(), 0);
+    clipUnitsPerSecond = double(kClipUnitsPerTick) * p.tickRate;
+    uint32_t syncGroups = 0;
     for (size_t o = 0; o < p.outputs.size(); ++o) {
         const OutputDef &od = p.outputs[o];
-        if (od.kind == OutputKind::RigBinding || od.kind == OutputKind::LayerDrive)
-            uses.push_back({od.rigInput, uint32_t(o), od.hostKind});
+        const uint32_t out = uint32_t(o);
+        if (od.kind == OutputKind::RigBinding ||
+            (od.kind == OutputKind::LayerDrive && od.rigInput != kNone))
+            uses.push_back({od.rigInput, out, od.hostKind, kRoleOutputs});
         else if (od.kind == OutputKind::Locomotion &&
                  od.mode == LocomotionMode::Procedural && od.rootInput != kNone)
-            uses.push_back({od.rootInput, uint32_t(o), od.rootHostKind});
+            uses.push_back({od.rootInput, out, od.rootHostKind, kRoleOutputs});
+        if (od.kind != OutputKind::LayerDrive || od.clipTimeInput == kNone)
+            continue;
+        // ValidateProgram holds the length to [half a unit, kMaxClipTicks
+        // ticks], so this is 1 .. 2^52.
+        clipLength[o] = uint64_t(od.clipLength * clipUnitsPerSecond + 0.5);
+        uses.push_back({od.clipTimeInput, out, od.clipTimeHostKind, kRoleClipTime});
+        if (od.clipWeightInput != kNone)
+            uses.push_back({od.clipWeightInput, out, od.clipWeightHostKind,
+                            kRoleClipWeight});
+        if (od.clipParamInput != kNone)
+            uses.push_back({od.clipParamInput, out, od.clipParamHostKind,
+                            kRoleClipParamX});
+        if (od.clipParamInputY != kNone)
+            uses.push_back({od.clipParamInputY, out, od.clipParamYHostKind,
+                            kRoleClipParamY});
+        if (od.syncGroup != kNone && od.syncGroup >= syncGroups)
+            syncGroups = od.syncGroup + 1;
+    }
+    for (size_t i = 0; i < p.inertializers.size(); ++i) {
+        const InertializeDef &in = p.inertializers[i];
+        uses.push_back({in.triggerInput, uint32_t(i), in.triggerHostKind,
+                        kRoleInertTrigger});
+        uses.push_back({in.durationInput, uint32_t(i), in.durationHostKind,
+                        kRoleInertDuration});
+    }
+    // Sync group -> members, ascending.
+    syncFirst.assign(size_t(syncGroups) + 1, 0);
+    for (const OutputDef &od : p.outputs)
+        if (od.kind == OutputKind::LayerDrive && od.clipTimeInput != kNone &&
+            od.syncGroup != kNone)
+            ++syncFirst[od.syncGroup + 1];
+    for (size_t g = 0; g < syncGroups; ++g)
+        syncFirst[g + 1] += syncFirst[g];
+    syncMembers.resize(syncFirst[syncGroups]);
+    {
+        std::vector<uint32_t> next(syncFirst.begin(), syncFirst.end() - 1);
+        for (size_t o = 0; o < p.outputs.size(); ++o) {
+            const OutputDef &od = p.outputs[o];
+            if (od.kind == OutputKind::LayerDrive &&
+                od.clipTimeInput != kNone && od.syncGroup != kNone)
+                syncMembers[next[od.syncGroup]++] = uint32_t(o);
+        }
     }
     std::stable_sort(uses.begin(), uses.end(), [](const Use &a, const Use &b) {
         return a.rigInput < b.rigInput;
@@ -240,9 +290,12 @@ Brain::Impl::Build(std::string *error)
             t.hostKind = u.hostKind;
             targets.push_back(t);
             targetFirst.push_back(uint32_t(targetOutputs.size()));
+            targetRole.push_back(u.role);
+            targetOwner.push_back(u.owner);
         }
-        outputTarget[u.output] = uint32_t(targets.size() - 1);
-        targetOutputs.push_back(u.output);
+        if (u.role == kRoleOutputs)
+            outputTarget[u.owner] = uint32_t(targets.size() - 1);
+        targetOutputs.push_back(u.owner);
     }
     targetFirst.push_back(uint32_t(targetOutputs.size()));
 
@@ -294,6 +347,8 @@ Brain::Impl::ResetState()
     st.pushValue.assign(pushes, Value());
     st.taps.assign(p.taps.size(), TapState());
     st.sensors.assign(p.sensors.size(), SensorState());
+    st.sync.assign(syncFirst.size() - 1, SyncState());
+    st.inert.assign(p.inertializers.size(), InertState());
     if (p.entryMachine != kNone)
         Activate(p.entryMachine, p.machines[p.entryMachine].initialState, false);
 }
@@ -320,6 +375,8 @@ Brain::Impl::ComputeShapeHash() const
     u64(p.sources.size());
     u64(p.goals.size());
     u64(p.slotWrites.size());
+    u64(p.inertializers.size());
+    u64(syncFirst.size());
     u64(p.opStateWords);
     uint64_t rate;
     std::memcpy(&rate, &p.tickRate, sizeof(rate));
@@ -646,6 +703,18 @@ const std::vector<uint32_t> &
 Brain::GetFiredTransitions() const
 {
     return _impl->state.fired;
+}
+
+bool
+Brain::GetClipTime(uint32_t output, double *seconds) const
+{
+    const Impl &impl = *_impl;
+    if (output >= impl.clipLength.size() || !impl.clipLength[output] ||
+        !impl.state.outputs[output].clipPlaying)
+        return false;
+    if (seconds)
+        *seconds = double(impl.ClipTimeUnits(output)) / impl.clipUnitsPerSecond;
+    return true;
 }
 
 bool

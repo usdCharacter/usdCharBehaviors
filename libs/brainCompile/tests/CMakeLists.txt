@@ -1,4 +1,4 @@
-foreach(_test Example Errors Order Machines HostKinds)
+foreach(_test Example Errors Order Machines HostKinds Format2)
     add_executable(brainCompileTest${_test} test${_test}.cpp)
     brain_apply_flags(brainCompileTest${_test})
     target_link_libraries(brainCompileTest${_test} PRIVATE brainCompile)

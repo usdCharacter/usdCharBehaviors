@@ -10,6 +10,7 @@
 #include "brainBinary/binary.h"
 #include "brainBinary/hostKinds.h"
 
+#include <cstddef>
 #include <stdexcept>
 
 using namespace e2e;
@@ -383,9 +384,11 @@ TestHostStructSize()
     CHECK(error && Contains(error, "struct_size is 0") &&
           Contains(error, "sizeof(brain_host)"));
     brain_free_string(error);
-    // Smaller than the struct of this API version: refused.
+    // Smaller than the struct of the first API version, which ended with
+    // move_capsule: refused.
+    const uint32_t firstSize = uint32_t(offsetof(brain_host, drag_released));
     for (uint32_t size : {uint32_t(1), uint32_t(sizeof(void *)),
-                          uint32_t(sizeof(host) - 1)}) {
+                          uint32_t(firstSize - 1)}) {
         host.struct_size = size;
         error = nullptr;
         CHECK(brain_create(program, &host, 0, &error) == nullptr);
@@ -401,6 +404,75 @@ TestHostStructSize()
     brain_tick(brain);
     CHECK(counts.sets == 1 && counts.commits == 1);
     brain_destroy(brain);
+
+    // A host built against the first header: its struct ends before
+    // drag_released, and whatever lies in memory after it is never read
+    // as a callback, not even when only part of the pointer is inside
+    // struct_size. A drag is held and released; the old callbacks run.
+    {
+        struct Trap {
+            static void BRAIN_C_CALL Released(void *, uint32_t,
+                                              const brain_value *, uint8_t)
+            {
+                std::printf("FAIL: drag_released past struct_size was called\n");
+                ++e2e::Failures();
+            }
+        };
+        for (uint32_t size : {firstSize, firstSize + 1,
+                              uint32_t(sizeof(brain_host) - 1)}) {
+            brain_host old = host;
+            old.drag_released = Trap::Released;
+            old.struct_size = size;
+            error = nullptr;
+            brain_instance *oldBrain = brain_create(program, &old, 0, &error);
+            CHECK(oldBrain != nullptr && error == nullptr);
+            const int setsBefore = counts.sets;
+            brain_value dragged;
+            std::memset(&dragged, 0, sizeof(dragged));
+            dragged.type = BRAIN_FLOAT;
+            dragged.f[0] = 0.5f;
+            CHECK(brain_push_drag(oldBrain, 0, &dragged, 1));
+            brain_tick(oldBrain);
+            CHECK(brain_push_drag(oldBrain, 0, &dragged, 0));
+            brain_tick(oldBrain);
+            brain_tick(oldBrain);
+            CHECK(counts.sets > setsBefore);
+            brain_destroy(oldBrain);
+        }
+        // With the whole struct the callback is called, once.
+        struct Seen {
+            static void BRAIN_C_CALL Released(void *ctx, uint32_t input,
+                                              const brain_value *value,
+                                              uint8_t commit)
+            {
+                int *seen = static_cast<int *>(ctx);
+                if (input == 0 && value && value->type == BRAIN_FLOAT &&
+                    value->f[0] == 0.5f && commit == BRAIN_COMMIT_NONE)
+                    ++*seen;
+            }
+        };
+        int seen = 0;
+        brain_host current;
+        std::memset(&current, 0, sizeof(current));
+        current.struct_size = sizeof(current);
+        current.ctx = &seen;
+        current.drag_released = Seen::Released;
+        brain_instance *newBrain = brain_create(program, &current, 0, nullptr);
+        CHECK(newBrain != nullptr);
+        brain_value dragged;
+        std::memset(&dragged, 0, sizeof(dragged));
+        dragged.type = BRAIN_FLOAT;
+        dragged.f[0] = 0.5f;
+        CHECK(brain_push_drag(newBrain, 0, &dragged, 1));
+        brain_tick(newBrain);
+        CHECK(brain_push_drag(newBrain, 0, &dragged, 0));
+        brain_tick(newBrain);
+        brain_tick(newBrain);
+        CHECK(seen == 1);
+        brain_destroy(newBrain);
+        counts.sets = 1;
+        counts.commits = 1;
+    }
 
     // A later header's struct: the known callbacks first, more after.
     // The library takes the part it knows and never reads the rest.

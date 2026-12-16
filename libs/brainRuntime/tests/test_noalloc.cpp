@@ -50,6 +50,7 @@ public:
     }
     void EmitEvent(uint32_t, EventPhase, const Value *, size_t) override { ++calls; }
     void MoveCapsule(const float *, float) override { ++calls; }
+    void OnDragReleased(uint32_t, const Value &, ManipCommit) override { ++calls; }
 };
 
 } // namespace
@@ -123,5 +124,74 @@ main()
     CHECK_MSG(allocations == 0, "%d allocation(s) inside a tick of 64 transitions",
               int(allocations));
     CHECK(fired >= 500 * 64 && stormHost.calls > 300);
+    // Clips, a sync group, a blend parameter, inertialize pulses and
+    // drag releases (OnDragReleased included): nothing is allocated from
+    // the first tick on.
+    {
+        Builder c;
+        const uint32_t go = c.Slot(Value::Bool(false));
+        const uint32_t weight = c.Slot(Value::Float(0.5f));
+        const uint32_t dir = c.Slot(Value::Float2(0.25f, -0.5f));
+        c.Write(W(c.Op("bool.not", {S(go)})), go);
+        InertializeDef body;
+        body.triggerInput = 20;
+        body.triggerHostKind = 3; // int
+        body.durationInput = 21;
+        body.durationHostKind = 0; // double
+        c.p.inertializers.push_back(body);
+        const uint32_t cm = c.Machine();
+        const uint32_t a = c.State(cm, "A", 3), bb = c.State(cm, "B", 2);
+        const uint32_t ab = c.Transition(a, bb, S(go), 4);
+        c.p.transitions[ab].mode = BlendMode::Inertialize;
+        c.p.transitions[ab].inertializers = {0};
+        c.Transition(bb, a, Ref(), 5);
+        const auto clip = [&](uint32_t time, uint32_t weightInput, double length,
+                              LoopMode loop, uint32_t group) {
+            OutputDef o;
+            o.kind = OutputKind::LayerDrive;
+            o.clipTimeInput = time;
+            o.clipTimeHostKind = 0;
+            o.clipWeightInput = weightInput;
+            o.clipWeightHostKind = 1;
+            o.clipLength = length;
+            o.loop = loop;
+            o.syncGroup = group;
+            o.fadeTicks = 3;
+            o.source = S(weight);
+            return o;
+        };
+        OutputDef walk = clip(1, 2, 1.1, LoopMode::Loop, 0);
+        walk.rigInput = 3;
+        walk.hostKind = 0;
+        OutputDef run = clip(4, 5, 0.6, LoopMode::PingPong, 0);
+        run.param = S(dir);
+        run.clipParamInput = 6;
+        run.clipParamHostKind = 1;
+        run.clipParamInputY = 7;
+        run.clipParamYHostKind = 0;
+        OutputDef wave = clip(8, 9, 0.4, LoopMode::Once, kNone);
+        c.OnEnter(bb, c.Output(walk));
+        c.OnEnter(bb, c.Output(run));
+        c.OnEnter(a, c.Output(wave));
+        c.p.manipReleaseBlendTicks = 3;
+        QuietHost clipHost;
+        auto clips = Make(c.Done(), &clipHost);
+        // The drags are pushed outside the counted region; a drag on a
+        // program target allocates nothing anyway.
+        for (int t = 1; t <= 2000; ++t) {
+            if (t % 17 == 3)
+                clips->PushDrag(1, Value::Float(0.25f), true);
+            if (t % 17 == 9)
+                clips->PushDrag(1, Value(), false);
+            counting = true;
+            clips->Tick();
+            counting = false;
+        }
+        CHECK_MSG(allocations == 0, "%d allocation(s) inside a tick with clips",
+                  int(allocations));
+        double seconds = 0;
+        CHECK(clipHost.calls > 4000);
+        CHECK(clips->GetClipTime(0, &seconds) || clips->GetClipTime(2, &seconds));
+    }
     return Finish("brainRuntimeNoAlloc");
 }

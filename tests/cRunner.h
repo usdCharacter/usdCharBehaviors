@@ -84,6 +84,13 @@ MoveCapsule(void *ctx, const float velocity[3], float dt)
     static_cast<HostLog *>(ctx)->Capsule(velocity, dt);
 }
 
+inline void
+DragReleased(void *ctx, uint32_t rigInput, const brain_value *value,
+             uint8_t commit)
+{
+    static_cast<HostLog *>(ctx)->Released(rigInput, FromC(*value), commit);
+}
+
 /// A brain_host whose every callback logs to \p log.
 inline brain_host
 Make(HostLog *log)
@@ -98,6 +105,7 @@ Make(HostLog *log)
     host.query_sensor = QuerySensor;
     host.emit_event = EmitEvent;
     host.move_capsule = MoveCapsule;
+    host.drag_released = DragReleased;
     return host;
 }
 
@@ -112,7 +120,7 @@ public:
     Create(const std::vector<uint8_t> &bytes, const Program &program,
            uint64_t seed)
     {
-        std::unique_ptr<CRunner> runner(new CRunner);
+        std::unique_ptr<CRunner> runner = std::make_unique<CRunner>(_FactoryTag(0));
         runner->log.Bind(program);
         char *error = nullptr;
         runner->_program = brain_load(bytes.data(), bytes.size(), &error);
@@ -214,7 +222,15 @@ public:
     }
 
 private:
-    CRunner() = default;
+    /// Create's key to the constructor.
+    struct _FactoryTag {
+        explicit _FactoryTag(int) {}
+    };
+
+public:
+    explicit CRunner(_FactoryTag) {}
+
+private:
     brain_program *_program = nullptr;
     brain_instance *_brain = nullptr;
 };

@@ -24,10 +24,12 @@ using internal::kSizeOffset;
 using internal::kVersionOffset;
 using internal::UpgradeStep;
 
+bool UpgradeV1ToV2(const std::vector<uint8_t> &payload,
+                   std::vector<uint8_t> *upgraded, std::string *error);
+
 /// The upgrader table: one step per format version older than
-/// kBrainFormatVersion. Version 1 is the first, so there are none yet.
-/// A version 2 adds {1, UpgradeV1ToV2} here.
-const std::array<UpgradeStep, 0> kUpgradeSteps = {};
+/// kBrainFormatVersion. A version 3 adds {2, UpgradeV2ToV3} here.
+const std::array<UpgradeStep, 1> kUpgradeSteps = {{{1, &UpgradeV1ToV2}}};
 
 // Number of enumerators of each enum of program.h, for range checks.
 constexpr uint8_t kRefKindCount = 4;
@@ -45,6 +47,12 @@ constexpr uint8_t kEventEdgeCount = 3;
 constexpr uint8_t kLocomotionModeCount = 4;
 constexpr uint8_t kTapReduceCount = 5;
 constexpr uint8_t kSensorKindCount = 5;
+constexpr uint8_t kLoopModeCount = 3;
+constexpr uint8_t kSyncRoleCount = 3;
+constexpr uint8_t kManipCommitCount = 4;
+constexpr uint8_t kOnTripCount = 3;
+constexpr uint8_t kBridgeKindCount = 2;
+constexpr uint8_t kJointSourceCount = 3;
 
 // Fewest bytes one element of each kind encodes to (strings and nested
 // vectors empty). A count is refused unless count * this fits in the
@@ -71,6 +79,11 @@ constexpr size_t kOutputMin =
 constexpr size_t kTapMin = 4 + 4 + 1 + 4 + kStringMin;
 constexpr size_t kSensorMin = 1 + 4 + 4 + 4 + 4 + kVectorMin + 4 + kStringMin;
 constexpr size_t kGoalMin = kRefBytes + 4 + 4 + 4 + kStringMin;
+constexpr size_t kInertializeMin = 4 + 1 + 4 + 1 + kStringMin;
+constexpr size_t kSafetyMin =
+    kVectorMin + 8 + 8 + 2 * kVectorMin + 8 + 1 + 1 + kStringMin;
+constexpr size_t kBridgeJointMin = 1 + 4 + 4 + 3 * 4 + 2 * kStringMin;
+constexpr size_t kBridgeMin = 1 + 4 + kVectorMin + 8 + kStringMin;
 
 uint32_t
 LoadU32(const uint8_t *p)
@@ -113,6 +126,9 @@ class Writer {
 public:
     template <class T> using Arg = const T;
 
+    /// The payload layout written: always kBrainFormatVersion outside
+    /// the upgrader.
+    uint32_t version = kBrainFormatVersion;
     std::vector<uint8_t> out;
     std::string error;
     bool ok = true;
@@ -196,8 +212,14 @@ class Reader {
 public:
     template <class T> using Arg = T;
 
-    Reader(const uint8_t *bytes, size_t size) : _p(bytes), _size(size) {}
+    Reader(const uint8_t *bytes, size_t size, uint32_t payloadVersion)
+        : version(payloadVersion), _p(bytes), _size(size)
+    {
+    }
 
+    /// The payload layout read. Fields a later version added keep their
+    /// defaults when an older payload is read.
+    uint32_t version;
     std::string error;
     bool ok = true;
 
@@ -344,8 +366,12 @@ private:
     const char *_section = "the program header";
 };
 
-// The version 1 payload. Each Io lists the fields of one struct in file
-// order; Writer and Reader share it, so the two cannot drift apart.
+// The payload. Each Io lists the fields of one struct in file order;
+// Writer and Reader share it, so the two cannot drift apart. A field a
+// later format version added is guarded by the archive's version, so the
+// same functions read and write every version the upgrader knows:
+// version 2 appended fields to TransitionDef and OutputDef and a tail to
+// the payload, and left everything version 1 has where it was.
 
 template <class A>
 void
@@ -468,6 +494,8 @@ Io(A &a, typename A::template Arg<TransitionDef> &t)
     a.Enum(t.mode, kBlendModeCount, "a transition blend mode");
     a.Bool(t.interruptible, "a transition interruptible flag");
     a.Str(t.label, "a transition label");
+    if (a.version >= 2)
+        IoIndices(a, t.inertializers, "a transition's inertializers");
 }
 
 template <class A>
@@ -501,6 +529,23 @@ Io(A &a, typename A::template Arg<OutputDef> &o)
     a.F32(o.maxAccel);
     a.F32(o.turnRate);
     a.Bool(o.deterministic, "an output deterministic flag");
+    if (a.version >= 2) {
+        a.U32(o.clipTimeInput);
+        a.U8(o.clipTimeHostKind);
+        a.U32(o.clipWeightInput);
+        a.U8(o.clipWeightHostKind);
+        a.U32(o.clipParamInput);
+        a.U8(o.clipParamHostKind);
+        a.U32(o.clipParamInputY);
+        a.U8(o.clipParamYHostKind);
+        a.F64(o.clipLength);
+        Io(a, o.rate);
+        a.F32(o.rateValue);
+        Io(a, o.param);
+        a.Enum(o.loop, kLoopModeCount, "an output loop mode");
+        a.U32(o.syncGroup);
+        a.Enum(o.syncRole, kSyncRoleCount, "an output sync role");
+    }
 }
 
 template <class A>
@@ -540,6 +585,64 @@ Io(A &a, typename A::template Arg<GoalDef> &g)
     a.Str(g.label, "a goal label");
 }
 
+template <class A>
+void
+Io(A &a, typename A::template Arg<InertializeDef> &i)
+{
+    a.U32(i.triggerInput);
+    a.U8(i.triggerHostKind);
+    a.U32(i.durationInput);
+    a.U8(i.durationHostKind);
+    a.Str(i.label, "an inertializer label");
+}
+
+template <class A, class V>
+void
+IoDoubles(A &a, V &v, const char *what)
+{
+    a.Vec(v, 8, what, [](A &x, auto &e) { x.F64(e); });
+}
+
+template <class A>
+void
+Io(A &a, typename A::template Arg<SafetyDef> &s)
+{
+    IoIndices(a, s.guards, "a safety's guards");
+    a.F64(s.maxVelocity);
+    a.F64(s.maxTorque);
+    IoDoubles(a, s.lowerLimits, "a safety's lower limits");
+    IoDoubles(a, s.upperLimits, "a safety's upper limits");
+    a.F64(s.watchdog);
+    a.Bool(s.estop, "a safety estop flag");
+    a.Enum(s.onTrip, kOnTripCount, "a safety onTrip");
+    a.Str(s.label, "a safety label");
+}
+
+template <class A>
+void
+Io(A &a, typename A::template Arg<BridgeJointDef> &j)
+{
+    a.Enum(j.source, kJointSourceCount, "a bridge joint source");
+    a.U32(j.index);
+    a.U32(j.parent);
+    for (int k = 0; k < 3; ++k)
+        a.F32(j.axis[k]);
+    a.Str(j.rigJoint, "a bridge joint's rig joint");
+    a.Str(j.hardwareJoint, "a bridge joint's hardware joint");
+}
+
+template <class A>
+void
+Io(A &a, typename A::template Arg<HardwareBridgeDef> &b)
+{
+    a.Enum(b.kind, kBridgeKindCount, "a bridge kind");
+    a.U32(b.safety);
+    a.Vec(b.joints, kBridgeJointMin, "a bridge's joints",
+          [](A &x, auto &e) { Io(x, e); });
+    a.F64(b.rate);
+    a.Str(b.label, "a bridge label");
+}
+
 template <class A, class V>
 void
 IoTable(A &a, V &v, size_t minBytes, const char *what)
@@ -577,6 +680,42 @@ IoPayload(A &a, typename A::template Arg<Program> &p)
     IoTable(a, p.taps, kTapMin, "the tap table");
     IoTable(a, p.sensors, kSensorMin, "the sensor table");
     IoTable(a, p.goals, kGoalMin, "the goal table");
+    if (a.version >= 2) {
+        a.Enum(p.manipCommit, kManipCommitCount, "the manip commit");
+        a.U32(p.manipLayerInput);
+        a.Bool(p.manipPauseWhileHeld, "the manip pauseWhileHeld flag");
+        a.F64(p.innerRate);
+        IoTable(a, p.inertializers, kInertializeMin, "the inertializer table");
+        IoTable(a, p.safeties, kSafetyMin, "the safety table");
+        IoTable(a, p.bridges, kBridgeMin, "the bridge table");
+    }
+}
+
+/// Format 1 to 2: decodes the version 1 payload, in which none of the
+/// fields version 2 added exist, and encodes the same program as version
+/// 2 with those fields at their defaults (no clip on any layer drive, no
+/// inertializers, manip commit none, inner rate 0, no safeties, no
+/// bridges). The program is not validated here: ReadProgram validates the
+/// result as it does any file.
+bool
+UpgradeV1ToV2(const std::vector<uint8_t> &payload,
+              std::vector<uint8_t> *upgraded, std::string *error)
+{
+    Program program;
+    Reader reader(payload.data(), payload.size(), 1);
+    IoPayload(reader, program);
+    if (reader.ok && reader.Remaining() != 0)
+        reader.Fail(std::to_string(reader.Remaining()) +
+                    " unexpected bytes follow the program");
+    if (!reader.ok)
+        return Refuse(error, reader.error);
+    Writer writer;
+    writer.version = 2;
+    IoPayload(writer, program);
+    if (!writer.ok)
+        return Refuse(error, writer.error);
+    *upgraded = std::move(writer.out);
+    return true;
 }
 
 } // namespace
@@ -705,7 +844,7 @@ ReadProgramWithUpgraders(const uint8_t *bytes, size_t size,
     }
 
     Program decoded;
-    Reader reader(payload, payloadSize);
+    Reader reader(payload, payloadSize, kBrainFormatVersion);
     IoPayload(reader, decoded);
     if (reader.ok && reader.Remaining() != 0)
         reader.Fail(std::to_string(reader.Remaining()) +

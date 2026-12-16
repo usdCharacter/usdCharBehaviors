@@ -1,7 +1,7 @@
 # The .brainexec format
 
 A `.brainexec` file is one compiled `Program` (`libs/brainBinary/program.h`).
-This page is the byte layout of format version **1**, as
+This page is the byte layout of format version **2**, as
 `libs/brainBinary/binary.cpp` writes and reads it, the versioning rules, and
 the rig pin.
 
@@ -53,7 +53,13 @@ Quatf is (x, y, z, w).
 
 `0xffffffff` (`kNone`) in an index field means "none".
 
-## Version 1 payload
+## The payload (version 2)
+
+Version 2 is version 1 with fields added in three places, and nothing
+moved: one field at the end of every transition, a block at the end of
+every output, and a tail after the last table. What version 1 holds is
+where version 1 put it, so the offsets below are those of both versions.
+The added fields are marked **v2**.
 
 ### Fixed part
 
@@ -90,7 +96,7 @@ order within an element is as listed.
 | 7 | slot writes | `SlotWriteDef`: Ref source, `u32` slot |
 | 8 | machines | `MachineDef`: `u32` initialState, `u32` parentState, `u32` maxTransitionsPerTick, index list states, string label |
 | 9 | states | `StateDef`: `u32` machine, `u32` childMachine, `u32` minTicks, bool resetOnEnter, index lists onEnter, onUpdate, onExit, transitions, string label |
-| 10 | transitions | `TransitionDef`: `u32` to, Ref guard, `i32` priority, `u32` blendTicks, enum curve (linear, smoothstep, easeIn, easeOut), enum mode (crossfade, inertialize), bool interruptible, string label |
+| 10 | transitions | `TransitionDef`: `u32` to, Ref guard, `i32` priority, `u32` blendTicks, enum curve (linear, smoothstep, easeIn, easeOut), enum mode (crossfade, inertialize), bool interruptible, string label, **v2** index list inertializers |
 | 11 | outputs | `OutputDef`, below |
 | 12 | taps | `TapDef`: `u32` rigOpOutput, `u32` slot, enum reduce (latest, any, all, min, max), `f32` confidence, string label |
 | 13 | sensors | `SensorDef`: enum kind (sight, hearing, navQuery, raycast, proximity), `f32` range, `f32` fov, `u32` periodTicks, `u32` originInput, vector of string filterTags, `u32` resultSlot, string label |
@@ -109,13 +115,29 @@ fields a kind does not use hold their defaults.
 | layer | `f32` value, `u32` fadeTicks, `f32` rangeMin, `f32` rangeMax |
 | event | Ref trigger, enum edge (rising, falling, level), `u32` windowTicks, index list payloadSlots |
 | locomotion | enum mode (rootMotion, capsule, procedural, learned), Ref move, `u32` rootInput, `u8` rootHostKind, `f32` maxSpeed, `f32` maxAccel, `f32` turnRate, bool deterministic |
+| **v2** clip (layer) | `u32` clipTimeInput, `u8` clipTimeHostKind, `u32` clipWeightInput, `u8` clipWeightHostKind, `u32` clipParamInput, `u8` clipParamHostKind, `u32` clipParamInputY, `u8` clipParamYHostKind, `f64` clipLength (seconds), Ref rate, `f32` rateValue, Ref param, enum loop (`LoopMode`: loop, once, pingPong), `u32` syncGroup, enum syncRole (`SyncRole`: auto, leader, follower) |
 
 `hostKind` and `rootHostKind` are plain bytes numbered as rigExec's
 `RigExecHostValueKind` (`libs/brainBinary/hostKinds.h`). The reader does
 not range-check the bytes of fields an output's kind does not use;
 `ValidateProgram` checks the ones it does use (below).
 
-Nothing may follow the last table: trailing payload bytes are refused.
+**The version 2 tail** follows the goal table:
+
+| Type | Field |
+|---|---|
+| enum | `manipCommit` (`ManipCommit`: none, animation, default, layer) |
+| `u32` | `manipLayerInput` |
+| bool | `manipPauseWhileHeld` |
+| `f64` | `innerRate` (Hz) |
+| vector | inertializers, `InertializeDef`: `u32` triggerInput, `u8` triggerHostKind, `u32` durationInput, `u8` durationHostKind, string label |
+| vector | safeties, `SafetyDef`: index list guards, `f64` maxVelocity, `f64` maxTorque, vector of `f64` lowerLimits, vector of `f64` upperLimits, `f64` watchdog, bool estop, enum onTrip (`OnTrip`: holdPose, damp, zeroTorque), string label |
+| vector | bridges, `HardwareBridgeDef`: enum kind (`BridgeKind`: ros2_control, custom), `u32` safety, vector of joints, `f64` rate, string label. A joint is `BridgeJointDef`: enum source (`JointSource`: poseMatrix, opOutput, rigInput), `u32` index, `u32` parent, three `f32` axis, string rigJoint, string hardwareJoint |
+
+An empty program is therefore 26 bytes longer in version 2 than in
+version 1, a transition 4 bytes and an output 90 bytes.
+
+Nothing may follow the tail: trailing payload bytes are refused.
 
 ## Writing
 
@@ -184,9 +206,38 @@ And what the rig writes need, so that the runtime never has to skip one:
   type.
 
 A file that breaks one of these is refused by `ReadProgram` like any other
-invalid program, and `WriteProgram` does not write one. The format itself
-did not change: these are rules about values the version 1 layout already
-held, so the format version stays 1.
+invalid program, and `WriteProgram` does not write one.
+
+What version 2 added is checked the same way:
+
+- **Clips.** An output has clip fields only when it is a LayerDrive with
+  a `clipTimeInput`; such a drive needs no `rigInput`, and a LayerDrive
+  with neither has no layer. Its clip inputs are double or float; its
+  `clipLength` is finite, at least half a clip unit and at most
+  `kMaxClipTicks` ticks; its rate is a Float ref and `rateValue` finite;
+  a Float param names one parameter input and a Float2 two; loop mode and
+  sync role are known; a sync group index is below `kMaxOutputs`, and a
+  member is not `once`.
+- **Inertializers.** Each names a trigger input of kind int and a
+  duration input of kind double or float. A transition lists
+  inertializers only when its mode is inertialize, by index, ascending,
+  none twice.
+- **One writer.** Every clip input and every inertializer input is
+  written by that one drive or inertializer: no other clip input,
+  inertializer input, `rigInput` or `rootInput` names it.
+- **Manip.** `manipCommit` is known, and `manipLayerInput` is set exactly
+  when it is `layer`. `innerRate` is in [0, 100000].
+- **Safeties.** Guards are RigBinding outputs; `maxVelocity` and
+  `watchdog` are finite and above 0, `maxTorque` finite and not negative;
+  the two limit arrays have one length, at most `kMaxBridgeJoints`, each
+  pair finite and ordered.
+- **Bridges.** A bridge names a Safety that exists: **a bridge without
+  one is not a valid program**, so no reader, writer, compiler or runtime
+  accepts it. Its rate is in (0, 100000]; it has 1 to `kMaxBridgeJoints`
+  joints; its Safety's limits are empty or one pair per joint; each joint
+  has a known source and an index, a parent only when read from a pose
+  matrix, a hinge axis that is not zero when it is, and a hardware joint
+  name that is not empty and not repeated in the bridge.
 
 ### Limits
 
@@ -194,7 +245,7 @@ held, so the format version stays 1.
 limit is refused without its tables being walked. The limits are named
 constants of `libs/brainBinary/program.h`. They are **not part of the
 encoding**: counts are still `u32` on disk, the bytes of every program
-within the limits are what they were, and the format version stays 1. A
+within the limits are what they were. A
 file over a limit is an invalid program (step 10 of the reading order),
 for example "the source table has 6000 entries, the limit is 256".
 
@@ -207,6 +258,10 @@ for example "the source table has 6000 entries, the limit is 256".
 | `maxTransitionsPerTick` of a machine | 64 | `kMaxTransitionsPerTick` |
 | depth of nested machines (the entry machine is 1) | 64 | `kMaxMachineDepth` |
 | `opStateWords` | 255 × the number of ops | `kMaxOpStateWords` |
+| inertializers | 65,536 | `kMaxInertializers` |
+| safeties, bridges | 256 each | `kMaxSafeties`, `kMaxBridges` |
+| joints of one bridge, limits of one safety | 4,096 | `kMaxBridgeJoints` |
+| a clip's length | 1,048,576 ticks | `kMaxClipTicks` |
 
 Why these: an instance allocates in proportion to the tables, and to
 channels × sources for the pending pushes (at most about a million
@@ -224,9 +279,9 @@ first point that has the registry.
 
 ## Versioning and the upgrader
 
-- `kBrainFormatVersion` in `program.h` is the one version this code writes.
-  It also reads every older version it has an upgrader for. Today that set
-  is empty: version 1 is the first.
+- `kBrainFormatVersion` in `program.h` is the one version this code writes:
+  **2**. It also reads every older version it has an upgrader for: today,
+  version 1.
 - A change to the payload layout raises `kBrainFormatVersion` and adds one
   step to `kUpgradeSteps` in `binary.cpp`. A step rewrites the **payload
   bytes** of version v into the layout of v + 1; the reader applies the
@@ -236,8 +291,28 @@ first point that has the registry.
 - The enum numbers and `ValueType` numbers are part of the format. Add new
   enumerators at the end; never renumber.
 
-The upgrade mechanism is exercised by `brainBinaryUpgradeTest` with test
-steps (through `binaryInternal.h`), since no real step exists yet.
+**Version 1 to 2** (`UpgradeV1ToV2`). The `Io` field lists in
+`binary.cpp` guard every field a version added with the archive's version
+(`if (a.version >= 2)`), so one set of functions reads and writes every
+version. The step decodes the version 1 payload with them, which leaves
+each version 2 field at its default, and encodes the same program as
+version 2. The defaults: no clip on any layer drive, no inertializers
+(so an inertialize transition stays the instant switch it was), manip
+commit `none`, no pause while held, inner rate 0, no safeties, no
+bridges. A version 1 file therefore loads as exactly the program its
+source compiles to under version 2, and runs as it did. Nothing is
+validated in the step; `ReadProgram` validates its result like any file.
+A version 1 payload that is cut short or followed by bytes fails the
+step, and the error names it ("upgrading the file from format version 1
+to 2 failed: ...").
+
+`brainBinaryUpgradeTest` drives the mechanism with test steps (through
+`binaryInternal.h`) and the real step with
+`tests/fixtures/example_v1.brainexec`, the worked example as the last
+version 1 tree compiled and wrote it. `brainE2EUpgrade` reads the same
+file, requires it to equal what this tree compiles from the example
+field for field, and requires both to make the host calls the version 1
+tree made (a digest that tree computed).
 
 Checklist for a format change:
 

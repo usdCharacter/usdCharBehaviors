@@ -55,7 +55,19 @@ Same(const OutputDef &a, const OutputDef &b)
            a.rootInput == b.rootInput && a.rootHostKind == b.rootHostKind &&
            SameBits(a.maxSpeed, b.maxSpeed) && SameBits(a.maxAccel, b.maxAccel) &&
            SameBits(a.turnRate, b.turnRate) &&
-           a.deterministic == b.deterministic;
+           a.deterministic == b.deterministic &&
+           a.clipTimeInput == b.clipTimeInput &&
+           a.clipTimeHostKind == b.clipTimeHostKind &&
+           a.clipWeightInput == b.clipWeightInput &&
+           a.clipWeightHostKind == b.clipWeightHostKind &&
+           a.clipParamInput == b.clipParamInput &&
+           a.clipParamHostKind == b.clipParamHostKind &&
+           a.clipParamInputY == b.clipParamInputY &&
+           a.clipParamYHostKind == b.clipParamYHostKind &&
+           std::memcmp(&a.clipLength, &b.clipLength, sizeof(double)) == 0 &&
+           Same(a.rate, b.rate) && SameBits(a.rateValue, b.rateValue) &&
+           Same(a.param, b.param) && a.loop == b.loop &&
+           a.syncGroup == b.syncGroup && a.syncRole == b.syncRole;
 }
 
 /// True when every field of \p a equals \p b's. \p where names the first
@@ -76,7 +88,11 @@ SamePrograms(const Program &a, const Program &b, std::string *where)
         a.rig.tableHash != b.rig.tableHash ||
         a.entryMachine != b.entryMachine ||
         a.manipReleaseBlendTicks != b.manipReleaseBlendTicks ||
-        a.manipHeldSlot != b.manipHeldSlot || a.opStateWords != b.opStateWords)
+        a.manipHeldSlot != b.manipHeldSlot || a.opStateWords != b.opStateWords ||
+        a.manipCommit != b.manipCommit ||
+        a.manipLayerInput != b.manipLayerInput ||
+        a.manipPauseWhileHeld != b.manipPauseWhileHeld ||
+        std::memcmp(&a.innerRate, &b.innerRate, sizeof(double)) != 0)
         return differ("header");
     if (!SameList(a.slots, b.slots, [](const SlotDef &x, const SlotDef &y) {
             return x.type == y.type && x.initial == y.initial &&
@@ -142,6 +158,7 @@ SamePrograms(const Program &a, const Program &b, std::string *where)
                              x.blendTicks == y.blendTicks && x.curve == y.curve &&
                              x.mode == y.mode &&
                              x.interruptible == y.interruptible &&
+                             x.inertializers == y.inertializers &&
                              x.label == y.label;
                   }))
         return differ("transitions");
@@ -170,6 +187,51 @@ SamePrograms(const Program &a, const Program &b, std::string *where)
                    x.enterState == y.enterState && x.label == y.label;
         }))
         return differ("goals");
+    if (!SameList(a.inertializers, b.inertializers,
+                  [](const InertializeDef &x, const InertializeDef &y) {
+                      return x.triggerInput == y.triggerInput &&
+                             x.triggerHostKind == y.triggerHostKind &&
+                             x.durationInput == y.durationInput &&
+                             x.durationHostKind == y.durationHostKind &&
+                             x.label == y.label;
+                  }))
+        return differ("inertializers");
+    const auto sameDoubles = [](const std::vector<double> &x,
+                                const std::vector<double> &y) {
+        return x.size() == y.size() &&
+               (x.empty() ||
+                std::memcmp(x.data(), y.data(), x.size() * sizeof(double)) == 0);
+    };
+    if (!SameList(a.safeties, b.safeties,
+                  [&](const SafetyDef &x, const SafetyDef &y) {
+                      return x.guards == y.guards &&
+                             sameDoubles({x.maxVelocity, x.maxTorque, x.watchdog},
+                                         {y.maxVelocity, y.maxTorque, y.watchdog}) &&
+                             sameDoubles(x.lowerLimits, y.lowerLimits) &&
+                             sameDoubles(x.upperLimits, y.upperLimits) &&
+                             x.estop == y.estop && x.onTrip == y.onTrip &&
+                             x.label == y.label;
+                  }))
+        return differ("safeties");
+    if (!SameList(a.bridges, b.bridges,
+                  [&](const HardwareBridgeDef &x, const HardwareBridgeDef &y) {
+                      return x.kind == y.kind && x.safety == y.safety &&
+                             sameDoubles({x.rate}, {y.rate}) &&
+                             x.label == y.label &&
+                             SameList(x.joints, y.joints,
+                                      [](const BridgeJointDef &j,
+                                         const BridgeJointDef &k) {
+                                          return j.source == k.source &&
+                                                 j.index == k.index &&
+                                                 j.parent == k.parent &&
+                                                 SameBits(j.axis[0], k.axis[0]) &&
+                                                 SameBits(j.axis[1], k.axis[1]) &&
+                                                 SameBits(j.axis[2], k.axis[2]) &&
+                                                 j.rigJoint == k.rigJoint &&
+                                                 j.hardwareJoint == k.hardwareJoint;
+                                      });
+                  }))
+        return differ("bridges");
     return true;
 }
 

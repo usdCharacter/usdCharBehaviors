@@ -122,6 +122,7 @@ if (USDBRAIN_WITH_RIGEXEC)
                    "(.rigexec format ${USDBRAIN_RIGEXEC_FORMAT_VERSION}, op registry "
                    "ABI ${USDBRAIN_RIGEXEC_REGISTRY_ABI_VERSION})")
     brain_add_subdirectory(libs/brainRig)
+    brain_add_subdirectory(libs/brainRigOps)
 endif()
 
 # The schema plugin compiles nothing and needs no OpenUSD to build or
@@ -144,8 +145,8 @@ endif()
 
 # The libraries of the band that exist in this build, in dependency order.
 set(USDBRAIN_BAND_TARGETS "")
-foreach (_target brainBinary brainOps brainCompile brainRuntime brainRig
-                 brain_c brain_c_static)
+foreach (_target brainBinary brainOps brainCompile brainRuntime brainRobot
+                 brainRig brainRigOps brain_c brain_c_static)
     if (TARGET ${_target})
         list(APPEND USDBRAIN_BAND_TARGETS ${_target})
     endif()
@@ -257,7 +258,9 @@ if (USDBRAIN_INSTALL AND USDBRAIN_BAND_TARGETS)
     brain_install_headers(brainOps ops.h)
     brain_install_headers(brainCompile desc.h compile.h hostKinds.h)
     brain_install_headers(brainRuntime runtime.h)
-    brain_install_headers(brainRig rigBinding.h)
+    brain_install_headers(brainRobot jointLoop.h)
+    brain_install_headers(brainRig rigBinding.h jointAngles.h)
+    brain_install_headers(brainRigOps kernels.h ops.h)
     if (TARGET brain_c OR TARGET brain_c_static)
         install(FILES "${PROJECT_SOURCE_DIR}/capi/brain_c.h"
             DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

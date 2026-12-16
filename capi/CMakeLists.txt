@@ -5,7 +5,7 @@
 add_library(brain_c SHARED brain_c.cpp)
 brain_apply_flags(brain_c)
 target_compile_definitions(brain_c PRIVATE BRAIN_C_BUILD)
-target_link_libraries(brain_c PRIVATE brainRuntime brainBinary brainOps)
+target_link_libraries(brain_c PRIVATE brainRuntime brainRobot brainBinary brainOps)
 set_target_properties(brain_c PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
@@ -28,7 +28,7 @@ brain_apply_flags(brain_c_static)
 target_compile_definitions(brain_c_static
     PRIVATE BRAIN_C_BUILD
     PUBLIC BRAIN_C_STATIC)
-target_link_libraries(brain_c_static PRIVATE brainRuntime brainBinary brainOps)
+target_link_libraries(brain_c_static PRIVATE brainRuntime brainRobot brainBinary brainOps)
 set_target_properties(brain_c_static PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)

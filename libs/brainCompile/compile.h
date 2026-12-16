@@ -49,14 +49,26 @@ struct Diagnostic {
 ///  - any index outside its table, a transition whose target is
 ///    not a sibling state, a machine whose initial state is not
 ///    its child, parentState/childMachine links that disagree     "bad-index"
+///  - a clip input of a layer drive (time, weight, parameter) or
+///    an input of an inertializer that anything else writes      "shared-rig-input"
+///  - a hardware bridge that names no Safety                     "bridge-without-safety"
 ///  - tickRate not finite or not in (0, 1000]                    "tick-rate"
 ///  - a negative or non-finite time or number, a required ref
-///    left unset, an unknown enum value                          "bad-value"
+///    left unset, an unknown enum value; clip properties on an
+///    output that is not a clip drive, a clip length that is not
+///    above 0 or is over kMaxClipTicks ticks, a clip that plays
+///    once in a sync group, a manip commit of `layer` without a
+///    layer; a Safety or HardwareBridge number out of range,
+///    limits that are not ordered or do not match the bridge's
+///    joints, a hardware joint name missing or repeated          "bad-value"
 ///  - formatVersion other than kBrainFormatVersion               "format-version"
 ///  - the compiled program failed ValidateProgram (a bug)        "internal"
 /// Warnings, which do not fail the compile: "unused-slot",
 /// "unreachable-state", "no-sources", "unused-machine" (a top-level
-/// machine that is not the entry machine never runs), and
+/// machine that is not the entry machine never runs), "no-inertializer"
+/// (an inertialize transition in a brain that binds no RigExecInertialize
+/// op switches at once), "unused-safety", "unused-manip-layer",
+/// "inner-rate" (a bridge whose rate differs from the brain's), and
 /// "not-implemented" (a field the runtime stores but does not apply yet:
 /// a rig binding in Space::Parent, a locomotion in mode RootMotion or
 /// Learned, a locomotion with deterministic false).

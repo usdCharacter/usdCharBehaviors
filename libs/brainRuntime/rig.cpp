@@ -201,10 +201,44 @@ detail::Blend::Result(Value *out) const
     return true;
 }
 
+namespace {
+
+/// The high 64 bits of \p a times \p b: floor(a * b / 2^64), exact, in
+/// 32-bit pieces.
+uint64_t
+MulHigh64(uint64_t a, uint64_t b)
+{
+    const uint64_t aLo = a & 0xffffffffu, aHi = a >> 32;
+    const uint64_t bLo = b & 0xffffffffu, bHi = b >> 32;
+    const uint64_t mid = aHi * bLo + ((aLo * bLo) >> 32);
+    const uint64_t mid2 = aLo * bHi + (mid & 0xffffffffu);
+    return aHi * bHi + (mid >> 32) + (mid2 >> 32);
+}
+
+/// floor(n * 2^64 / d) for n below d and d below 2^63: sixty-four steps
+/// of long division, exact.
+uint64_t
+DivShift64(uint64_t n, uint64_t d)
+{
+    uint64_t quotient = 0, rest = n;
+    for (int bit = 0; bit < 64; ++bit) {
+        rest <<= 1;
+        quotient <<= 1;
+        if (rest >= d) {
+            rest -= d;
+            quotient |= 1;
+        }
+    }
+    return quotient;
+}
+
+} // namespace
+
 /// Step 6. Host calls go out in a fixed order: MoveCapsule per capsule
 /// locomotion in output order, Set or Reset per rig input in ascending
-/// input order, one CommitRigInputs if any input was touched, EmitEvent
-/// in output order, QuerySensor in sensor order. An input a Restore left
+/// input order, one CommitRigInputs if any input was touched,
+/// OnDragReleased per released input in ascending order, EmitEvent in
+/// output order, QuerySensor in sensor order. An input a Restore left
 /// pending is reset in its place in that order, unless this tick sets or
 /// resets it itself.
 void
@@ -213,6 +247,8 @@ Brain::Impl::WriteRig()
     State &st = state;
     ComputeActivation();
     StepLocomotion();
+    StepLayerDrives();
+    StepClips();
 
     const size_t targets = st.targets.size(), extras = st.extraTargets.size();
     const size_t resets = pendingResets.size();
@@ -228,11 +264,14 @@ Brain::Impl::WriteRig()
         bool touched = false;
         if (i < targets && st.targets[i].rigInput == input) {
             Value v;
-            const bool has = BrainValue(uint32_t(i), &v);
-            touched = FinishTarget(st.targets[i], has ? &v : nullptr);
+            double exact = 0;
+            bool hasExact = false;
+            const bool has = BrainValue(uint32_t(i), &v, &exact, &hasExact);
+            touched = FinishTarget(st.targets[i], has ? &v : nullptr,
+                                   has && hasExact ? &exact : nullptr);
             ++i;
         } else if (j < extras && st.extraTargets[j].rigInput == input) {
-            touched = FinishTarget(st.extraTargets[j], nullptr);
+            touched = FinishTarget(st.extraTargets[j], nullptr, nullptr);
             ++j;
         }
         if (r < resets && pendingResets[r] == input) {
@@ -245,8 +284,14 @@ Brain::Impl::WriteRig()
         }
     }
     pendingResets.clear();
+    // An inertializer's inputs were written while its hold lasts; the
+    // tick after the last one resets them.
+    for (InertState &is : st.inert)
+        if (is.holdLeft > 0)
+            --is.holdLeft;
     if (rigTouched && host)
         host->CommitRigInputs();
+    ReportReleases();
     // A drag-only target with nothing left to do is dropped, so the state
     // does not depend on drags that are over.
     st.extraTargets.erase(
@@ -376,16 +421,250 @@ Brain::Impl::StepLocomotion()
     }
 }
 
+/// Host::OnDragReleased for every input whose drag step 1 saw released,
+/// program targets and drag-only inputs in one ascending order.
+void
+Brain::Impl::ReportReleases()
+{
+    State &st = state;
+    const size_t targets = st.targets.size(), extras = st.extraTargets.size();
+    size_t i = 0, j = 0;
+    while (i < targets || j < extras) {
+        TargetState &t =
+            j >= extras || (i < targets && st.targets[i].rigInput <
+                                               st.extraTargets[j].rigInput)
+                ? st.targets[i++]
+                : st.extraTargets[j++];
+        if (!t.released)
+            continue;
+        if (host)
+            host->OnDragReleased(t.rigInput, t.releasedValue,
+                                 program->manipCommit);
+        t.released = false;
+        t.releasedValue = Value();
+    }
+}
+
+/// Every LayerDrive steps once per tick, in output order, before any
+/// input is written: a drive may feed two inputs (its layer's influence
+/// and its clip's weight) and they get the same influence. With
+/// manipPauseWhileHeld a drive whose layer input a drag holds stands
+/// still: its fade step and level are what they were when the hold began.
+void
+Brain::Impl::StepLayerDrives()
+{
+    const Program &p = *program;
+    for (size_t o = 0; o < p.outputs.size(); ++o) {
+        if (p.outputs[o].kind != OutputKind::LayerDrive)
+            continue;
+        const uint32_t t = outputTarget[o];
+        if (p.manipPauseWhileHeld && t != kNone &&
+            state.targets[t].dragMode == kDragHeld)
+            continue;
+        UpdateLayerDrive(uint32_t(o));
+    }
+}
+
+/// The clip's cycle in clip units: its length, or twice that for
+/// PingPong, which plays there and back.
+uint64_t
+Brain::Impl::ClipCycle(uint32_t o) const
+{
+    return program->outputs[o].loop == LoopMode::PingPong ? 2 * clipLength[o]
+                                                          : clipLength[o];
+}
+
+/// What one tick adds to the clip's position, in clip units: the rate
+/// (its ref, or rateValue) clamped to [-kMaxClipRate, kMaxClipRate],
+/// times kClipUnitsPerTick (2^32), truncated toward zero. The product is
+/// exact (a power of two) and under 2^43, and the truncation is the
+/// language's, so every build gets the same integer; it drops nothing
+/// for a rate of size 2^-9 or more. A NaN rate advances nothing.
+int64_t
+Brain::Impl::ClipAdvance(uint32_t o) const
+{
+    const OutputDef &od = program->outputs[o];
+    float rate = od.rate.kind == RefKind::None ? od.rateValue
+                                               : Resolve(od.rate).f[0];
+    if (!(rate == rate))
+        return 0;
+    if (rate > kMaxClipRate)
+        rate = kMaxClipRate;
+    if (rate < -kMaxClipRate)
+        rate = -kMaxClipRate;
+    return int64_t(rate * float(kClipUnitsPerTick));
+}
+
+/// The clip's time in clip units, from its position: PingPong reflects
+/// the second half of its cycle.
+uint64_t
+Brain::Impl::ClipTimeUnits(uint32_t o) const
+{
+    const uint64_t pos = state.outputs[o].clipPos;
+    const uint64_t length = clipLength[o];
+    if (program->outputs[o].loop == LoopMode::PingPong && pos > length)
+        return 2 * length - pos;
+    return pos;
+}
+
+/// Clip time. A clip plays while its drive writes (active, or fading
+/// out). On the first tick it plays its position is 0; on every later one
+/// it first moves by ClipAdvance: Loop and PingPong wrap around their
+/// cycle, Once stops at 0 and at the clip's length. A drive that stops
+/// writing forgets its position.
+///
+/// The clips of a sync group share the group's phase instead, a fraction
+/// of 2^64 of each member's own cycle. The phase starts at 0 on the first
+/// tick any member plays and is dropped when none does. On every later
+/// tick the leader moves it by its advance over its cycle, and every
+/// playing member's position is the phase times its own cycle. The leader
+/// is the playing member with role Leader (lowest output index), else the
+/// playing Auto member with the largest influence (ties: lowest index);
+/// when only Followers play the phase stands still. A change of leader
+/// changes how fast the phase moves, never the phase.
+void
+Brain::Impl::StepClips()
+{
+    const Program &p = *program;
+    State &st = state;
+    for (size_t o = 0; o < p.outputs.size(); ++o) {
+        const uint64_t length = clipLength[o];
+        if (!length || p.outputs[o].syncGroup != kNone)
+            continue;
+        OutputState &os = st.outputs[o];
+        if (!os.writing) {
+            os.clipPlaying = false;
+            os.clipPos = 0;
+            continue;
+        }
+        if (!os.clipPlaying) {
+            os.clipPlaying = true;
+            os.clipPos = 0;
+            continue;
+        }
+        const int64_t advance = ClipAdvance(uint32_t(o));
+        if (p.outputs[o].loop == LoopMode::Once) {
+            const int64_t pos = int64_t(os.clipPos) + advance;
+            os.clipPos = pos < 0 ? 0
+                                 : uint64_t(pos) > length ? length : uint64_t(pos);
+        } else {
+            const int64_t cycle = int64_t(ClipCycle(uint32_t(o)));
+            int64_t pos = int64_t(os.clipPos) + advance % cycle;
+            if (pos < 0)
+                pos += cycle;
+            if (pos >= cycle)
+                pos -= cycle;
+            os.clipPos = uint64_t(pos);
+        }
+    }
+
+    for (size_t g = 0; g + 1 < syncFirst.size(); ++g) {
+        SyncState &group = st.sync[g];
+        const uint32_t begin = syncFirst[g], end = syncFirst[g + 1];
+        uint32_t leader = kNone, heaviest = kNone;
+        bool any = false;
+        for (uint32_t k = begin; k < end; ++k) {
+            const uint32_t o = syncMembers[k];
+            const OutputState &os = st.outputs[o];
+            if (!os.writing)
+                continue;
+            any = true;
+            const SyncRole role = p.outputs[o].syncRole;
+            if (role == SyncRole::Leader && leader == kNone)
+                leader = o;
+            if (role == SyncRole::Auto &&
+                (heaviest == kNone ||
+                 os.influence > st.outputs[heaviest].influence))
+                heaviest = o;
+        }
+        if (leader == kNone)
+            leader = heaviest;
+        if (!any) {
+            group = SyncState();
+        } else if (!group.playing) {
+            group.playing = true;
+            group.phase = 0;
+        } else if (leader != kNone) {
+            // The leader's advance as a fraction of its cycle; whole
+            // cycles change no phase. The sum wraps at 2^64, one cycle.
+            const int64_t advance = ClipAdvance(leader);
+            const uint64_t cycle = ClipCycle(leader);
+            const uint64_t size = uint64_t(advance < 0 ? -advance : advance);
+            const uint64_t step = DivShift64(size % cycle, cycle);
+            group.phase = advance < 0 ? group.phase - step : group.phase + step;
+        }
+        for (uint32_t k = begin; k < end; ++k) {
+            const uint32_t o = syncMembers[k];
+            OutputState &os = st.outputs[o];
+            os.clipPlaying = os.writing;
+            os.clipPos = os.writing ? MulHigh64(group.phase, ClipCycle(o)) : 0;
+        }
+    }
+}
+
+/// A transition taken with mode Inertialize: each inertializer it names
+/// gets a new pulse number (1, 2, ... wrapping to 1 before it would
+/// reach 2^31; never 0) and holds its two inputs for the transition's
+/// blend ticks, at least one. A second pulse on a tick, or while a hold
+/// lasts, replaces the first.
+void
+Brain::Impl::RaiseInertializers(const TransitionDef &td)
+{
+    for (uint32_t i : td.inertializers) {
+        InertState &is = state.inert[i];
+        is.pulse = is.pulse >= 0x7fffffffu ? 1 : is.pulse + 1;
+        is.ticks = td.blendTicks;
+        is.holdLeft = td.blendTicks ? td.blendTicks : 1;
+    }
+}
+
 /// The brain's own value for program target \p t, before any drag.
 /// ValidateProgram holds that the outputs of one input are of one kind:
 /// RigBindings of one value type (blended by weight), LayerDrives (the
 /// largest influence), or procedural Locomotions (the lowest active
-/// output's velocity).
+/// output's velocity). A clip or inertializer input has one owner and
+/// takes what its role says. \p exact is set, with \p hasExact, for a
+/// value the brain holds more exactly than a float: a clip's time and an
+/// inertializer's duration, in seconds. With manipPauseWhileHeld the
+/// RigBindings of an input a drag holds are not updated.
 bool
-Brain::Impl::BrainValue(uint32_t t, Value *out)
+Brain::Impl::BrainValue(uint32_t t, Value *out, double *exact, bool *hasExact)
 {
     const Program &p = *program;
     const uint32_t begin = targetFirst[t], end = targetFirst[t + 1];
+    const uint8_t role = targetRole[t];
+    if (role != kRoleOutputs) {
+        const uint32_t owner = targetOwner[t];
+        if (role == kRoleInertTrigger || role == kRoleInertDuration) {
+            const InertState &is = state.inert[owner];
+            if (!is.holdLeft)
+                return false;
+            if (role == kRoleInertTrigger) {
+                *out = Value::Int(int32_t(is.pulse));
+            } else {
+                *exact = double(is.ticks) / p.tickRate;
+                *hasExact = true;
+                *out = Value::Float(float(*exact));
+            }
+            return true;
+        }
+        const OutputState &os = state.outputs[owner];
+        if (!os.writing)
+            return false;
+        if (role == kRoleClipWeight) {
+            *out = Value::Float(os.influence);
+        } else if (role == kRoleClipTime) {
+            *exact = double(ClipTimeUnits(owner)) / clipUnitsPerSecond;
+            *hasExact = true;
+            *out = Value::Float(float(*exact));
+        } else {
+            const Value &param = Resolve(p.outputs[owner].param);
+            *out = Value::Float(param.f[role == kRoleClipParamY ? 1 : 0]);
+        }
+        return true;
+    }
+    if (p.manipPauseWhileHeld && state.targets[t].dragMode == kDragHeld)
+        return false;
     Blend blend;
     bool anyHeld = false;
     bool layer = false, root = false;
@@ -399,10 +678,10 @@ Brain::Impl::BrainValue(uint32_t t, Value *out)
             break;
         case OutputKind::LayerDrive: {
             // Several drives of one layer: the largest influence is written.
-            float influence;
-            if (UpdateLayerDrive(o, &influence)) {
-                if (!layer || influence > layerValue)
-                    layerValue = influence;
+            const OutputState &os = state.outputs[o];
+            if (os.writing) {
+                if (!layer || os.influence > layerValue)
+                    layerValue = os.influence;
                 layer = true;
             }
             break;
@@ -521,11 +800,10 @@ Brain::Impl::UpdateBinding(uint32_t o, Blend *blend, bool *anyHeld)
 /// drive reaches its level on its fadeTicks-th active tick, whatever the
 /// range, and the fade is exact because the step is an integer.
 /// fadeTicks 0 has no fade: the influence is the level while active.
-/// False when the drive is not writing: an inactive drive stops on the
-/// tick its step reaches 0, and that tick resets the input instead of
-/// writing 0.
-bool
-Brain::Impl::UpdateLayerDrive(uint32_t o, float *influence)
+/// The drive is not writing once an inactive drive's step reaches 0, and
+/// that tick resets the input instead of writing 0.
+void
+Brain::Impl::UpdateLayerDrive(uint32_t o)
 {
     const OutputDef &od = program->outputs[o];
     OutputState &os = state.outputs[o];
@@ -555,8 +833,6 @@ Brain::Impl::UpdateLayerDrive(uint32_t o, float *influence)
     else
         os.influence = CanonNaN(os.level * (float(os.fadeStep) /
                                             float(od.fadeTicks)));
-    *influence = os.influence;
-    return os.writing;
 }
 
 /// Applies the drag override and sends the input. Held: the dragged value
@@ -566,11 +842,16 @@ Brain::Impl::UpdateLayerDrive(uint32_t o, float *influence)
 /// override. With no brain value the dragged value holds through the
 /// blend and the last tick resets the input. An input with no value and a
 /// Set behind it is reset once. True when the input was set or reset.
+/// \p exact, when given, is the brain's value in double precision: a
+/// double input takes it as it is when the brain's own value is what is
+/// written, and the float otherwise (a held or blending drag).
 bool
-Brain::Impl::FinishTarget(TargetState &t, const Value *brainValue)
+Brain::Impl::FinishTarget(TargetState &t, const Value *brainValue,
+                          const double *exact)
 {
     Value v;
     bool has = false;
+    bool own = false; // v is the brain's value, untouched by a drag
     if (t.dragMode == kDragHeld) {
         v = t.dragValue;
         has = true;
@@ -581,6 +862,7 @@ Brain::Impl::FinishTarget(TargetState &t, const Value *brainValue)
             if (brainValue) {
                 v = *brainValue;
                 has = true;
+                own = true;
             }
             t.dragMode = kDragNone;
             t.dragValue = Value();
@@ -594,11 +876,16 @@ Brain::Impl::FinishTarget(TargetState &t, const Value *brainValue)
     } else if (brainValue) {
         v = *brainValue;
         has = true;
+        own = true;
     }
     if (has) {
         CanonNaNs(v);
-        if (host)
-            Send(host, t.rigInput, t.hostKind, v);
+        if (host) {
+            if (own && exact && t.hostKind == kHostKindDouble)
+                host->SetRigInput(t.rigInput, t.hostKind, exact);
+            else
+                Send(host, t.rigInput, t.hostKind, v);
+        }
         t.last = v;
         t.hasLast = true;
         rigTouched = true;

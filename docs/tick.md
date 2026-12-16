@@ -62,7 +62,8 @@ bitwise equal.
 3  run ops            the op list in order; slot writes go to a pending buffer
 4  goals, machines    the winning goal, then state machines, parents first
 5  commit             pending slot writes land; the manip held slot is set
-6  write the rig      locomotion, rig inputs, a commit if any was touched, events, sensor queries
+6  write the rig      locomotion, layer fades, clip time, rig inputs, a commit if any was touched,
+                      drag releases, events, sensor queries
 ```
 
 The host then evaluates the rig and feeds taps for the next tick.
@@ -206,7 +207,9 @@ Taking a transition: the old state exits (its `onExit` outputs pulse for
 this tick, and its child machine, if any, is deactivated, exiting that
 machine's active state the same way); the new state is entered with a tick
 count of 0; a cross-fade starts if the transition's mode is `Crossfade` and
-`blendTicks` > 0; the transition is appended to `GetFiredTransitions`.
+`blendTicks` > 0; a transition of mode `Inertialize` switches at once and
+pulses its inertializers ([inertialize](#inertialize)); the transition is
+appended to `GetFiredTransitions`.
 
 Entering a state with a child machine: the child restarts at its initial
 state when the state has `resetOnEnter` or the child never ran; otherwise it
@@ -335,9 +338,11 @@ See [known limitations](#known-limitations) for the other modes.
 
 #### Rig inputs
 
-Every rig host input that some RigBinding, LayerDrive or procedural
-Locomotion output targets is written at most once per tick. The outputs of
-one input are all of **one kind** (see [sharing an input](#sharing-an-input)),
+Every rig host input the program names is written at most once per tick:
+the inputs RigBinding, LayerDrive and procedural Locomotion outputs target,
+the clip inputs of layer drives ([clips](#clips)) and the inputs of
+inertializers ([inertialize](#inertialize)). For the first kind, the outputs
+of one input are all of **one kind** (see [sharing an input](#sharing-an-input)),
 and the value is:
 
 - for RigBindings, the weighted blend of the **active** ones, see below; if
@@ -440,6 +445,118 @@ Two consequences, both deliberate:
   with range (0.5, 2) therefore writes values under 0.5 while it fades in
   or out, and exactly its clamped value once it is fully in.
 
+A drive is stepped once per tick, before any input is written, in output
+order; a drive with a clip writes the same influence to its layer input
+(when it has one) and to its clip's weight input.
+
+##### Clips
+
+A LayerDrive whose `clipTimeInput` is set plays a clip: a
+`RigExecClipPlayer` or `RigExecBlendSpace` of the rig, which samples its
+curves at the time the brain writes. **Clip time lives in the brain**, so
+a snapshot holds it and a replay reproduces it.
+
+*Representation.* A clip's position is an integer count of **clip
+units**, 2³² to the tick (`kClipUnitsPerTick`). Its length in units is
+`round(clipLength × tickRate × 2³²)`, computed once in `Create`. Each tick
+adds `trunc(rate × 2³²)` units, where the rate is the drive's rate ref (or
+`rateValue`) clamped to ±1024; a NaN rate adds nothing. The product is a
+float times a power of two, so it is exact, and it has no fraction to
+truncate for any rate of size 2⁻⁹ or more. Everything after that is
+integer addition and remainder. So the position never accumulates a
+rounding error, however long the run: after N ticks at a constant rate it
+is exactly `N × advance mod cycle`, and its resolution is the same on tick
+ten million as on tick one. A clip is at most 2²⁰ ticks long
+(`kMaxClipTicks`, 4.8 hours at 60 Hz), which keeps every product inside 64
+bits and every position exactly representable as a double.
+
+*What is written.* The time in seconds is `units / (2³² × tickRate)`,
+one correctly rounded double division. A `double` time input receives
+that double; a `float` one the float nearest to it. `Brain::GetClipTime`
+returns the double.
+
+*When it plays.* A clip plays while its drive **writes**: while the drive
+is active and while it fades out. On the first tick it plays, its
+position is **0**, and that tick writes time 0; every later tick advances
+first and then writes. A drive that stops writing (inactive, with its fade
+at 0) forgets its position, and that tick resets the time, weight and
+parameter inputs. Entered again later it starts at 0 again; entered again
+*before its fade has run out* it never stopped, and its time runs on.
+
+*Loop modes* (`brain:loop`):
+
+| Mode | Position | Time written |
+|---|---|---|
+| `Loop` | wraps in [0, L) | the position |
+| `Once` | clamped to [0, L]: it stops at the end (or, played backwards, at 0) and stays | the position |
+| `PingPong` | wraps in [0, 2L) | the position up to L, then 2L − position: there and back |
+
+*Parameter.* A drive with a `param` ref (a blend space's parameter)
+writes its first component to `clipParamInput` and, for a Float2, its
+second to `clipParamInputY`, on every tick it writes, with the slot's
+value of that tick.
+
+*Sync groups.* Clips that name one sync group share a **normalised
+phase**: a 64-bit fraction of a cycle, where a member's cycle is its
+length (twice it for `PingPong`; a member cannot be `Once`). Per tick:
+
+1. The members that are playing are found. If none is, the phase is
+   dropped. If the group was idle on the last tick, the phase starts at
+   **0** on this one and does not advance.
+2. Otherwise the **leader** advances the phase by its own advance over
+   its own cycle, `floor(advance × 2⁶⁴ / cycle)`, exactly. The leader is
+   the playing member with role `Leader` (lowest output index if there
+   are several); with none, the playing `Auto` member with the largest
+   influence this tick (ties: lowest output index). `Follower` members
+   never lead: when only followers play, the phase stands still.
+3. Every playing member's position is `floor(phase × its cycle / 2⁶⁴)`,
+   so a walk and a run stay at one fraction of their cycles through a
+   cross-fade. A member that starts joins at the group's phase, not at 0.
+
+When the leader changes (the weights cross in a walk-to-run blend) the
+phase itself does not change: only the amount it advances by per tick
+does, from the old leader's rate over its length to the new one's. No
+member's time jumps.
+
+Each clip input (time, weight, the two parameters) is written by its one
+drive and nothing else; `ValidateProgram` refuses a program that shares
+one. A drag may hold one like any input (scrubbing a clip's time), and
+the release blend applies to it.
+
+##### Inertialize
+
+A transition whose mode is `Inertialize` switches at once: the outputs of
+the state entered are at full weight on the transition's own tick. What
+hides the pose jump is in the rig: a `RigExecInertialize` op, which the
+brain tells when to start. The program lists the rig's inertialize ops
+(`Program::inertializers`), each as two host inputs, and each inertialize
+transition the ones it pulses.
+
+On the tick a transition with inertializers is taken, each of them gets:
+
+- a new **pulse number** on its `triggerInput` (an int): 1, 2, 3, ...,
+  back to 1 before it would reach 2³¹, never 0. The op starts a blend
+  when the number it reads differs from the last one it saw and is not
+  0, so a rig evaluated twice on one tick blends once, and a rig
+  evaluated at another rate than the brain misses nothing;
+- the blend time on its `durationInput`: `blendTicks / tickRate`
+  seconds, as a double (or the nearest float).
+
+Both inputs are **held**, unchanged, for `blendTicks` ticks (at least
+one), and the next tick resets them. A second pulse while one is held
+(or two transitions on one tick) replaces it: the number moves on and
+the hold starts over with the later transition's time. A transition
+with `blendTicks` 0 still pulses, for one tick, with duration 0, which
+the op takes as "nothing to blend".
+
+An inertialize transition with no inertializers (the compiler warns
+`no-inertializer`) is the instant switch it was before format 2.
+
+The op's own state, the offsets it is decaying, is the rig's and not in
+a brain snapshot. A host that rolls the brain back must roll the rig's
+op state back with it, as for cloth; otherwise the restored brain writes
+a pulse number the op has not seen and it blends again from where it is.
+
 **Drags.** The drag state of an input then overrides the value above:
 
 | State | Written |
@@ -456,6 +573,36 @@ output writes; its host kind is then inferred from the value (Float →
 double, Bool → bool, Int → int, Float3 → vec3d, Quatf → matrix4d), and the
 input is forgotten once the drag is over. The brain never reads a dragged
 value; its logic sees only the manip held slot.
+
+**What a release keeps.** On the tick that samples a release the host is
+told: `Host::OnDragReleased(rigInput, value, commit)`, once per released
+input, with the last value the drag held and the program's `manipCommit`
+(BrainRoot `brain:manip:commit`: `none`, `animation`, `default`,
+`layer`). The call is made whatever the mode, `none` included, and for
+drag-only inputs too. The three commits are authoring actions (the
+viewport tools' Write: Animation and Write: Default, and keying the pose
+into the layer whose influence is `manipLayerInput`): they need a stage
+and belong to a DCC, so the runtime stores the mode, reports the release,
+and keeps nothing itself. A sample that holds and one that releases the
+same input between two ticks leave the release as the last sample: there
+was no hold and nothing is reported.
+
+**Whether a held drag pauses the brain** (the spec leaves it open). It is
+an authored option, `Program::manipPauseWhileHeld`, and the default is
+**no**, which is what the spec's text describes: the brain keeps
+computing underneath a held drag (springs follow their sources, fades
+count, states change), the dragged value simply replaces what it would
+have written, and on release the blend runs from the dragged value to
+wherever the brain's value has got to. With the option set, the outputs
+that write a held input **stand still** while it is held: a RigBinding
+on it is not updated (its smoothing spring neither moves nor snaps), and
+a LayerDrive whose layer input is held keeps its fade step and level. On
+release they resume from where they stood, so the blend runs from the
+dragged value to the value the brain had when the drag began, and the
+brain then catches up at its own pace. Only those two are paused: clip
+time, locomotion, logic and state machines run on, and a held clip input
+does not pause its drive. There is no schema property for the option
+yet (`brain:manip:*` has four); a scene walk sets it in the description.
 
 **Conversion to the host kind** (`CanWriteHostKind` in
 `libs/brainBinary/hostKinds.h`, the one table the validator, the compiler
@@ -534,13 +681,15 @@ Calls reach `Host` only inside `Tick`, on the ticking thread, in this order:
 
 1. `MoveCapsule`, once per active capsule Locomotion output, in output order.
 2. `SetRigInput` or `ResetRigInput`, at most one per rig input, in ascending
-   input index (inputs only a drag targets, and the resets a `Restore`
-   queued, are merged into the same order).
+   input index (clip and inertializer inputs, inputs only a drag targets,
+   and the resets a `Restore` queued, are all merged into the same order).
 3. `CommitRigInputs`, once, **only if** step 2 made at least one call: a
    tick that set and reset nothing does not commit.
-4. `EmitEvent`, in output order; for one output, a `Close` before an
+4. `OnDragReleased`, once per input whose drag this tick saw released, in
+   ascending input index.
+5. `EmitEvent`, in output order; for one output, a `Close` before an
    `Open`.
-5. `QuerySensor`, in sensor order.
+6. `QuerySensor`, in sensor order.
 
 The brain ignores the bool the rig calls return: a refused write is the
 host's to report (`brain::RigHost` counts them and keeps the last reason).
@@ -558,6 +707,9 @@ What holds it:
 
 - No wall clock, no global mutable state, no iteration over unordered
   containers; every table is walked in index order.
+- Clip time and sync phase are integers ([clips](#clips)): the one float
+  operation in them is a rate times 2³², which is exact, and the seconds
+  written are one correctly rounded division.
 - All arithmetic on values is single-precision float in a fixed order. The
   build forbids contraction and fast-math (`-ffp-contract=off
   -fno-fast-math`, `/fp:precise`), and the only library math call is `sqrt`,
@@ -627,7 +779,7 @@ runs out.
 `Snapshot` writes the whole mutable state as bytes that are a pure function
 of that state; `Restore` puts it back. Contents, in order:
 
-- a magic, a layout version (3) and a **program hash**: table sizes,
+- a magic, a layout version (4) and a **program hash**: table sizes,
   `opStateWords`, tick rate, instance seed, slot types, output kinds, rig
   targets, and a **content hash** of the program, the FNV-1a 64 of its
   `.brainexec` bytes as `WriteProgram` gives them, computed once in
@@ -640,12 +792,16 @@ of that state; `Restore` puts it back. Contents, in order:
 - the transitions fired in the last tick;
 - per output: smoothing spring, held flag and last contributed value, layer
   influence, fade step and level, locomotion velocity, previous trigger,
-  last fire tick, whether its event window is open;
+  last fire tick, whether its event window is open, whether its clip is
+  playing and the clip's position;
 - per rig input: last written value, drag mode and value, release progress,
   pending drag;
 - drag-only rig inputs;
 - which sources are enabled;
 - pushes not yet sampled, tap accumulators, sensor answers in flight;
+- per sync group: its phase and whether it was playing;
+- per inertializer: its pulse number, the ticks its hold has left and its
+  blend ticks;
 - a trailing FNV-1a 64 of every byte before it.
 
 Not in a snapshot: the recording buffer and flag, upstream links, the
@@ -656,8 +812,9 @@ fit the program. "Another program" is any difference in content, down to
 one constant or one debug label, even when every table has the same size;
 two `Brain`s made from equal programs (the same file loaded twice, or a
 program and its copy read back from its file) exchange snapshots. Layout
-version 2 added the content hash and version 3 the layer fade, the event
-window flag and the source enables; snapshots of an older layout are
+version 2 added the content hash, version 3 the layer fade, the event
+window flag and the source enables, and version 4 the clip positions, the
+sync phases and the inertializer pulses; snapshots of an older layout are
 refused. A snapshot is for rollback inside one run, not a save format. The
 size varies with the state (drag-only inputs, fired transitions, pending
 pushes): ask for it each time by calling `Snapshot(nullptr, 0)`.
@@ -670,7 +827,9 @@ a machine the entry machine does not reach is inactive and has no state to
 resume; the fired transitions are no more than the machines allow in one
 tick; a fade step is within its `fadeTicks`; an open event window belongs
 to an event with a window and is not yet due; a disabled source has no
-push pending. `ValidateProgram` holds the other half: no machine is nested
+push pending; a clip position belongs to a clip whose drive is writing
+and lies inside its cycle; an idle sync group has no phase; an
+inertializer's hold is no longer than its blend and belongs to a pulse. `ValidateProgram` holds the other half: no machine is nested
 inside itself, among all machines and not only those the entry machine
 reaches, and a goal enters only a state of a machine the entry machine
 reaches. The walks that enter and exit nested machines are loops, not
@@ -723,9 +882,17 @@ recording alone: clear it, or filter it by tick, after a rollback.
   binding is written unscaled while its activation is above 0 and the input
   is reset on the tick it reaches 0. Cross-fades between two bindings of one
   input do blend. The same holds for a release blend with no brain value.
-- **Inertialize is an instant switch.** A transition with mode `Inertialize`
-  runs as `blendTicks` 0 until the inertialize op exists; `interruptible`
-  then has nothing to guard.
+- **Inertialize needs its op in the rig.** The brain's half is complete
+  (the instant switch and the pulse); the op that hides the jump is
+  `RigExecInertialize`, which usdRig does not ship yet
+  ([rigexec-additions.md](rigexec-additions.md)). `interruptible` has
+  nothing to guard on such a transition.
+- **A rate under 2⁻³² of a tick per tick plays as 0**, and rates are
+  clamped to ±1024.
+- **No marker sync.** A sync group's phase comes from its leader's clip
+  time; phase from foot-contact taps is the spec's "can come later".
+- **Root motion from clips is not read back.** `RigExecClipPlayer` has a
+  root delta output; `LocomotionMode::RootMotion` does not consume it yet.
 - **Non-capsule locomotion moves nothing useful yet.** `RootMotion` and
   `Learned` compute a velocity and send it nowhere; the compiler warns
   `not-implemented` for both. `Procedural` writes the raw velocity vector

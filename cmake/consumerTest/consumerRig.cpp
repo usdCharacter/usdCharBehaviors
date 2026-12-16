@@ -3,7 +3,12 @@
 // resolves, and the pin it stamps carries the rigExec versions the package
 // advertises.
 
+#include "brainRig/jointAngles.h"
 #include "brainRig/rigBinding.h"
+#ifdef HAVE_BRAIN_RIG_OPS
+#include "brainRigOps/kernels.h"
+#include "brainRigOps/ops.h"
+#endif
 
 #include <cstdio>
 
@@ -36,6 +41,19 @@ main()
         std::printf("FAIL a RigHost without inputs took a write\n");
         ++failures;
     }
+    const double identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const float z[3] = {0, 0, 1};
+    if (brain::HingeAngle(identity, nullptr, identity, nullptr, z) != 0) {
+        std::printf("FAIL the hinge angle of an identity pose is not 0\n");
+        ++failures;
+    }
+#ifdef HAVE_BRAIN_RIG_OPS
+    if (brainRigOps::WrapTime(2.5, 2.0, brainRigOps::Loop::Loop) != 0.5 ||
+        brainRigOps::BrainRigOpsLibrary() == nullptr) {
+        std::printf("FAIL brainRigOps is not usable from the package\n");
+        ++failures;
+    }
+#endif
     std::printf("brainRig: .rigexec format %u, op registry ABI %u\n",
                 unsigned(pin.rigexecFormatVersion),
                 unsigned(pin.registryAbiVersion));

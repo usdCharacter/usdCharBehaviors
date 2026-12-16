@@ -503,7 +503,7 @@ struct TapReader::Impl {
     rigExec::RigExecRuntimeOpOutput scratch;
 };
 
-TapReader::TapReader() : _impl(new Impl)
+TapReader::TapReader(_FactoryTag) : _impl(std::make_unique<Impl>())
 {
 }
 
@@ -521,7 +521,8 @@ TapReader::Create(const Program &program,
                      ") " + what;
         return nullptr;
     };
-    std::unique_ptr<TapReader> result(new TapReader);
+    std::unique_ptr<TapReader> result =
+        std::make_unique<TapReader>(_FactoryTag(0));
     Impl &impl = *result->_impl;
     impl.reader = &reader;
     impl.plans.reserve(program.taps.size());

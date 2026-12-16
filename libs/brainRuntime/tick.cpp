@@ -202,6 +202,9 @@ Brain::Impl::SampleInputs()
             t.dragValue = t.pendingValue;
             t.releaseK = 0;
         } else if (t.dragMode == kDragHeld) {
+            // Step 6 reports the release with the last value held.
+            t.released = true;
+            t.releasedValue = t.dragValue;
             // With no blend the override ends here and the brain's own
             // value is written this tick.
             t.dragMode = program->manipReleaseBlendTicks ? kDragReleasing : kDragNone;
@@ -427,9 +430,12 @@ Brain::Impl::TakeTransition(uint32_t m, uint32_t t)
     const uint32_t from = ms.active;
     ExitState(from);
     Activate(m, td.to, false);
-    // Inertialize switches at once: the pose-smoothing op that would hide
-    // the jump belongs to a later phase, so it runs as blendTicks 0 and
-    // `interruptible` has nothing to guard.
+    // Inertialize switches at once: the outputs of the state entered are
+    // at full weight on this tick, the transition's inertializers are
+    // pulsed so that the rig's RigExecInertialize ops hide the jump over
+    // blendTicks, and `interruptible` has nothing to guard.
+    if (td.mode == BlendMode::Inertialize)
+        RaiseInertializers(td);
     if (td.mode == BlendMode::Crossfade && td.blendTicks > 0) {
         ms.blend.active = true;
         ms.blend.from = from;

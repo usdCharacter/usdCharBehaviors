@@ -82,8 +82,16 @@ CheckRollback(const std::shared_ptr<const Program> &program, const Feed &feed,
                 CHECK_MSG(touched.count(input) == 1,
                           "%s: queued input %d was neither reset nor set", what,
                           int(input));
-            if (!pending.empty())
-                CHECK(rollHost.calls.back().text == "commit");
+            // The commit follows the rig calls; only release reports and
+            // events may come after it.
+            if (!pending.empty()) {
+                size_t last = rollHost.calls.size();
+                while (last > 0 &&
+                       (rollHost.calls[last - 1].text.compare(0, 9, "released ") == 0 ||
+                        rollHost.calls[last - 1].text.compare(0, 6, "event ") == 0))
+                    --last;
+                CHECK(last > 0 && rollHost.calls[last - 1].text == "commit");
+            }
         }
         rollHost.calls.clear();
     }

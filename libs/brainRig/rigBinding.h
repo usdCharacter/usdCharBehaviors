@@ -188,7 +188,16 @@ public:
     size_t Read(std::vector<std::pair<uint32_t, Value>> *out);
 
 private:
-    TapReader();
+    /// Create's key to the constructor: nothing else can make one.
+    struct _FactoryTag {
+        explicit _FactoryTag(int) {}
+    };
+
+public:
+    /// For Create, which reaches it through std::make_unique.
+    explicit TapReader(_FactoryTag);
+
+private:
     struct Impl;
     std::unique_ptr<Impl> _impl;
 };

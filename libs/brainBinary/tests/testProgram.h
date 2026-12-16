@@ -53,7 +53,7 @@ Finish(const char *name)
 inline std::unique_ptr<uint8_t[]>
 ExactCopy(const uint8_t *bytes, size_t size)
 {
-    std::unique_ptr<uint8_t[]> copy(new uint8_t[size ? size : 1]);
+    std::unique_ptr<uint8_t[]> copy = std::make_unique<uint8_t[]>(size ? size : 1);
     if (size)
         std::memcpy(copy.get(), bytes, size);
     return copy;
@@ -315,6 +315,7 @@ BuildRichProgram()
         t.curve = BlendCurve::EaseOut;
         t.mode = BlendMode::Inertialize;
         t.interruptible = false;
+        t.inertializers = {0, 1};
         t.label = "idle>move";
         p.transitions.push_back(t);
         t = TransitionDef();
@@ -373,6 +374,85 @@ BuildRichProgram()
         o.mode = LocomotionMode::RootMotion;
         o.move = WireRef(3);
         p.outputs.push_back(o); // 5
+        // A clip drive with every clip field set and no layer of its own.
+        o = OutputDef();
+        o.kind = OutputKind::LayerDrive;
+        o.label = "walkClip";
+        o.clipTimeInput = 20;
+        o.clipTimeHostKind = 0; // double
+        o.clipWeightInput = 21;
+        o.clipWeightHostKind = 1; // float
+        o.clipParamInput = 22;
+        o.clipParamHostKind = 1;
+        o.clipParamInputY = 23;
+        o.clipParamYHostKind = 0;
+        o.clipLength = 1.2345678901234567;
+        o.rate = ConstRef(Value::Float(-0.5f));
+        o.rateValue = 2.5f;
+        o.param = ConstRef(Value::Float2(0.25f, -0.75f));
+        o.loop = LoopMode::PingPong;
+        o.syncGroup = 3;
+        o.syncRole = SyncRole::Follower;
+        p.outputs.push_back(o); // 6
+    }
+    p.manipCommit = ManipCommit::Layer;
+    p.manipLayerInput = 8;
+    p.manipPauseWhileHeld = true;
+    p.innerRate = 999.5;
+    {
+        InertializeDef i;
+        i.triggerInput = 30;
+        i.triggerHostKind = 3; // int
+        i.durationInput = 31;
+        i.durationHostKind = 1; // float
+        i.label = "body";
+        p.inertializers.push_back(i);
+        i.triggerInput = 32;
+        i.durationInput = 33;
+        i.durationHostKind = 0; // double
+        i.label = "face";
+        p.inertializers.push_back(i);
+    }
+    {
+        SafetyDef f;
+        f.guards = {0, 4};
+        f.maxVelocity = 1.25;
+        f.maxTorque = 40.5;
+        f.lowerLimits = {-1.5, -0.25};
+        f.upperLimits = {1.5, 2.75};
+        f.watchdog = 0.05;
+        f.estop = true;
+        f.onTrip = OnTrip::Damp;
+        f.label = "safety";
+        p.safeties.push_back(f);
+        f = SafetyDef();
+        f.onTrip = OnTrip::ZeroTorque;
+        f.label = "spare";
+        p.safeties.push_back(f);
+    }
+    {
+        HardwareBridgeDef b;
+        b.kind = BridgeKind::Custom;
+        b.safety = 0;
+        b.rate = 500.25;
+        b.label = "ros2";
+        BridgeJointDef j;
+        j.source = JointSource::PoseMatrix;
+        j.index = 4;
+        j.parent = 3;
+        j.axis[0] = 0;
+        j.axis[1] = 0.5f;
+        j.axis[2] = -2;
+        j.rigJoint = "/G1/Rig/LHip_jnt";
+        j.hardwareJoint = "left_hip_pitch_joint";
+        b.joints.push_back(j);
+        j = BridgeJointDef();
+        j.source = JointSource::RigInput;
+        j.index = 1;
+        j.rigJoint = "knee";
+        j.hardwareJoint = "left_knee_joint";
+        b.joints.push_back(j);
+        p.bridges.push_back(b);
     }
 
     {
@@ -512,7 +592,39 @@ struct Differ {
         return BRAIN_TEST_PLAIN(to) && BRAIN_TEST_SAME(guard) &&
                BRAIN_TEST_PLAIN(priority) && BRAIN_TEST_PLAIN(blendTicks) &&
                BRAIN_TEST_PLAIN(curve) && BRAIN_TEST_PLAIN(mode) &&
-               BRAIN_TEST_PLAIN(interruptible) && BRAIN_TEST_PLAIN(label);
+               BRAIN_TEST_PLAIN(interruptible) && BRAIN_TEST_PLAIN(label) &&
+               BRAIN_TEST_PLAIN(inertializers);
+    }
+    bool Same(const brain::InertializeDef &a, const brain::InertializeDef &b, const std::string &path)
+    {
+        return BRAIN_TEST_PLAIN(triggerInput) && BRAIN_TEST_PLAIN(triggerHostKind) &&
+               BRAIN_TEST_PLAIN(durationInput) && BRAIN_TEST_PLAIN(durationHostKind) &&
+               BRAIN_TEST_PLAIN(label);
+    }
+    bool Same(const double &a, const double &b, const std::string &path)
+    {
+        return Bits(a, b, path);
+    }
+    bool Same(const brain::SafetyDef &a, const brain::SafetyDef &b, const std::string &path)
+    {
+        return BRAIN_TEST_PLAIN(guards) && BRAIN_TEST_BITS(maxVelocity) &&
+               BRAIN_TEST_BITS(maxTorque) && BRAIN_TEST_SAME(lowerLimits) &&
+               BRAIN_TEST_SAME(upperLimits) && BRAIN_TEST_BITS(watchdog) &&
+               BRAIN_TEST_PLAIN(estop) && BRAIN_TEST_PLAIN(onTrip) &&
+               BRAIN_TEST_PLAIN(label);
+    }
+    bool Same(const brain::BridgeJointDef &a, const brain::BridgeJointDef &b, const std::string &path)
+    {
+        return BRAIN_TEST_PLAIN(source) && BRAIN_TEST_PLAIN(index) &&
+               BRAIN_TEST_PLAIN(parent) && BRAIN_TEST_BITS(axis[0]) &&
+               BRAIN_TEST_BITS(axis[1]) && BRAIN_TEST_BITS(axis[2]) &&
+               BRAIN_TEST_PLAIN(rigJoint) && BRAIN_TEST_PLAIN(hardwareJoint);
+    }
+    bool Same(const brain::HardwareBridgeDef &a, const brain::HardwareBridgeDef &b, const std::string &path)
+    {
+        return BRAIN_TEST_PLAIN(kind) && BRAIN_TEST_PLAIN(safety) &&
+               BRAIN_TEST_SAME(joints) && BRAIN_TEST_BITS(rate) &&
+               BRAIN_TEST_PLAIN(label);
     }
     bool Same(const brain::OutputDef &a, const brain::OutputDef &b, const std::string &path)
     {
@@ -529,7 +641,15 @@ struct Differ {
                BRAIN_TEST_SAME(move) && BRAIN_TEST_PLAIN(rootInput) &&
                BRAIN_TEST_PLAIN(rootHostKind) && BRAIN_TEST_BITS(maxSpeed) &&
                BRAIN_TEST_BITS(maxAccel) && BRAIN_TEST_BITS(turnRate) &&
-               BRAIN_TEST_PLAIN(deterministic);
+               BRAIN_TEST_PLAIN(deterministic) &&
+               BRAIN_TEST_PLAIN(clipTimeInput) && BRAIN_TEST_PLAIN(clipTimeHostKind) &&
+               BRAIN_TEST_PLAIN(clipWeightInput) && BRAIN_TEST_PLAIN(clipWeightHostKind) &&
+               BRAIN_TEST_PLAIN(clipParamInput) && BRAIN_TEST_PLAIN(clipParamHostKind) &&
+               BRAIN_TEST_PLAIN(clipParamInputY) && BRAIN_TEST_PLAIN(clipParamYHostKind) &&
+               BRAIN_TEST_BITS(clipLength) && BRAIN_TEST_SAME(rate) &&
+               BRAIN_TEST_BITS(rateValue) && BRAIN_TEST_SAME(param) &&
+               BRAIN_TEST_PLAIN(loop) && BRAIN_TEST_PLAIN(syncGroup) &&
+               BRAIN_TEST_PLAIN(syncRole);
     }
     bool Same(const brain::TapDef &a, const brain::TapDef &b, const std::string &path)
     {
@@ -575,7 +695,11 @@ struct Differ {
                BRAIN_TEST_SAME(slotWrites) && BRAIN_TEST_SAME(machines) &&
                BRAIN_TEST_SAME(states) && BRAIN_TEST_SAME(transitions) &&
                BRAIN_TEST_SAME(outputs) && BRAIN_TEST_SAME(taps) &&
-               BRAIN_TEST_SAME(sensors) && BRAIN_TEST_SAME(goals);
+               BRAIN_TEST_SAME(sensors) && BRAIN_TEST_SAME(goals) &&
+               BRAIN_TEST_PLAIN(manipCommit) && BRAIN_TEST_PLAIN(manipLayerInput) &&
+               BRAIN_TEST_PLAIN(manipPauseWhileHeld) && BRAIN_TEST_BITS(innerRate) &&
+               BRAIN_TEST_SAME(inertializers) && BRAIN_TEST_SAME(safeties) &&
+               BRAIN_TEST_SAME(bridges);
     }
 #undef BRAIN_TEST_PLAIN
 #undef BRAIN_TEST_BITS

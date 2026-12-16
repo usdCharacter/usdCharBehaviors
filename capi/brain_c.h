@@ -99,8 +99,54 @@ typedef enum brain_event_phase {
     BRAIN_PHASE_CLOSE = 2
 } brain_event_phase;
 
+/* Numbered as brain::ManipCommit; the `commit` argument of drag_released
+ * and what brain_program_manip_commit returns: what the host should keep
+ * of a released drag. The three commits are authoring actions of a DCC
+ * (its Write: Animation and Write: Default, and keying the pose into the
+ * layer brain_program_manip_layer_input names); the brain itself only
+ * reports the release. */
+typedef enum brain_manip_commit {
+    BRAIN_COMMIT_NONE = 0,
+    BRAIN_COMMIT_ANIMATION = 1,
+    BRAIN_COMMIT_DEFAULT = 2,
+    BRAIN_COMMIT_LAYER = 3
+} brain_manip_commit;
+
+/* Numbered as brain::JointMode; what brain_joint_loop_step writes per
+ * joint. POSITION: go to the position at the velocity, with the effort
+ * as feed-forward. HOLD: stay at the position (before the first target,
+ * and after a trip whose safety says holdPose). DAMP and ZERO_TORQUE:
+ * after a trip whose safety says damp or zeroTorque. */
+typedef enum brain_joint_mode {
+    BRAIN_JOINT_POSITION = 0,
+    BRAIN_JOINT_HOLD = 1,
+    BRAIN_JOINT_DAMP = 2,
+    BRAIN_JOINT_ZERO_TORQUE = 3
+} brain_joint_mode;
+
+/* Numbered as brain::TripReason; why a joint loop tripped. */
+typedef enum brain_trip_reason {
+    BRAIN_TRIP_NONE = 0,
+    BRAIN_TRIP_ESTOP = 1,
+    BRAIN_TRIP_WATCHDOG = 2,
+    BRAIN_TRIP_TORQUE = 3,
+    BRAIN_TRIP_BAD_INPUT = 4,
+    BRAIN_TRIP_DYNAMICS = 5
+} brain_trip_reason;
+
+/* Numbered as brain::JointSource; where a bridge joint's target angle is
+ * read after the rig evaluated: a hinge angle from the rig's joint pose
+ * matrices, a published rig op output, or the float the brain last wrote
+ * to a rig host input (brain_get_last_rig_write). */
+typedef enum brain_joint_source {
+    BRAIN_JOINT_FROM_POSE_MATRIX = 0,
+    BRAIN_JOINT_FROM_OP_OUTPUT = 1,
+    BRAIN_JOINT_FROM_RIG_INPUT = 2
+} brain_joint_source;
+
 typedef struct brain_program brain_program;
 typedef struct brain_instance brain_instance;
+typedef struct brain_joint_loop brain_joint_loop;
 
 /* Callbacks the engine implements. Any may be NULL; the brain then drops
  * that output. They are called only inside brain_tick, on its thread.
@@ -111,7 +157,9 @@ typedef struct brain_instance brain_instance;
  * sizeof(brain_host): it is how the library knows which callbacks the
  * caller's header had. Later versions only append members; a callback
  * past struct_size is taken as NULL. brain_create refuses a struct_size
- * of 0 or one smaller than this version's struct. */
+ * of 0 or one smaller than the first version's struct, which ended with
+ * move_capsule: a host built against that header keeps working, and is
+ * never called for what came later. */
 typedef struct brain_host {
     uint32_t struct_size;
     void *ctx;
@@ -127,6 +175,14 @@ typedef struct brain_host {
                                     size_t payload_count);
     void (BRAIN_C_CALL *move_capsule)(void *ctx, const float velocity[3],
                                       float dt);
+    /* Appended after the first version. A drag on rig_input was released
+     * on this tick: value is the last value it held and commit a
+     * brain_manip_commit, the program's. Called once per released input,
+     * in ascending input order, after commit_rig_inputs and before
+     * emit_event. */
+    void (BRAIN_C_CALL *drag_released)(void *ctx, uint32_t rig_input,
+                                       const brain_value *value,
+                                       uint8_t commit);
 } brain_host;
 
 BRAIN_C_API uint32_t BRAIN_C_CALL brain_api_version(void);
@@ -380,6 +436,122 @@ BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_sensor_filter_tag_count(
     const brain_program *program, uint32_t sensor);
 BRAIN_C_API const char *BRAIN_C_CALL brain_program_sensor_filter_tag(
     const brain_program *program, uint32_t sensor, uint32_t tag);
+
+/* Direct manipulation as authored (BrainRoot brain:manip:*): the
+ * brain_manip_commit a release reports (0xff for a NULL program), the rig
+ * host input of the layer's influence for BRAIN_COMMIT_LAYER (BRAIN_NONE
+ * otherwise), and 1 when the outputs that write a rig input stand still
+ * while a drag holds it. */
+BRAIN_C_API uint8_t BRAIN_C_CALL brain_program_manip_commit(
+    const brain_program *program);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_manip_layer_input(
+    const brain_program *program);
+BRAIN_C_API int BRAIN_C_CALL brain_program_manip_pause_while_held(
+    const brain_program *program);
+
+/* BrainRoot brain:innerRate, Hz of the robot joint loop; 0 for none and
+ * for a NULL program. */
+BRAIN_C_API double BRAIN_C_CALL brain_program_inner_rate(
+    const brain_program *program);
+
+/* The length in seconds of the clip layer drive `output` plays; 0 for an
+ * output without a clip, out of range, or a NULL program. */
+BRAIN_C_API double BRAIN_C_CALL brain_program_output_clip_length(
+    const brain_program *program, uint32_t output);
+/* The time of that clip as of the last tick, in seconds, as the brain
+ * keeps it (the host input it is written to may be a float). 1 with
+ * *seconds filled (seconds may be NULL); 0 while the clip is not
+ * playing, for an output without a clip, and for a NULL brain. */
+BRAIN_C_API int BRAIN_C_CALL brain_get_clip_time(
+    const brain_instance *brain, uint32_t output, double *seconds);
+/* The value the brain last wrote to rig host input rig_input, before its
+ * conversion to the input's kind (a float, bool, int, float3 or quatf).
+ * 1 with *value filled; 0, leaving *value alone, when the input was never
+ * written, its last action was a reset, or an argument is NULL. */
+BRAIN_C_API int BRAIN_C_CALL brain_get_last_rig_write(
+    const brain_instance *brain, uint32_t rig_input, brain_value *value);
+
+/* The robot path. A program's hardware bridges, for a host that is not
+ * ros2_control: how many there are, and for bridge `bridge` its label,
+ * the rate in Hz its inner loop is meant to step at, its joint count,
+ * and per joint the hardware interface id, the brain_joint_source of its
+ * target and that source's index (a rig joint, a published op output or
+ * a rig host input). Out of range or a NULL program: 0, NULL, 0, 0, NULL,
+ * 0xff, BRAIN_NONE. Strings live as long as the program handle. */
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_bridge_count(
+    const brain_program *program);
+BRAIN_C_API const char *BRAIN_C_CALL brain_program_bridge_label(
+    const brain_program *program, uint32_t bridge);
+BRAIN_C_API double BRAIN_C_CALL brain_program_bridge_rate(
+    const brain_program *program, uint32_t bridge);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_bridge_joint_count(
+    const brain_program *program, uint32_t bridge);
+BRAIN_C_API const char *BRAIN_C_CALL brain_program_bridge_hardware_joint(
+    const brain_program *program, uint32_t bridge, uint32_t joint);
+BRAIN_C_API uint8_t BRAIN_C_CALL brain_program_bridge_joint_source(
+    const brain_program *program, uint32_t bridge, uint32_t joint);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_bridge_joint_index(
+    const brain_program *program, uint32_t bridge, uint32_t joint);
+
+/* A joint loop: one hardware bridge with the Safety it names, between the
+ * brain's targets and the hardware's commands. The brain's thread
+ * publishes one target angle per joint after each tick; the hardware's
+ * thread steps near the bridge's rate. Each step interpolates to the
+ * newest target over one brain tick and holds Safety: joint limits, the
+ * velocity cap, the torque cap, a watchdog that trips when targets stop
+ * coming, and an e-stop. A trip latches until brain_joint_loop_reset.
+ * Time is the dt the caller passes; the loop reads no clock.
+ *
+ * Threads: brain_joint_loop_publish from one thread; brain_joint_loop_step
+ * and brain_joint_loop_reset from one thread, which may be another;
+ * brain_joint_loop_set_estop and brain_joint_loop_trip from any. After
+ * brain_joint_loop_create nothing allocates, locks or blocks.
+ *
+ * brain_joint_loop_create: NULL with *error (brain_free_string) for a
+ * NULL program or a bridge out of range. The loop keeps nothing of the
+ * program. It starts tripped on BRAIN_TRIP_ESTOP when the bridge's Safety
+ * has its estop set. brain_joint_loop_destroy takes NULL. */
+BRAIN_C_API brain_joint_loop *BRAIN_C_CALL brain_joint_loop_create(
+    const brain_program *program, uint32_t bridge, char **error);
+BRAIN_C_API void BRAIN_C_CALL brain_joint_loop_destroy(brain_joint_loop *loop);
+/* 0 for a NULL loop. */
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_joint_loop_joint_count(
+    const brain_joint_loop *loop);
+/* The targets of brain tick `tick`, radians, in hardware order; the
+ * newest publication replaces one the loop has not taken yet. 1 when
+ * published; 0, publishing nothing, for a NULL argument, a count other
+ * than the joint count, or a target that is not finite. */
+BRAIN_C_API int BRAIN_C_CALL brain_joint_loop_publish(
+    brain_joint_loop *loop, uint64_t tick, const double *targets,
+    uint32_t count);
+/* One inner step of dt seconds. positions, velocities and efforts are
+ * what the hardware measured, one per joint (radians, rad/s, N.m); each
+ * may be NULL, except that the first step needs positions. The four
+ * command arrays are required; modes are brain_joint_mode. Returns the
+ * brain_trip_reason after the step, BRAIN_TRIP_NONE while running. A NULL
+ * loop returns BRAIN_TRIP_BAD_INPUT and writes nothing, as does a step
+ * with a missing command array or a count other than the joint count
+ * (which also trips the loop). */
+BRAIN_C_API uint8_t BRAIN_C_CALL brain_joint_loop_step(
+    brain_joint_loop *loop, double dt, const double *positions,
+    const double *velocities, const double *efforts,
+    double *command_positions, double *command_velocities,
+    double *command_efforts, uint8_t *command_modes, uint32_t count);
+/* Requests (non-zero) or withdraws (0) the e-stop. A request trips the
+ * loop at its next step; withdrawing it does not end the trip. */
+BRAIN_C_API void BRAIN_C_CALL brain_joint_loop_set_estop(
+    brain_joint_loop *loop, int requested);
+/* Ends a trip: 1 on success. 0, changing nothing, unless the loop is
+ * tripped, no e-stop is requested, a target was published after the
+ * trip, positions holds a finite measured position per joint, and (when
+ * the torque cap is checked and efforts is not NULL) no effort is over
+ * the cap. The loop resumes from the measured positions. */
+BRAIN_C_API int BRAIN_C_CALL brain_joint_loop_reset(
+    brain_joint_loop *loop, const double *positions, const double *efforts,
+    uint32_t count);
+/* The loop's brain_trip_reason; BRAIN_TRIP_NONE for a NULL loop. */
+BRAIN_C_API uint8_t BRAIN_C_CALL brain_joint_loop_trip(
+    const brain_joint_loop *loop);
 
 #ifdef __cplusplus
 }

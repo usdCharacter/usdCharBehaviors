@@ -252,6 +252,15 @@ struct HostLog {
         lines.push_back(line);
     }
 
+    /// \p commit is numbered as brain::ManipCommit.
+    void
+    Released(uint32_t rigInput, const Value &value, uint8_t commit)
+    {
+        lines.push_back("released " + std::to_string(rigInput) + " " +
+                        ValueText(value) + " commit " +
+                        std::to_string(unsigned(commit)));
+    }
+
     void
     Capsule(const float velocity[3], float dt)
     {
@@ -304,6 +313,13 @@ public:
         _log->Capsule(velocity, dt);
     }
 
+    void
+    OnDragReleased(uint32_t rigInput, const Value &value,
+                   ManipCommit commit) override
+    {
+        _log->Released(rigInput, value, uint8_t(commit));
+    }
+
 private:
     HostLog *_log;
 };
@@ -345,7 +361,8 @@ public:
     static std::unique_ptr<CppRunner>
     Create(std::shared_ptr<const Program> program, uint64_t seed)
     {
-        std::unique_ptr<CppRunner> runner(new CppRunner);
+        std::unique_ptr<CppRunner> runner =
+            std::make_unique<CppRunner>(_FactoryTag(0));
         runner->log.Bind(*program);
         runner->_host = std::make_unique<LogHost>(&runner->log);
         std::string error;
@@ -422,7 +439,15 @@ public:
     }
 
 private:
-    CppRunner() = default;
+    /// Create's key to the constructor.
+    struct _FactoryTag {
+        explicit _FactoryTag(int) {}
+    };
+
+public:
+    explicit CppRunner(_FactoryTag) {}
+
+private:
     std::unique_ptr<LogHost> _host;
     std::unique_ptr<Brain> _brain;
 };

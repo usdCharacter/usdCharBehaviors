@@ -14,7 +14,8 @@
 /// the tables have the same shape; the trailing hash refuses truncated or
 /// damaged bytes. Layout version 2 added the content hash; version 3 the
 /// layer fade step and level, the event window flag and the source
-/// enables. The recording buffer, the recording flag, upstream links and
+/// enables; version 4 the clip position of every output, the sync group
+/// phases and the inertializer pulses. The recording buffer, the recording flag, upstream links and
 /// the rig resets a Restore leaves pending are not instance state and are
 /// not in a snapshot.
 ///
@@ -29,7 +30,7 @@ using namespace detail;
 namespace {
 
 constexpr uint32_t kMagic = 0x4e535242u; // "BRSN"
-constexpr uint32_t kLayoutVersion = 3;
+constexpr uint32_t kLayoutVersion = 4;
 constexpr uint64_t kFnvBasis = 0xcbf29ce484222325ull;
 constexpr uint64_t kFnvPrime = 0x100000001b3ull;
 
@@ -226,6 +227,8 @@ WriteState(Writer &w, const State &st)
         w.U8(os.prevTrigger);
         w.U64(os.lastFire);
         w.U8(os.open);
+        w.U8(os.clipPlaying);
+        w.U64(os.clipPos);
     }
     for (const TargetState &t : st.targets)
         WriteTarget(w, t);
@@ -250,6 +253,15 @@ WriteState(Writer &w, const State &st)
         w.U8(ss.hasInjected);
         w.Val(ss.injected);
         w.F32(ss.injectedConfidence);
+    }
+    for (const SyncState &g : st.sync) {
+        w.U64(g.phase);
+        w.U8(g.playing);
+    }
+    for (const InertState &is : st.inert) {
+        w.U32(is.pulse);
+        w.U32(is.holdLeft);
+        w.U32(is.ticks);
     }
 }
 
@@ -389,6 +401,21 @@ Brain::Impl::Restore(const uint8_t *in, size_t size)
         os.prevTrigger = r.Flag();
         os.lastFire = r.U64();
         os.open = r.Flag();
+        os.clipPlaying = r.Flag();
+        os.clipPos = r.U64();
+        // A clip plays only while its drive writes, inside its cycle
+        // (Once: up to its length); nothing else has a clip position.
+        {
+            const uint64_t length = clipLength[o];
+            const bool once = p.outputs[o].loop == LoopMode::Once;
+            const uint64_t cycle =
+                p.outputs[o].loop == LoopMode::PingPong ? 2 * length : length;
+            if (os.clipPlaying
+                    ? !length || !os.writing ||
+                          (once ? os.clipPos > length : os.clipPos >= cycle)
+                    : os.clipPos != 0)
+                r.ok = false;
+        }
         if (os.fadeStep > p.outputs[o].fadeTicks || os.lastFire > st.tick)
             r.ok = false;
         // An open window is an event's, opened and not yet due to close.
@@ -463,6 +490,24 @@ Brain::Impl::Restore(const uint8_t *in, size_t size)
         ss.injectedConfidence = r.F32();
         if ((ss.hasAnswer && ss.answer.type != type) ||
             (ss.hasInjected && ss.injected.type != type))
+            r.ok = false;
+    }
+    st.sync.resize(state.sync.size());
+    for (SyncState &g : st.sync) {
+        g.phase = r.U64();
+        g.playing = r.Flag();
+        if (!g.playing && g.phase != 0)
+            r.ok = false;
+    }
+    st.inert.resize(p.inertializers.size());
+    for (InertState &is : st.inert) {
+        is.pulse = r.U32();
+        is.holdLeft = r.U32();
+        is.ticks = r.U32();
+        // A hold is a pulse's, and lasts its blend ticks, at least one.
+        if (is.pulse > 0x7fffffffu ||
+            is.holdLeft > (is.ticks ? is.ticks : 1) ||
+            (is.pulse == 0 && (is.holdLeft != 0 || is.ticks != 0)))
             r.ok = false;
     }
     if (!r.ok || r.at != r.size)

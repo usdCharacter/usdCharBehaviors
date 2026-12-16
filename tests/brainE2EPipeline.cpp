@@ -685,9 +685,13 @@ main()
     CHECK(compiled);
     if (!compiled)
         return Finish("brainE2EPipeline");
-    if (!diagnostics.empty())
+    // The one warning: ToJump is an inertialize transition and the
+    // example binds no RigExecInertialize op.
+    if (diagnostics.size() != 1)
         PrintDiagnostics(diagnostics);
-    CHECK(diagnostics.empty());
+    CHECK(diagnostics.size() == 1 &&
+          HasDiagnostic(diagnostics, Diagnostic::Severity::Warning,
+                        "no-inertializer"));
 
     // Write, read, write again: the bytes are a pure function of the
     // program and the reading loses nothing.

@@ -98,6 +98,22 @@ struct TransitionDesc {
     BlendCurve curve = BlendCurve::Smoothstep;
     BlendMode mode = BlendMode::Crossfade;
     bool interruptible = true;
+    /// For mode Inertialize: the inertializers (indices into
+    /// BrainDesc::inertializers) the transition pulses. Empty pulses every
+    /// inertializer of the brain, which is what the schema can express: a
+    /// Transition names no op.
+    std::vector<uint32_t> inertializers;
+};
+
+/// A RigExecInertialize op of the rig, resolved by the scene walk to the
+/// host inputs of its inputs:trigger (int) and inputs:duration (double or
+/// float).
+struct InertializeDesc {
+    std::string label;
+    uint32_t triggerInput = kNone;
+    uint8_t triggerHostKind = 0;
+    uint32_t durationInput = kNone;
+    uint8_t durationHostKind = 0;
 };
 
 /// An output prim; same fields as OutputDef, with authored seconds.
@@ -116,6 +132,30 @@ struct OutputDesc {
     double value = 1;
     double fadeTime = 0.15;
     double rangeMin = 0, rangeMax = 1;
+    /// LayerDrive brain:clip, resolved by the scene walk to the host
+    /// inputs of the clip player's or blend space's inputs:time,
+    /// inputs:weight and parameter (inputs:paramX, inputs:paramY), with
+    /// the clip's length in seconds. clipTimeInput set makes the drive a
+    /// clip drive, and rigInput (brain:layer) is then optional.
+    uint32_t clipTimeInput = kNone;
+    uint8_t clipTimeHostKind = 0;
+    uint32_t clipWeightInput = kNone;
+    uint8_t clipWeightHostKind = 0;
+    uint32_t clipParamInput = kNone;
+    uint8_t clipParamHostKind = 0;
+    uint32_t clipParamInputY = kNone;
+    uint8_t clipParamYHostKind = 0;
+    double clipLength = 0;
+    /// brain:rate: a connection to a float slot or node output, or the
+    /// constant `rateValue` when the ref is unset.
+    DescRef rate;
+    double rateValue = 1;
+    DescRef param; // brain:param: a float or float2 slot
+    LoopMode loop = LoopMode::Loop;
+    /// brain:syncGroup as authored; empty for none. The compiler numbers
+    /// the groups in order of first appearance.
+    std::string syncGroup;
+    SyncRole syncRole = SyncRole::Auto;
 
     DescRef trigger;
     EventEdge edge = EventEdge::Rising;
@@ -150,6 +190,30 @@ struct SensorDesc {
     uint32_t resultSlot = kNone;
 };
 
+/// A Safety prim. Limits arrive resolved: one (lower, upper) pair per
+/// joint of the bridges that name it, in their joint order, or none.
+struct SafetyDesc {
+    std::string label;
+    std::vector<uint32_t> guards; // RigBinding output indices
+    double maxVelocity = 1.5;
+    double maxTorque = 0;
+    std::vector<double> lowerLimits, upperLimits;
+    double watchdog = 0.1;
+    bool estop = false;
+    OnTrip onTrip = OnTrip::HoldPose;
+};
+
+/// A HardwareBridge prim. `safety` is required: kNone is the compile
+/// error "bridge-without-safety". Joints are BridgeJointDef as the
+/// program holds them, in hardware order, each with its hardware id.
+struct BridgeDesc {
+    std::string label;
+    BridgeKind kind = BridgeKind::Ros2Control;
+    uint32_t safety = kNone;
+    std::vector<BridgeJointDef> joints;
+    double rate = 1000;
+};
+
 struct GoalDesc {
     std::string label;
     DescRef score;
@@ -172,6 +236,20 @@ struct BrainDesc {
 
     double manipReleaseBlend = 0.2;
     uint32_t manipHeldSlot = kNone;
+    /// brain:manip:commit, and for `layer` the host input of the
+    /// influence of the RigExecAnimLayer brain:manip:layer names.
+    ManipCommit manipCommit = ManipCommit::None;
+    uint32_t manipLayerInput = kNone;
+    /// Whether the outputs that write a rig input stand still while a
+    /// drag holds it. No schema property yet; false is the behaviour the
+    /// spec describes.
+    bool manipPauseWhileHeld = false;
+    /// brain:innerRate, Hz; 0 for none.
+    double innerRate = 0;
+    /// Joint count of the rig's pose matrices and its published op
+    /// output count are what bridge joints index; rigJointCount 0 skips
+    /// the range check of PoseMatrix joints.
+    uint32_t rigJointCount = 0;
 
     std::vector<SlotDesc> slots;
     std::vector<SourceDesc> sources;
@@ -185,6 +263,9 @@ struct BrainDesc {
     std::vector<TapDesc> taps;
     std::vector<SensorDesc> sensors;
     std::vector<GoalDesc> goals;
+    std::vector<InertializeDesc> inertializers;
+    std::vector<SafetyDesc> safeties;
+    std::vector<BridgeDesc> bridges;
 };
 
 } // namespace brain

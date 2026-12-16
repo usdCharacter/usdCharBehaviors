@@ -95,6 +95,14 @@ else()
     endif()
 endif()
 
+# The format 1 to 2 upgrade: the worked example as the format 1 tree wrote
+# it, against what this tree compiles and against how that tree ran it.
+brain_e2e_executable(brainE2EUpgradeTest brainE2EUpgrade.cpp)
+target_link_libraries(brainE2EUpgradeTest PRIVATE
+    brainCompile brainRuntime brainBinary brainOps)
+add_test(NAME brainE2EUpgrade COMMAND brainE2EUpgradeTest
+    "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/example_v1.brainexec")
+
 # Cross-library checks: what the compiler emits against what the runtime
 # and the C API do with it.
 brain_e2e_executable(brainE2ECrossCheckTest brainE2ECrossCheck.cpp)
@@ -128,14 +136,15 @@ target_link_libraries(brainE2ERandomTest PRIVATE
 add_test(NAME brainE2ERandom COMMAND brainE2ERandomTest)
 brain_e2e_uses_brain_c(brainE2ERandom)
 
-# d. The C API from C99. The driver loads the example's .brainexec, which
-# a fixture test writes into the build tree first.
+# d. The C API from C99. The driver loads the example's .brainexec and the
+# blend brain's, which a fixture test writes into the build tree first.
 brain_e2e_executable(brainE2EWriteExample brainE2EWriteExample.cpp)
 target_link_libraries(brainE2EWriteExample PRIVATE
     brainCompile brainBinary brainOps)
 set(_brain_e2e_example "${CMAKE_CURRENT_BINARY_DIR}/example.brainexec")
+set(_brain_e2e_blend "${CMAKE_CURRENT_BINARY_DIR}/blend.brainexec")
 add_test(NAME brainE2EWriteExample
-    COMMAND brainE2EWriteExample "${_brain_e2e_example}")
+    COMMAND brainE2EWriteExample "${_brain_e2e_example}" "${_brain_e2e_blend}")
 set_tests_properties(brainE2EWriteExample PROPERTIES
     FIXTURES_SETUP brainE2EExample)
 
@@ -150,7 +159,7 @@ if (NOT MSVC)
         -Wpedantic -Wstrict-prototypes)
 endif()
 add_test(NAME brainE2ECApiC99
-    COMMAND brainE2ECApiC99Test "${_brain_e2e_example}")
+    COMMAND brainE2ECApiC99Test "${_brain_e2e_example}" "${_brain_e2e_blend}")
 set_tests_properties(brainE2ECApiC99 PROPERTIES
     FIXTURES_REQUIRED brainE2EExample)
 brain_e2e_uses_brain_c(brainE2ECApiC99)
@@ -164,7 +173,7 @@ set_target_properties(brainE2ECApiStaticTest PROPERTIES
     C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
     LINKER_LANGUAGE CXX)
 add_test(NAME brainE2ECApiStatic
-    COMMAND brainE2ECApiStaticTest "${_brain_e2e_example}")
+    COMMAND brainE2ECApiStaticTest "${_brain_e2e_example}" "${_brain_e2e_blend}")
 set_tests_properties(brainE2ECApiStatic PROPERTIES
     FIXTURES_REQUIRED brainE2EExample)
 

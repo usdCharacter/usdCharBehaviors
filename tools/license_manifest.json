@@ -33,7 +33,7 @@
         "LICENSE", "README.md", "AGENTS.md", "CONTRIBUTING.md", "STATUS.md",
         "CMakeLists.txt", ".gitignore", ".gitattributes", ".github/**",
         "bin/**", "capi/**", "cmake/**", "docs/**", "examples/**",
-        "libs/**", "plugins/**", "tests/**", "tools/**"
+        "hardware/**", "libs/**", "plugins/**", "tests/**", "tools/**"
       ]
     }
   ]

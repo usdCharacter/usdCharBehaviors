@@ -1,0 +1,131 @@
+#usda 1.0
+(
+    """
+    PROPOSAL, not a schema of this repository: nothing registers, installs
+    or loads this file. It sketches the codeless schema classes usdRig
+    would add to author the four blend ops of docs/rigexec-additions.md.
+    The existing rigExec schemas are left as they are.
+
+    Attributes named inputs:* are what a brain drives: the scene walk
+    resolves each to a host input of the rig program.
+    """
+    subLayers = [
+        @usd/schema.usda@
+    ]
+)
+
+over "GLOBAL" (
+    customData = {
+        string libraryName = "rigExecBlendProposal"
+        string libraryPath = "."
+        bool skipCodeGeneration = true
+    }
+)
+{
+}
+
+class RigExecClipPlayer "RigExecClipPlayer" (
+    inherits = </Typed>
+    doc = """Plays a clip's avar curves at inputs:time instead of stage
+    time. Its values feed the RigExecAnimLayer that names it."""
+)
+{
+    rel rigExec:clip (
+        doc = "The clip's source: a RigExecAnimLayer whose children are sampled, or a UsdSkelAnimation mapped to avars."
+    )
+    rel rigExec:avars (
+        doc = "The avars the clip keys, in the order of the op's value list."
+    )
+    uniform token rigExec:loop = "loop" (
+        allowedTokens = ["loop", "once", "pingPong"]
+        doc = "What time does outside [0, length]."
+    )
+    uniform double rigExec:length (
+        doc = "Seconds. Authored, or measured from the clip's source at the scene walk. A brain reads it there."
+    )
+    rel rigExec:root (
+        doc = "The root control whose translation avars the root delta output reports."
+    )
+    double inputs:time = 0 (
+        doc = "Seconds into the clip. A brain's LayerDrive writes it each tick."
+    )
+    double inputs:weight = 1 (
+        doc = "The clip's weight in its layer. A brain's LayerDrive writes its influence."
+    )
+}
+
+class RigExecBlendSpace "RigExecBlendSpace" (
+    inherits = </Typed>
+    doc = """Clip players at points of a 1D or 2D parameter space, blended
+    by inputs:paramX and inputs:paramY. All its clips share one normalised
+    phase."""
+)
+{
+    rel rigExec:samples (
+        doc = "The RigExecClipPlayer prims, in sample order. They key the same avars."
+    )
+    uniform int rigExec:dimensions = 1 (
+        doc = "1 or 2."
+    )
+    uniform double2[] rigExec:points (
+        doc = "One point per sample; the second component is ignored in one dimension, where the first must ascend."
+    )
+    uniform token rigExec:weights = "triangulation" (
+        allowedTokens = ["triangulation", "rbf"]
+        doc = "How a 2D parameter becomes sample weights: a Delaunay triangulation of the points, or the existing RBF."
+    )
+    uniform double rigExec:length = 1 (
+        doc = "Seconds of one cycle of inputs:time."
+    )
+    uniform token rigExec:loop = "loop" (
+        allowedTokens = ["loop", "once", "pingPong"]
+    )
+    double inputs:time = 0
+    double inputs:weight = 1
+    double inputs:paramX = 0 (
+        doc = "The parameter, or its first component. A brain's LayerDrive brain:param writes it."
+    )
+    double inputs:paramY = 0 (
+        doc = "The parameter's second component."
+    )
+}
+
+class RigExecAvarMask "RigExecAvarMask" (
+    inherits = </Typed>
+    doc = """A weight per avar for one layer, so an upper-body layer can
+    fade in down the spine. Optional: a layer already touches only the
+    avars it has children for."""
+)
+{
+    rel rigExec:layer (
+        doc = "The RigExecAnimLayer the mask applies to."
+    )
+    rel rigExec:avars (
+        doc = "The masked avars."
+    )
+    uniform double[] rigExec:weights (
+        doc = "One weight per avar of rigExec:avars, 0 to 1. Avars of the layer not listed keep weight 1."
+    )
+}
+
+class RigExecInertialize "RigExecInertialize" (
+    inherits = </Typed>
+    doc = """Hides a pose jump. At a pulse of inputs:trigger it records
+    each avar's offset and velocity from the pose before, and decays them
+    to zero over inputs:duration with a fixed quintic. Keeps per-avar
+    state between evaluations, as cloth does."""
+)
+{
+    rel rigExec:avars (
+        doc = "The avars it smooths: the layer stack's result for them passes through it."
+    )
+    int inputs:trigger = 0 (
+        doc = "A pulse number. A blend starts when it changes to a value that is not 0. A brain writes a new number per inertialize transition."
+    )
+    double inputs:duration = 0.2 (
+        doc = "Seconds of the blend the next pulse starts."
+    )
+    double inputs:deltaTime = 0.016666666666666666 (
+        doc = "Seconds between evaluations: the brain's tick, or what the host feeds."
+    )
+}

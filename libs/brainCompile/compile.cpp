@@ -76,6 +76,7 @@ public:
         Sensors();
         Goals();
         Manip();
+        Robot();
         SlotWriters();
         if (!failed) {
             std::string why;
@@ -120,6 +121,7 @@ private:
     std::vector<uint8_t> bindingTyped;
     std::vector<ValueType> bindingType;
     std::vector<uint8_t> transitionOk;
+    std::vector<std::string> syncGroups; // names, in order of first use
 
     void Error(const char *code, const std::string &message)
     {
@@ -310,6 +312,9 @@ private:
             {d.taps.size(), kMaxTaps, "tap"},
             {d.sensors.size(), kMaxSensors, "sensor"},
             {d.goals.size(), kMaxGoals, "goal"},
+            {d.inertializers.size(), kMaxInertializers, "inertializer"},
+            {d.safeties.size(), kMaxSafeties, "safety"},
+            {d.bridges.size(), kMaxBridges, "bridge"},
         };
         for (const auto &t : tables)
             if (t.count > t.limit)
@@ -339,6 +344,12 @@ private:
         p.entryMachine = d.entryMachine;
         p.manipReleaseBlendTicks =
             Ticks(d.manipReleaseBlend, "the brain", "manip release blend");
+        p.manipPauseWhileHeld = d.manipPauseWhileHeld;
+        if (!std::isfinite(d.innerRate) || d.innerRate < 0 || d.innerRate > 100000)
+            Error("bad-value", "the inner rate " + std::to_string(d.innerRate) +
+                               " Hz is not in [0, 100000]");
+        else
+            p.innerRate = d.innerRate;
     }
 
     void Slots()
@@ -898,6 +909,34 @@ private:
             Enum(tr.mode, BlendMode::Inertialize, owner, "blend mode");
             def.blendTicks = Ticks(tr.blendTime, owner, "blend time");
             def.guard = Want(tr.guard, owner, "guard", false, {ValueType::Bool});
+            // An inertialize transition pulses the inertializers it names,
+            // or every one of the brain when it names none.
+            if (tr.mode != BlendMode::Inertialize) {
+                if (!tr.inertializers.empty())
+                    Error("bad-value",
+                          owner + " names inertializers but its blend mode "
+                          "is not inertialize");
+            } else if (tr.inertializers.empty()) {
+                for (size_t k = 0; k < d.inertializers.size(); ++k)
+                    def.inertializers.push_back(uint32_t(k));
+            } else {
+                def.inertializers = tr.inertializers;
+                std::sort(def.inertializers.begin(), def.inertializers.end());
+                def.inertializers.erase(
+                    std::unique(def.inertializers.begin(),
+                                def.inertializers.end()),
+                    def.inertializers.end());
+                for (uint32_t k : def.inertializers)
+                    if (k >= d.inertializers.size()) {
+                        Error("bad-index",
+                              owner + " names inertializer " + std::to_string(k) +
+                              ", outside the " +
+                              std::to_string(d.inertializers.size()) +
+                              " inertializers");
+                        def.inertializers.clear();
+                        break;
+                    }
+            }
 
             bool ok = true;
             if (tr.to >= d.states.size()) {
@@ -970,10 +1009,139 @@ private:
         return false;
     }
 
+    /// The clip fields of LayerDrive \p o (brain:clip, rate, param, loop,
+    /// syncGroup, syncRole). Without a clip time input every one of them
+    /// must be unset.
+    void Clip(const OutputDesc &o, OutputDef &def, const std::string &owner)
+    {
+        const bool clip =
+            o.kind == OutputKind::LayerDrive && o.clipTimeInput != kNone;
+        if (!clip) {
+            if (o.clipWeightInput != kNone || o.clipParamInput != kNone ||
+                o.clipParamInputY != kNone || o.clipLength != 0 ||
+                o.rate.kind != DescRef::Kind::None ||
+                o.param.kind != DescRef::Kind::None || !o.syncGroup.empty())
+                Error("bad-value",
+                      owner + " sets clip properties (weight or parameter "
+                      "input, length, rate, param or sync group) but is not "
+                      "a layer drive with a clip time input");
+            return;
+        }
+        const auto input = [&](uint32_t index, uint8_t kind, const char *what) {
+            if (RigInput(index, owner, what, false) &&
+                !IsScalarFloatHostKind(kind))
+                Error("type-mismatch",
+                      owner + " names a " + what + " of kind " +
+                      HostKindName(kind) + " (" + std::to_string(unsigned(kind)) +
+                      "); it must be double or float");
+        };
+        def.clipTimeInput = o.clipTimeInput;
+        def.clipTimeHostKind = o.clipTimeHostKind;
+        input(o.clipTimeInput, o.clipTimeHostKind, "clip time input");
+        if (o.clipWeightInput != kNone) {
+            def.clipWeightInput = o.clipWeightInput;
+            def.clipWeightHostKind = o.clipWeightHostKind;
+            input(o.clipWeightInput, o.clipWeightHostKind, "clip weight input");
+        }
+        const double ticks = tickRateOk ? o.clipLength * d.tickRate : 1;
+        if (!std::isfinite(o.clipLength) || !(o.clipLength > 0))
+            Error("bad-value", owner + " clip length is " +
+                               std::to_string(o.clipLength) +
+                               " s; a clip needs a finite length above 0");
+        else if (!(ticks * double(kClipUnitsPerTick) >= 0.5))
+            Error("bad-value", owner + " clip length " +
+                               std::to_string(o.clipLength) +
+                               " s is too short to play");
+        else if (!(ticks <= double(kMaxClipTicks)))
+            Error("bad-value", owner + " clip length " +
+                               std::to_string(o.clipLength) + " s is over " +
+                               std::to_string(kMaxClipTicks) + " ticks");
+        else
+            def.clipLength = o.clipLength;
+        def.rate = Want(o.rate, owner, "rate", false, {ValueType::Float});
+        def.rateValue = Narrow(o.rateValue, owner, "rate", true);
+        ValueType paramType = ValueType::Float;
+        bool paramKnown = false;
+        def.param = Want(o.param, owner, "param", false,
+                         {ValueType::Float, ValueType::Float2}, &paramType,
+                         &paramKnown);
+        if (o.param.kind == DescRef::Kind::None) {
+            if (o.clipParamInput != kNone || o.clipParamInputY != kNone)
+                Error("bad-value", owner + " names a clip parameter input "
+                                   "but has no param to write to it");
+        } else if (paramKnown) {
+            const bool two = paramType == ValueType::Float2;
+            if (o.clipParamInput == kNone || two != (o.clipParamInputY != kNone)) {
+                Error("type-mismatch",
+                      "param of " + owner + " is " + ValueTypeName(paramType) +
+                      ", which takes " + (two ? "two" : "one") +
+                      " clip parameter input" + (two ? "s" : "") + "; " +
+                      std::to_string((o.clipParamInput != kNone) +
+                                     (o.clipParamInputY != kNone)) +
+                      " named");
+            } else {
+                def.clipParamInput = o.clipParamInput;
+                def.clipParamHostKind = o.clipParamHostKind;
+                input(o.clipParamInput, o.clipParamHostKind,
+                      "clip parameter input");
+                if (two) {
+                    def.clipParamInputY = o.clipParamInputY;
+                    def.clipParamYHostKind = o.clipParamYHostKind;
+                    input(o.clipParamInputY, o.clipParamYHostKind,
+                          "second clip parameter input");
+                }
+            }
+        }
+        Enum(o.loop, LoopMode::PingPong, owner, "loop mode");
+        Enum(o.syncRole, SyncRole::Follower, owner, "sync role");
+        def.loop = o.loop;
+        def.syncRole = o.syncRole;
+        if (!o.syncGroup.empty()) {
+            auto it = std::find(syncGroups.begin(), syncGroups.end(), o.syncGroup);
+            def.syncGroup = uint32_t(it - syncGroups.begin());
+            if (it == syncGroups.end())
+                syncGroups.push_back(o.syncGroup);
+            if (o.loop == LoopMode::Once)
+                Error("bad-value",
+                      owner + " plays once and is in sync group '" +
+                      o.syncGroup + "'; a synced clip loops or ping-pongs");
+        }
+    }
+
+    void Inertializers()
+    {
+        p.inertializers.resize(d.inertializers.size());
+        for (size_t i = 0; i < d.inertializers.size(); ++i) {
+            const InertializeDesc &in = d.inertializers[i];
+            InertializeDef &def = p.inertializers[i];
+            const std::string owner = Named("inertializer", in.label, i);
+            def.label = in.label;
+            def.triggerInput = in.triggerInput;
+            def.triggerHostKind = in.triggerHostKind;
+            def.durationInput = in.durationInput;
+            def.durationHostKind = in.durationHostKind;
+            if (RigInput(in.triggerInput, owner, "trigger input", false) &&
+                in.triggerHostKind != kHostKindInt)
+                Error("type-mismatch",
+                      owner + " names a trigger input of kind " +
+                      HostKindName(in.triggerHostKind) + " (" +
+                      std::to_string(unsigned(in.triggerHostKind)) +
+                      "); it must be int");
+            if (RigInput(in.durationInput, owner, "duration input", false) &&
+                !IsScalarFloatHostKind(in.durationHostKind))
+                Error("type-mismatch",
+                      owner + " names a duration input of kind " +
+                      HostKindName(in.durationHostKind) + " (" +
+                      std::to_string(unsigned(in.durationHostKind)) +
+                      "); it must be double or float");
+        }
+    }
+
     /// Fields the output's kind does not use are left at OutputDef's
     /// defaults (and their refs unread), as program.h says.
     void Outputs()
     {
+        Inertializers();
         p.outputs.resize(d.outputs.size());
         bindingTyped.assign(d.outputs.size(), 0);
         bindingType.assign(d.outputs.size(), ValueType::Float);
@@ -1015,8 +1183,11 @@ private:
                                   {ValueType::Float});
                 def.rigInput = o.rigInput;
                 def.hostKind = o.hostKind;
-                RigInput(o.rigInput, owner, "rig input", false);
-                if (!IsScalarFloatHostKind(o.hostKind))
+                // A clip drive may drive its clip alone.
+                if (o.rigInput == kNone && o.clipTimeInput != kNone)
+                    def.hostKind = 0;
+                else if (RigInput(o.rigInput, owner, "rig input", false) &&
+                         !IsScalarFloatHostKind(o.hostKind))
                     Error("type-mismatch",
                           owner + " drives a rig input of kind " +
                           HostKindName(o.hostKind) + " (" +
@@ -1074,6 +1245,7 @@ private:
                 Error("bad-value", owner + " has an unknown kind (" +
                                    std::to_string(unsigned(uint8_t(o.kind))) + ")");
             }
+            Clip(o, def, owner);
         }
         SharedRigInputs();
     }
@@ -1086,6 +1258,38 @@ private:
     {
         static const char *const kinds[] = {"a rig binding", "a layer drive",
                                             "an event", "a locomotion root"};
+        // A clip input of a layer drive and an input of an inertializer
+        // take one writer: (rig input, who), first claim kept.
+        std::vector<std::pair<uint32_t, std::string>> alone;
+        const auto claim = [&](uint32_t input, const std::string &who) {
+            if (input == kNone)
+                return;
+            for (const auto &other : alone)
+                if (other.first == input) {
+                    Error("shared-rig-input",
+                          "rig input " + std::to_string(input) + " is " +
+                          other.second + " and " + who +
+                          "; such an input takes one writer");
+                    return;
+                }
+            alone.emplace_back(input, who);
+        };
+        for (size_t i = 0; i < d.outputs.size(); ++i) {
+            const OutputDesc &o = d.outputs[i];
+            if (o.kind != OutputKind::LayerDrive || o.clipTimeInput == kNone)
+                continue;
+            const std::string who = "a clip input of " + OutputName(i);
+            claim(o.clipTimeInput, who);
+            claim(o.clipWeightInput, who);
+            claim(o.clipParamInput, who);
+            claim(o.clipParamInputY, who);
+        }
+        for (size_t i = 0; i < d.inertializers.size(); ++i) {
+            const std::string who =
+                "an input of " + Named("inertializer", d.inertializers[i].label, i);
+            claim(d.inertializers[i].triggerInput, who);
+            claim(d.inertializers[i].durationInput, who);
+        }
         std::vector<std::pair<uint32_t, uint32_t>> firstUse; // rig input, output
         for (size_t i = 0; i < d.outputs.size(); ++i) {
             const OutputDesc &o = d.outputs[i];
@@ -1099,6 +1303,12 @@ private:
             }
             if (input == kNone)
                 continue;
+            for (const auto &other : alone)
+                if (other.first == input)
+                    Error("shared-rig-input",
+                          OutputName(i) + " writes rig input " +
+                          std::to_string(input) + ", which is " + other.second +
+                          "; such an input takes one writer");
             auto it = std::find_if(firstUse.begin(), firstUse.end(),
                                    [input](const std::pair<uint32_t, uint32_t> &u) {
                                        return u.first == input;
@@ -1261,8 +1471,175 @@ private:
         }
     }
 
+    /// Safety and HardwareBridge prims. A bridge names a Safety or the
+    /// compile fails: nothing reaches hardware around one.
+    void Robot()
+    {
+        const auto number = [&](double v, bool positive, const std::string &owner,
+                                const char *what) {
+            if (!std::isfinite(v) || v < 0 || (positive && v == 0))
+                Error("bad-value", owner + " " + what + " is " +
+                                   std::to_string(v) + "; it must be finite and " +
+                                   (positive ? "above 0" : "not negative"));
+        };
+        p.safeties.resize(d.safeties.size());
+        for (size_t i = 0; i < d.safeties.size(); ++i) {
+            const SafetyDesc &s = d.safeties[i];
+            SafetyDef &def = p.safeties[i];
+            const std::string owner = Named("safety", s.label, i);
+            def.label = s.label;
+            def.guards = s.guards;
+            for (uint32_t g : s.guards) {
+                if (g >= d.outputs.size())
+                    Error("bad-index",
+                          owner + " guards output " + std::to_string(g) +
+                          ", outside the " + std::to_string(d.outputs.size()) +
+                          " outputs");
+                else if (d.outputs[g].kind != OutputKind::RigBinding)
+                    Error("type-mismatch",
+                          owner + " guards " + OutputName(g) +
+                          ", which is not a rig binding");
+            }
+            def.maxVelocity = s.maxVelocity;
+            def.maxTorque = s.maxTorque;
+            def.watchdog = s.watchdog;
+            number(s.maxVelocity, true, owner, "max velocity");
+            number(s.maxTorque, false, owner, "max torque");
+            number(s.watchdog, true, owner, "watchdog");
+            def.estop = s.estop;
+            Enum(s.onTrip, OnTrip::ZeroTorque, owner, "onTrip");
+            def.onTrip = s.onTrip;
+            def.lowerLimits = s.lowerLimits;
+            def.upperLimits = s.upperLimits;
+            if (s.lowerLimits.size() != s.upperLimits.size()) {
+                Error("bad-value",
+                      owner + " has " + std::to_string(s.lowerLimits.size()) +
+                      " lower limits and " +
+                      std::to_string(s.upperLimits.size()) + " upper limits");
+            } else {
+                for (size_t j = 0; j < s.lowerLimits.size(); ++j)
+                    if (!std::isfinite(s.lowerLimits[j]) ||
+                        !std::isfinite(s.upperLimits[j]) ||
+                        s.lowerLimits[j] > s.upperLimits[j])
+                        Error("bad-value",
+                              owner + " limits of joint " + std::to_string(j) +
+                              " are [" + std::to_string(s.lowerLimits[j]) + ", " +
+                              std::to_string(s.upperLimits[j]) +
+                              "]; they must be finite and ordered");
+            }
+        }
+        p.bridges.resize(d.bridges.size());
+        for (size_t i = 0; i < d.bridges.size(); ++i) {
+            const BridgeDesc &b = d.bridges[i];
+            HardwareBridgeDef &def = p.bridges[i];
+            const std::string owner = Named("bridge", b.label, i);
+            def.label = b.label;
+            Enum(b.kind, BridgeKind::Custom, owner, "kind");
+            def.kind = b.kind;
+            def.safety = b.safety;
+            def.joints = b.joints;
+            def.rate = b.rate;
+            if (b.safety == kNone)
+                Error("bridge-without-safety",
+                      owner + " names no safety; a hardware bridge needs a "
+                      "Safety between the brain and the hardware");
+            else if (b.safety >= d.safeties.size())
+                Error("bad-index",
+                      owner + " names safety " + std::to_string(b.safety) +
+                      ", outside the " + std::to_string(d.safeties.size()) +
+                      " safeties");
+            else if (!d.safeties[b.safety].lowerLimits.empty() &&
+                     d.safeties[b.safety].lowerLimits.size() != b.joints.size())
+                Error("bad-value",
+                      owner + " has " + std::to_string(b.joints.size()) +
+                      " joints but its " +
+                      Named("safety", d.safeties[b.safety].label, b.safety) +
+                      " has limits for " +
+                      std::to_string(d.safeties[b.safety].lowerLimits.size()));
+            if (!std::isfinite(b.rate) || b.rate <= 0 || b.rate > 100000)
+                Error("bad-value", owner + " rate " + std::to_string(b.rate) +
+                                   " Hz is not in (0, 100000]");
+            if (b.joints.empty() || b.joints.size() > kMaxBridgeJoints)
+                Error("bad-value",
+                      owner + " lists " + std::to_string(b.joints.size()) +
+                      " joints; a bridge needs 1 to " +
+                      std::to_string(kMaxBridgeJoints));
+            for (size_t j = 0; j < b.joints.size(); ++j) {
+                const BridgeJointDef &joint = b.joints[j];
+                const std::string who = "joint " + std::to_string(j) + " of " + owner;
+                Enum(joint.source, JointSource::RigInput, who, "source");
+                uint32_t count = 0xffffffffu;
+                const char *table = "";
+                switch (joint.source) {
+                case JointSource::PoseMatrix:
+                    if (d.rigJointCount)
+                        count = d.rigJointCount;
+                    table = "rig joints";
+                    break;
+                case JointSource::OpOutput:
+                    count = d.rigOpOutputCount;
+                    table = "published op outputs";
+                    break;
+                case JointSource::RigInput:
+                    count = d.rigInputCount;
+                    table = "host inputs";
+                    break;
+                }
+                if (joint.index == kNone || joint.index >= count)
+                    Error("bad-index",
+                          who + " names index " +
+                          (joint.index == kNone ? std::string("none")
+                                                : std::to_string(joint.index)) +
+                          ", outside the rig's " +
+                          (count == 0xffffffffu ? std::string()
+                                                : std::to_string(count) + " ") +
+                          table);
+                if (joint.parent != kNone &&
+                    (joint.source != JointSource::PoseMatrix ||
+                     joint.parent >= count || joint.parent == joint.index))
+                    Error("bad-index",
+                          who + " names parent joint " +
+                          std::to_string(joint.parent) +
+                          ", which is not another rig joint of a pose-matrix "
+                          "source");
+                const float *a = joint.axis;
+                if (joint.source == JointSource::PoseMatrix &&
+                    !(std::isfinite(a[0]) && std::isfinite(a[1]) &&
+                      std::isfinite(a[2]) &&
+                      a[0] * a[0] + a[1] * a[1] + a[2] * a[2] > 0))
+                    Error("bad-value", who + " has no hinge axis");
+                if (joint.hardwareJoint.empty())
+                    Error("bad-value", who + " has no hardware joint name");
+                for (size_t k = 0; k < j; ++k)
+                    if (!joint.hardwareJoint.empty() &&
+                        b.joints[k].hardwareJoint == joint.hardwareJoint)
+                        Error("bad-value",
+                              who + " repeats hardware joint '" +
+                              joint.hardwareJoint + "' of joint " +
+                              std::to_string(k));
+            }
+        }
+    }
+
     void Manip()
     {
+        Enum(d.manipCommit, ManipCommit::Layer, "the brain", "manip commit");
+        p.manipCommit = d.manipCommit;
+        p.manipLayerInput = d.manipLayerInput;
+        if (d.manipCommit == ManipCommit::Layer) {
+            if (d.manipLayerInput == kNone)
+                Error("bad-value", "the manip commit is 'layer' but no manip "
+                                   "layer is named");
+            else
+                RigInput(d.manipLayerInput, "the brain", "manip layer input",
+                         false);
+        } else if (d.manipLayerInput != kNone) {
+            // Authored but unused: the layer is only read for `layer`.
+            Warn("unused-manip-layer",
+                 "a manip layer is named but the manip commit is not "
+                 "'layer'; it is dropped");
+            p.manipLayerInput = kNone;
+        }
         p.manipHeldSlot = d.manipHeldSlot;
         if (d.manipHeldSlot == kNone)
             return;
@@ -1349,6 +1726,34 @@ private:
                      "flag is stored but not applied yet, and the output "
                      "runs deterministically");
         }
+
+        // An inertialize transition with nothing to pulse switches at
+        // once and nothing hides the jump.
+        for (size_t t = 0; t < d.transitions.size(); ++t)
+            if (d.transitions[t].mode == BlendMode::Inertialize &&
+                p.transitions[t].inertializers.empty())
+                Warn("no-inertializer",
+                     Named("transition", d.transitions[t].label, t) +
+                     " blends by inertialization but the brain binds no "
+                     "RigExecInertialize op; it switches at once and "
+                     "nothing hides the pose jump");
+        for (size_t s = 0; s < d.safeties.size(); ++s) {
+            bool used = false;
+            for (const BridgeDesc &b : d.bridges)
+                used = used || b.safety == s;
+            if (!used)
+                Warn("unused-safety",
+                     Named("safety", d.safeties[s].label, s) +
+                     " is named by no hardware bridge");
+        }
+        for (size_t b = 0; b < d.bridges.size(); ++b)
+            if (d.innerRate > 0 && d.bridges[b].rate != d.innerRate)
+                Warn("inner-rate",
+                     Named("bridge", d.bridges[b].label, b) + " runs at " +
+                     std::to_string(d.bridges[b].rate) +
+                     " Hz but the brain's inner rate is " +
+                     std::to_string(d.innerRate) +
+                     " Hz; the joint loop steps at the bridge's rate");
 
         if (d.sources.empty()) {
             std::string list;

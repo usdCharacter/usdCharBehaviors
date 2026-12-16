@@ -98,9 +98,12 @@ main()
     std::vector<Diagnostic> diags;
     const bool ok = Compile(b.d, &p, &diags);
     CHECK(ok);
-    if (!diags.empty())
+    // One warning: ToJump blends by inertialization and the example binds
+    // no RigExecInertialize op, so the switch is instant.
+    if (diags.size() != 1)
         PrintDiagnostics(diags);
-    CHECK(diags.empty()); // no warnings either
+    CHECK(diags.size() == 1 && diags[0].code == "no-inertializer" &&
+          diags[0].severity == Diagnostic::Severity::Warning);
     if (!ok)
         return Finish("brainCompileExample");
 

@@ -75,7 +75,7 @@ endif()
 # A C++ program against the static libraries.
 add_executable(consumerCpp consumer.cpp)
 target_link_libraries(consumerCpp PRIVATE
-    usdBrain::brainCompile usdBrain::brainRuntime)
+    usdBrain::brainCompile usdBrain::brainRuntime usdBrain::brainRobot)
 target_compile_definitions(consumerCpp PRIVATE ${_definitions})
 set(_brainexec "${CMAKE_CURRENT_BINARY_DIR}/consumer.brainexec")
 add_test(NAME consumerCpp COMMAND consumerCpp "${_brainexec}")
@@ -130,6 +130,10 @@ if (TARGET usdBrain::brainRig)
     target_compile_definitions(consumerRig PRIVATE
         EXPECT_RIGEXEC_FORMAT_VERSION=${usdBrain_RIGEXEC_FORMAT_VERSION}
         EXPECT_RIGEXEC_REGISTRY_ABI_VERSION=${usdBrain_RIGEXEC_REGISTRY_ABI_VERSION})
+    if (TARGET usdBrain::brainRigOps)
+        target_link_libraries(consumerRig PRIVATE usdBrain::brainRigOps)
+        target_compile_definitions(consumerRig PRIVATE HAVE_BRAIN_RIG_OPS)
+    endif()
     set_target_properties(consumerRig PROPERTIES
         BUILD_RPATH "${rigExec_LIBRARY_DIR}")
     add_test(NAME consumerRig COMMAND consumerRig)

@@ -431,6 +431,25 @@ public:
         calls.push_back(c);
     }
 
+    void OnDragReleased(uint32_t rigInput, const Value &value,
+                        ManipCommit commit) override
+    {
+        Call c;
+        c.text = "released " + std::to_string(rigInput) + " " +
+                 ValueTypeName(value.type) + "(";
+        const int n = ValueTypeFloatCount(value.type);
+        if (!n) {
+            c.text += std::to_string(value.i);
+            c.data.push_back(value.i);
+        }
+        for (int j = 0; j < n; ++j) {
+            c.text += (j ? "," : "") + Num(value.f[j]);
+            c.data.push_back(value.f[j]);
+        }
+        c.text += ") commit " + std::to_string(unsigned(uint8_t(commit)));
+        calls.push_back(c);
+    }
+
     /// `rig` as one "; "-joined line, in input order.
     std::string Rig() const
     {

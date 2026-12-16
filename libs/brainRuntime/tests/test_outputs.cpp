@@ -236,12 +236,16 @@ TestDrags()
         CHECK(brain->PushDrag(1, Value(), false));
         if (release) {
             // lerp(5, 1, k / 4) for k = 1 .. 3, then the brain's own value.
-            CHECK(step() == "set 1 d 4; commit");
+            // The release is reported once, on its own tick, after the
+            // commit, with the last value held.
+            CHECK(step() == "set 1 d 4; commit; released 1 float(5) commit 0");
             CHECK(brain->GetSlot(held) == Value::Bool(false));
             CHECK(step() == "set 1 d 3; commit");
             CHECK(step() == "set 1 d 2; commit");
+            CHECK(step() == "set 1 d 1; commit");
+        } else {
+            CHECK(step() == "set 1 d 1; commit; released 1 float(5) commit 0");
         }
-        CHECK(step() == "set 1 d 1; commit");
         CHECK(brain->GetSlot(held) == Value::Bool(false));
         CHECK(step() == "set 1 d 1; commit");
 
@@ -254,12 +258,16 @@ TestDrags()
         Value v;
         CHECK(brain->GetLastRigWrite(7, &v) && v == Value::Float3(1, 2, 3));
         CHECK(brain->PushDrag(7, Value(), false));
+        const std::string released = "; released 7 float3(1,2,3) commit 0";
         if (release) {
             // No brain value to blend to: hold, then reset at the end.
             for (int k = 1; k < 4; ++k)
-                CHECK(step() == "set 1 d 1; set 7 v3d 1 2 3; commit");
+                CHECK(step() == "set 1 d 1; set 7 v3d 1 2 3; commit" +
+                                    (k == 1 ? released : std::string()));
+            CHECK(step() == "set 1 d 1; reset 7; commit");
+        } else {
+            CHECK(step() == "set 1 d 1; reset 7; commit" + released);
         }
-        CHECK(step() == "set 1 d 1; reset 7; commit");
         CHECK(step() == "set 1 d 1; commit");
         CHECK(!brain->GetLastRigWrite(7, &v));
         CHECK(brain->GetSlot(held) == Value::Bool(false));

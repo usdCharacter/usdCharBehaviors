@@ -34,7 +34,9 @@ inline constexpr size_t kChecksumSize = 8;
 /// The smallest well-framed image: a header, no payload, a checksum.
 inline constexpr size_t kMinImageSize = kHeaderSize + kChecksumSize;
 
-/// Offsets of the fixed part of a version 1 payload, from the file start.
+/// Offsets of the fixed part of a payload, from the file start. Named for
+/// version 1, which set them; version 2 kept them and added its header
+/// fields after the goal table instead.
 inline constexpr size_t kV1TickRateOffset = 16;
 inline constexpr size_t kV1SeedOffset = 24;
 inline constexpr size_t kV1RigexecFormatVersionOffset = 32;

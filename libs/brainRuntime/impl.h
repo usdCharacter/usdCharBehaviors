@@ -146,6 +146,11 @@ struct OutputState {
     bool writing = false;
     uint32_t fadeStep = 0; // 0 .. fadeTicks; the fade weight's numerator
     float level = 0;       // clamped value * activation, last active tick
+    // LayerDrive with a clip. clipPos is the clip's position in clip
+    // units (1 / kClipUnitsPerTick ticks): in [0, L) for Loop, [0, L] for
+    // Once and [0, 2L) for PingPong, whose second half plays backwards.
+    bool clipPlaying = false;
+    uint64_t clipPos = 0;
     // Locomotion
     float velocity[3] = {0, 0, 0};
     // Event
@@ -170,7 +175,36 @@ struct TargetState {
     bool pending = false;  // a PushDrag waits for the next tick
     bool pendingHeld = false;
     Value pendingValue;
+    // Scratch of one tick, never in a snapshot: step 1 saw the drag
+    // released, and step 6 reports it.
+    bool released = false;
+    Value releasedValue;
 };
+
+/// One sync group: the normalised phase its clips share, as a fraction
+/// of 2^64, and whether any member played on the last tick.
+struct SyncState {
+    uint64_t phase = 0;
+    bool playing = false;
+};
+
+/// One inertializer: the pulse number last raised (0 before the first),
+/// the ticks its inputs are still held for, and the blend ticks of the
+/// transition that raised it.
+struct InertState {
+    uint32_t pulse = 0;
+    uint32_t holdLeft = 0;
+    uint32_t ticks = 0;
+};
+
+/// What a program target is written with.
+inline constexpr uint8_t kRoleOutputs = 0;       // its outputs' value
+inline constexpr uint8_t kRoleClipWeight = 1;    // a clip drive's influence
+inline constexpr uint8_t kRoleClipTime = 2;      // a clip's time, seconds
+inline constexpr uint8_t kRoleClipParamX = 3;    // param, first component
+inline constexpr uint8_t kRoleClipParamY = 4;    // param, second component
+inline constexpr uint8_t kRoleInertTrigger = 5;  // an inertializer's pulse
+inline constexpr uint8_t kRoleInertDuration = 6; // its blend time, seconds
 
 struct TapState {
     uint32_t fed = 0; // feeds since the last tick
@@ -204,6 +238,8 @@ struct State {
     std::vector<Value> pushValue;
     std::vector<TapState> taps;
     std::vector<SensorState> sensors;
+    std::vector<SyncState> sync;   // per sync group
+    std::vector<InertState> inert; // per inertializer
 };
 
 struct UpstreamLink {
@@ -246,6 +282,16 @@ struct Brain::Impl {
     std::vector<uint32_t> outputTarget;  // output -> index in state.targets
     std::vector<uint32_t> targetFirst;   // target -> first in targetOutputs
     std::vector<uint32_t> targetOutputs; // contributing outputs, ascending
+    /// Per target: a kRole constant, and for the roles other than
+    /// kRoleOutputs the one output or inertializer behind it.
+    std::vector<uint8_t> targetRole;
+    std::vector<uint32_t> targetOwner;
+    /// Per output: its clip's length in clip units, 0 without a clip.
+    std::vector<uint64_t> clipLength;
+    /// Sync group -> its member outputs, ascending.
+    std::vector<uint32_t> syncFirst;
+    std::vector<uint32_t> syncMembers;
+    double clipUnitsPerSecond = 0; // kClipUnitsPerTick * tickRate
     std::vector<detail::UpstreamLink> upstream; // per source
 
     // Scratch, rebuilt by every tick.
@@ -296,10 +342,18 @@ struct Brain::Impl {
     void AccumMachine(uint32_t machine, float scale);
     void AccumState(uint32_t state, float weight);
     void StepLocomotion();
-    bool BrainValue(uint32_t target, Value *out);
+    bool BrainValue(uint32_t target, Value *out, double *exact, bool *hasExact);
     void UpdateBinding(uint32_t output, detail::Blend *blend, bool *anyHeld);
-    bool UpdateLayerDrive(uint32_t output, float *influence);
-    bool FinishTarget(detail::TargetState &target, const Value *brainValue);
+    void StepLayerDrives();
+    void UpdateLayerDrive(uint32_t output);
+    void StepClips();
+    int64_t ClipAdvance(uint32_t output) const;
+    uint64_t ClipCycle(uint32_t output) const;
+    uint64_t ClipTimeUnits(uint32_t output) const;
+    void RaiseInertializers(const TransitionDef &transition);
+    void ReportReleases();
+    bool FinishTarget(detail::TargetState &target, const Value *brainValue,
+                      const double *exact);
     void EmitEvent(uint32_t output, EventPhase phase);
     void FireEvents();
     void QuerySensors();

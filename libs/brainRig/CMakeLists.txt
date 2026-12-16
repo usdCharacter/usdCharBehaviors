@@ -6,7 +6,7 @@
 # rigExecBuiltins holds the handles of the standard and rig types
 # (rigExecStd::DoubleType() and the rest), which TapReader matches an op
 # output's type against.
-add_library(brainRig STATIC rigBinding.cpp)
+add_library(brainRig STATIC rigBinding.cpp jointAngles.cpp)
 brain_apply_flags(brainRig)
 target_link_libraries(brainRig
     PUBLIC brainBinary rigExec::rigExecRuntime

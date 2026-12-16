@@ -1,0 +1,268 @@
+#include "brainRig/jointAngles.h"
+
+#include "rigExec/api/registry.h"
+#include "rigExecRuntime/runtime.h"
+#include "rigExecStdTypes/stdTypes.h"
+
+#include <cmath>
+
+namespace brain {
+
+namespace {
+
+/// The upper 3x3 of \p m with its rows made orthonormal, in row order.
+/// False for a matrix with a row that is zero or lies along the others.
+bool
+Rotation(const double m[16], double r[3][3])
+{
+    for (int i = 0; i < 3; ++i) {
+        double row[3] = {m[4 * i], m[4 * i + 1], m[4 * i + 2]};
+        for (int k = 0; k < i; ++k) {
+            const double d = row[0] * r[k][0] + row[1] * r[k][1] + row[2] * r[k][2];
+            for (int c = 0; c < 3; ++c)
+                row[c] -= d * r[k][c];
+        }
+        const double length =
+            std::sqrt(row[0] * row[0] + row[1] * row[1] + row[2] * row[2]);
+        if (!(length > 1e-12) || !std::isfinite(length))
+            return false;
+        for (int c = 0; c < 3; ++c)
+            r[i][c] = row[c] / length;
+    }
+    return true;
+}
+
+/// a * transpose(b): for rotations, a * inverse(b).
+void
+MulTranspose(const double a[3][3], const double b[3][3], double out[3][3])
+{
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            out[i][j] = a[i][0] * b[j][0] + a[i][1] * b[j][1] + a[i][2] * b[j][2];
+}
+
+template <class Matrix>
+void
+ToDoubles(const Matrix &m, double out[16])
+{
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            out[4 * r + c] = double(m._mtx[r][c]);
+}
+
+} // namespace
+
+double
+HingeAngle(const double joint[16], const double *parent,
+           const double jointRest[16], const double *parentRest,
+           const float axis[3])
+{
+    double a[3] = {double(axis[0]), double(axis[1]), double(axis[2])};
+    const double length = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    if (!(length > 0) || !std::isfinite(length))
+        return 0;
+    for (double &c : a)
+        c /= length;
+
+    double local[3][3], rest[3][3];
+    if (!Rotation(joint, local) || !Rotation(jointRest, rest))
+        return 0;
+    if (parent && parentRest) {
+        double p[3][3], pr[3][3], l[3][3], r[3][3];
+        if (!Rotation(parent, p) || !Rotation(parentRest, pr))
+            return 0;
+        MulTranspose(local, p, l);
+        MulTranspose(rest, pr, r);
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) {
+                local[i][j] = l[i][j];
+                rest[i][j] = r[i][j];
+            }
+    }
+    // Q = L * inverse(R), a row-vector rotation: the joint's turn in its
+    // own rest frame.
+    double q[3][3];
+    MulTranspose(local, rest, q);
+
+    // Twist about the axis. For a rotation by t about unit axis n in the
+    // row-vector convention, the antisymmetric part holds sin(t) * n:
+    // (q12 - q21, q20 - q02, q01 - q10) = 2 sin(t) n, and the trace is
+    // 1 + 2 cos(t). With the quaternion (v, w) of Q, v = sin(t/2) n and
+    // w = cos(t/2), the twist about a is 2 * atan2(v . a, w). The
+    // quaternion is taken by the branch with the largest pivot, so the
+    // result holds near t = pi as well.
+    const double trace = q[0][0] + q[1][1] + q[2][2];
+    double v[3], w;
+    if (trace > 0) {
+        const double s = std::sqrt(trace + 1.0) * 2; // 4w
+        w = 0.25 * s;
+        v[0] = (q[1][2] - q[2][1]) / s;
+        v[1] = (q[2][0] - q[0][2]) / s;
+        v[2] = (q[0][1] - q[1][0]) / s;
+    } else if (q[0][0] > q[1][1] && q[0][0] > q[2][2]) {
+        const double s = std::sqrt(1.0 + q[0][0] - q[1][1] - q[2][2]) * 2; // 4x
+        w = (q[1][2] - q[2][1]) / s;
+        v[0] = 0.25 * s;
+        v[1] = (q[0][1] + q[1][0]) / s;
+        v[2] = (q[0][2] + q[2][0]) / s;
+    } else if (q[1][1] > q[2][2]) {
+        const double s = std::sqrt(1.0 + q[1][1] - q[0][0] - q[2][2]) * 2; // 4y
+        w = (q[2][0] - q[0][2]) / s;
+        v[0] = (q[0][1] + q[1][0]) / s;
+        v[1] = 0.25 * s;
+        v[2] = (q[1][2] + q[2][1]) / s;
+    } else {
+        const double s = std::sqrt(1.0 + q[2][2] - q[0][0] - q[1][1]) * 2; // 4z
+        w = (q[0][1] - q[1][0]) / s;
+        v[0] = (q[0][2] + q[2][0]) / s;
+        v[1] = (q[1][2] + q[2][1]) / s;
+        v[2] = 0.25 * s;
+    }
+    const double along = v[0] * a[0] + v[1] * a[1] + v[2] * a[2];
+    double angle = 2 * std::atan2(along, w);
+    const double pi = 3.14159265358979323846;
+    if (angle > pi)
+        angle -= 2 * pi;
+    if (angle <= -pi)
+        angle += 2 * pi;
+    return std::isfinite(angle) ? angle : 0;
+}
+
+struct JointAngleReader::Impl {
+    std::vector<BridgeJointDef> joints;
+    bool anyPose = false;
+    // Per OpOutput joint: whether the output is a float (else a double).
+    std::vector<uint8_t> isFloat;
+};
+
+JointAngleReader::JointAngleReader(_FactoryTag) {}
+JointAngleReader::~JointAngleReader() = default;
+
+std::unique_ptr<JointAngleReader>
+JointAngleReader::Create(const Program &program, uint32_t bridge,
+                         const rigExec::RigExecRuntimeReader &reader,
+                         std::string *error)
+{
+    const auto fail = [error](const std::string &what) {
+        if (error)
+            *error = what;
+        return nullptr;
+    };
+    if (bridge >= program.bridges.size())
+        return fail("the program has " + std::to_string(program.bridges.size()) +
+                    " hardware bridges; there is no bridge " +
+                    std::to_string(bridge));
+    const HardwareBridgeDef &b = program.bridges[bridge];
+    std::unique_ptr<JointAngleReader> out =
+        std::make_unique<JointAngleReader>(_FactoryTag(0));
+    out->_impl = std::make_unique<Impl>();
+    Impl &impl = *out->_impl;
+    impl.joints = b.joints;
+    impl.isFloat.assign(b.joints.size(), 0);
+    const auto poses = reader.GetJointRestMatrices();
+    for (size_t j = 0; j < b.joints.size(); ++j) {
+        const BridgeJointDef &joint = b.joints[j];
+        const std::string who = "joint " + std::to_string(j) + " ('" +
+                                joint.hardwareJoint + "') of bridge '" +
+                                b.label + "'";
+        switch (joint.source) {
+        case JointSource::PoseMatrix:
+            impl.anyPose = true;
+            if (joint.index >= poses.size() ||
+                (joint.parent != kNone && joint.parent >= poses.size()))
+                return fail(who + " names rig joint " +
+                            std::to_string(joint.index) + " (parent " +
+                            (joint.parent == kNone ? std::string("none")
+                                                   : std::to_string(joint.parent)) +
+                            ") but the rig has " + std::to_string(poses.size()) +
+                            " joints; recompile the brain against this rig");
+            if (!joint.rigJoint.empty() && poses[joint.index].path != joint.rigJoint)
+                return fail(who + " was compiled as rig joint '" + joint.rigJoint +
+                            "' but the rig's joint " + std::to_string(joint.index) +
+                            " is '" + poses[joint.index].path +
+                            "'; recompile the brain against this rig");
+            break;
+        case JointSource::OpOutput: {
+            rigExec::RigExecRuntimeOpOutput value;
+            if (!reader.GetOpOutput(joint.index, &value))
+                return fail(who + " names published op output " +
+                            std::to_string(joint.index) + " but the rig has " +
+                            std::to_string(reader.GetOpOutputCount()));
+            if (value.type == rigExecStd::FloatType().Index())
+                impl.isFloat[j] = 1;
+            else if (value.type != rigExecStd::DoubleType().Index())
+                return fail(who + " reads op output '" + value.name +
+                            "', which is not a std:Double or std:Float");
+            break;
+        }
+        case JointSource::RigInput:
+            break;
+        }
+    }
+    return out;
+}
+
+size_t
+JointAngleReader::GetJointCount() const
+{
+    return _impl->joints.size();
+}
+
+bool
+JointAngleReader::Read(const rigExec::RigExecRuntimeReader &reader,
+                       RigInputFn rigInput, void *ctx, double *angles,
+                       size_t count)
+{
+    const Impl &impl = *_impl;
+    if (!angles || count != impl.joints.size() || !reader.IsValid())
+        return false;
+    std::vector<rigExec::RigExecRuntimeJointMatrix> poses, rests;
+    if (impl.anyPose) {
+        poses = reader.GetJointPoseMatrices();
+        rests = reader.GetJointRestMatrices();
+    }
+    // Into a local first: a failure leaves the caller's array alone.
+    std::vector<double> values(count);
+    for (size_t j = 0; j < count; ++j) {
+        const BridgeJointDef &joint = impl.joints[j];
+        switch (joint.source) {
+        case JointSource::PoseMatrix: {
+            if (joint.index >= poses.size() || joint.index >= rests.size())
+                return false;
+            double m[16], rest[16], parent[16], parentRest[16];
+            ToDoubles(poses[joint.index].matrix, m);
+            ToDoubles(rests[joint.index].matrix, rest);
+            const bool hasParent = joint.parent != kNone;
+            if (hasParent) {
+                if (joint.parent >= poses.size() || joint.parent >= rests.size())
+                    return false;
+                ToDoubles(poses[joint.parent].matrix, parent);
+                ToDoubles(rests[joint.parent].matrix, parentRest);
+            }
+            values[j] = HingeAngle(m, hasParent ? parent : nullptr, rest,
+                                   hasParent ? parentRest : nullptr, joint.axis);
+            break;
+        }
+        case JointSource::OpOutput: {
+            rigExec::RigExecRuntimeOpOutput value;
+            if (!reader.GetOpOutput(joint.index, &value) || !value.value)
+                return false;
+            values[j] = impl.isFloat[j]
+                            ? double(*static_cast<const float *>(value.value))
+                            : *static_cast<const double *>(value.value);
+            break;
+        }
+        case JointSource::RigInput:
+            if (!rigInput || !rigInput(ctx, joint.index, &values[j]))
+                return false;
+            break;
+        }
+        if (!std::isfinite(values[j]))
+            return false;
+    }
+    for (size_t j = 0; j < count; ++j)
+        angles[j] = values[j];
+    return true;
+}
+
+} // namespace brain

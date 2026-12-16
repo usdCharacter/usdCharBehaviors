@@ -3,6 +3,7 @@
 #include "brainBinary/binary.h"
 #include "brainBinary/program.h"
 #include "brainBinary/value.h"
+#include "brainRobot/jointLoop.h"
 #include "brainRuntime/runtime.h"
 
 #include <algorithm>
@@ -41,11 +42,38 @@ static_assert(int(BRAIN_OUTPUT_LOCOMOTION) == int(brain::OutputKind::Locomotion)
 static_assert(int(BRAIN_PHASE_FIRE) == int(brain::EventPhase::Fire), "phases");
 static_assert(int(BRAIN_PHASE_OPEN) == int(brain::EventPhase::Open), "phases");
 static_assert(int(BRAIN_PHASE_CLOSE) == int(brain::EventPhase::Close), "phases");
+static_assert(int(BRAIN_COMMIT_NONE) == int(brain::ManipCommit::None), "commits");
+static_assert(int(BRAIN_COMMIT_ANIMATION) == int(brain::ManipCommit::Animation),
+              "commits");
+static_assert(int(BRAIN_COMMIT_DEFAULT) == int(brain::ManipCommit::Default),
+              "commits");
+static_assert(int(BRAIN_COMMIT_LAYER) == int(brain::ManipCommit::Layer), "commits");
+static_assert(int(BRAIN_JOINT_POSITION) == int(brain::JointMode::Position) &&
+                  int(BRAIN_JOINT_HOLD) == int(brain::JointMode::Hold) &&
+                  int(BRAIN_JOINT_DAMP) == int(brain::JointMode::Damp) &&
+                  int(BRAIN_JOINT_ZERO_TORQUE) == int(brain::JointMode::ZeroTorque),
+              "joint modes");
+static_assert(sizeof(brain::JointMode) == sizeof(uint8_t), "joint modes are bytes");
+static_assert(int(BRAIN_TRIP_NONE) == int(brain::TripReason::None) &&
+                  int(BRAIN_TRIP_ESTOP) == int(brain::TripReason::EStop) &&
+                  int(BRAIN_TRIP_WATCHDOG) == int(brain::TripReason::Watchdog) &&
+                  int(BRAIN_TRIP_TORQUE) == int(brain::TripReason::Torque) &&
+                  int(BRAIN_TRIP_BAD_INPUT) == int(brain::TripReason::BadInput) &&
+                  int(BRAIN_TRIP_DYNAMICS) == int(brain::TripReason::Dynamics),
+              "trip reasons");
+static_assert(int(BRAIN_JOINT_FROM_POSE_MATRIX) == int(brain::JointSource::PoseMatrix) &&
+                  int(BRAIN_JOINT_FROM_OP_OUTPUT) == int(brain::JointSource::OpOutput) &&
+                  int(BRAIN_JOINT_FROM_RIG_INPUT) == int(brain::JointSource::RigInput),
+              "joint sources");
 static_assert(offsetof(brain_host, struct_size) == 0,
               "struct_size is the first member of brain_host");
 
 struct brain_program {
     std::shared_ptr<const brain::Program> program;
+};
+
+struct brain_joint_loop {
+    std::unique_ptr<brain::JointLoop> loop;
 };
 
 namespace {
@@ -131,6 +159,12 @@ public:
         if (host)
             std::memcpy(&_host, host,
                         std::min(size_t(host->struct_size), sizeof(_host)));
+        // A callback appended after version 1 counts only when the
+        // caller's struct holds all of it.
+        const size_t given = host ? size_t(host->struct_size) : 0;
+        if (given < offsetof(brain_host, drag_released) +
+                        sizeof(brain_host::drag_released))
+            _host.drag_released = nullptr;
         _host.struct_size = uint32_t(sizeof(_host));
         size_t payloadMax = 0;
         for (const brain::OutputDef &output : program.outputs)
@@ -199,6 +233,16 @@ public:
     {
         if (_host.move_capsule)
             _host.move_capsule(_host.ctx, velocity, dt);
+    }
+
+    void OnDragReleased(uint32_t rigInput, const brain::Value &value,
+                        brain::ManipCommit commit) override
+    {
+        if (!_host.drag_released)
+            return;
+        brain_value v;
+        FromValue(value, &v);
+        _host.drag_released(_host.ctx, rigInput, &v, uint8_t(commit));
     }
 
 private:
@@ -983,6 +1027,241 @@ BRAIN_C_CALL brain_pending_rig_resets(const brain_instance *brain, uint32_t *inp
     const std::vector<uint32_t> &resets =
         brain->core->brain->GetPendingRigResets();
     return CopyIndices(resets.data(), resets.size(), inputs, cap);
+}
+
+uint8_t
+BRAIN_C_CALL brain_program_manip_commit(const brain_program *program)
+{
+    const brain::Program *p = Get(program);
+    return p ? uint8_t(p->manipCommit) : uint8_t(0xff);
+}
+
+uint32_t
+BRAIN_C_CALL brain_program_manip_layer_input(const brain_program *program)
+{
+    const brain::Program *p = Get(program);
+    return p ? p->manipLayerInput : BRAIN_NONE;
+}
+
+int
+BRAIN_C_CALL brain_program_manip_pause_while_held(const brain_program *program)
+{
+    const brain::Program *p = Get(program);
+    return p && p->manipPauseWhileHeld ? 1 : 0;
+}
+
+double
+BRAIN_C_CALL brain_program_inner_rate(const brain_program *program)
+{
+    const brain::Program *p = Get(program);
+    return p ? p->innerRate : 0.0;
+}
+
+double
+BRAIN_C_CALL brain_program_output_clip_length(const brain_program *program,
+                                              uint32_t output)
+{
+    const brain::Program *p = Get(program);
+    return p && output < p->outputs.size() ? p->outputs[output].clipLength : 0.0;
+}
+
+int
+BRAIN_C_CALL brain_get_clip_time(const brain_instance *brain, uint32_t output,
+                                 double *seconds)
+{
+    if (!brain)
+        return 0;
+    return brain->core->brain->GetClipTime(output, seconds) ? 1 : 0;
+}
+
+int
+BRAIN_C_CALL brain_get_last_rig_write(const brain_instance *brain,
+                                      uint32_t rig_input, brain_value *value)
+{
+    if (!brain || !value)
+        return 0;
+    brain::Value v;
+    if (!brain->core->brain->GetLastRigWrite(rig_input, &v))
+        return 0;
+    FromValue(v, value);
+    return 1;
+}
+
+namespace {
+
+const brain::HardwareBridgeDef *
+Bridge(const brain_program *program, uint32_t bridge)
+{
+    const brain::Program *p = Get(program);
+    return p && bridge < p->bridges.size() ? &p->bridges[bridge] : nullptr;
+}
+
+const brain::BridgeJointDef *
+BridgeJoint(const brain_program *program, uint32_t bridge, uint32_t joint)
+{
+    const brain::HardwareBridgeDef *b = Bridge(program, bridge);
+    return b && joint < b->joints.size() ? &b->joints[joint] : nullptr;
+}
+
+} // namespace
+
+uint32_t
+BRAIN_C_CALL brain_program_bridge_count(const brain_program *program)
+{
+    const brain::Program *p = Get(program);
+    return p ? Count(p->bridges.size()) : 0;
+}
+
+const char *
+BRAIN_C_CALL brain_program_bridge_label(const brain_program *program,
+                                        uint32_t bridge)
+{
+    const brain::HardwareBridgeDef *b = Bridge(program, bridge);
+    return b ? b->label.c_str() : nullptr;
+}
+
+double
+BRAIN_C_CALL brain_program_bridge_rate(const brain_program *program,
+                                       uint32_t bridge)
+{
+    const brain::HardwareBridgeDef *b = Bridge(program, bridge);
+    return b ? b->rate : 0.0;
+}
+
+uint32_t
+BRAIN_C_CALL brain_program_bridge_joint_count(const brain_program *program,
+                                              uint32_t bridge)
+{
+    const brain::HardwareBridgeDef *b = Bridge(program, bridge);
+    return b ? Count(b->joints.size()) : 0;
+}
+
+const char *
+BRAIN_C_CALL brain_program_bridge_hardware_joint(const brain_program *program,
+                                                 uint32_t bridge, uint32_t joint)
+{
+    const brain::BridgeJointDef *j = BridgeJoint(program, bridge, joint);
+    return j ? j->hardwareJoint.c_str() : nullptr;
+}
+
+uint8_t
+BRAIN_C_CALL brain_program_bridge_joint_source(const brain_program *program,
+                                               uint32_t bridge, uint32_t joint)
+{
+    const brain::BridgeJointDef *j = BridgeJoint(program, bridge, joint);
+    return j ? uint8_t(j->source) : uint8_t(0xff);
+}
+
+uint32_t
+BRAIN_C_CALL brain_program_bridge_joint_index(const brain_program *program,
+                                              uint32_t bridge, uint32_t joint)
+{
+    const brain::BridgeJointDef *j = BridgeJoint(program, bridge, joint);
+    return j ? j->index : BRAIN_NONE;
+}
+
+brain_joint_loop *
+BRAIN_C_CALL brain_joint_loop_create(const brain_program *program,
+                                     uint32_t bridge, char **error)
+{
+    if (error)
+        *error = nullptr;
+    try {
+        const brain::Program *p = Get(program);
+        if (!p) {
+            SetError(error, "no program was given");
+            return nullptr;
+        }
+        std::string why;
+        std::unique_ptr<brain::JointLoop> loop =
+            brain::JointLoop::Create(*p, bridge, &why);
+        if (!loop) {
+            SetError(error, why);
+            return nullptr;
+        }
+        auto handle = std::make_unique<brain_joint_loop>();
+        handle->loop = std::move(loop);
+        return handle.release();
+    } catch (...) {
+        SetErrorLiteral(error, kThrew);
+        return nullptr;
+    }
+}
+
+void
+BRAIN_C_CALL brain_joint_loop_destroy(brain_joint_loop *loop)
+{
+    try {
+        delete loop;
+    } catch (...) {
+    }
+}
+
+uint32_t
+BRAIN_C_CALL brain_joint_loop_joint_count(const brain_joint_loop *loop)
+{
+    return loop ? Count(loop->loop->GetJointCount()) : 0;
+}
+
+/* The loop's own calls allocate nothing and throw nothing. */
+int
+BRAIN_C_CALL brain_joint_loop_publish(brain_joint_loop *loop, uint64_t tick,
+                                      const double *targets, uint32_t count)
+{
+    if (!loop)
+        return 0;
+    return loop->loop->PublishTargets(tick, targets, count) ? 1 : 0;
+}
+
+uint8_t
+BRAIN_C_CALL brain_joint_loop_step(brain_joint_loop *loop, double dt,
+                                   const double *positions,
+                                   const double *velocities,
+                                   const double *efforts,
+                                   double *command_positions,
+                                   double *command_velocities,
+                                   double *command_efforts,
+                                   uint8_t *command_modes, uint32_t count)
+{
+    if (!loop)
+        return uint8_t(BRAIN_TRIP_BAD_INPUT);
+    brain::JointFeedback measured;
+    measured.position = positions;
+    measured.velocity = velocities;
+    measured.effort = efforts;
+    brain::JointCommands commands;
+    commands.position = command_positions;
+    commands.velocity = command_velocities;
+    commands.effort = command_efforts;
+    // JointMode is a uint8_t numbered as brain_joint_mode.
+    commands.mode = reinterpret_cast<brain::JointMode *>(command_modes);
+    return uint8_t(loop->loop->Step(dt, measured, commands, count));
+}
+
+void
+BRAIN_C_CALL brain_joint_loop_set_estop(brain_joint_loop *loop, int requested)
+{
+    if (loop)
+        loop->loop->SetEStop(requested != 0);
+}
+
+int
+BRAIN_C_CALL brain_joint_loop_reset(brain_joint_loop *loop,
+                                    const double *positions,
+                                    const double *efforts, uint32_t count)
+{
+    if (!loop)
+        return 0;
+    brain::JointFeedback measured;
+    measured.position = positions;
+    measured.effort = efforts;
+    return loop->loop->Reset(measured, count) ? 1 : 0;
+}
+
+uint8_t
+BRAIN_C_CALL brain_joint_loop_trip(const brain_joint_loop *loop)
+{
+    return loop ? uint8_t(loop->loop->GetTrip()) : uint8_t(BRAIN_TRIP_NONE);
 }
 
 } // extern "C"

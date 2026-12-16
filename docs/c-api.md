@@ -241,10 +241,43 @@ same results bit for bit.
 **`brain_host` carries its own size.** Its first member is `uint32_t
 struct_size`; set it to `sizeof(brain_host)` after zeroing the struct.
 `brain_create` refuses a host whose `struct_size` is 0 or smaller than the
-struct of this API version, with the reason in `*error`. Later versions of
-the header only append callbacks: a library newer than the plugin reads
-the callbacks the plugin's header had and takes the rest as NULL, and a
-library older than the plugin ignores what it does not know.
+struct of the first header (which ended with `move_capsule`), with the
+reason in `*error`. Later versions of the header only append callbacks: a
+library newer than the plugin reads the callbacks the plugin's header had
+and takes the rest as NULL, even one that lies partly inside `struct_size`,
+and a library older than the plugin ignores what it does not know.
+`drag_released` is the first appended callback; a plugin built before it
+existed keeps working unchanged and is never called for a release.
+
+#### Drags and what a release keeps
+
+`brain_push_drag` holds a rig input at a dragged value, above the brain's
+own write. On the tick that samples the release, after
+`commit_rig_inputs` and before any `emit_event`, the host's
+`drag_released(ctx, rig_input, value, commit)` is called once per released
+input, in ascending input order: `value` is the last value the drag held
+and `commit` the program's `brain_manip_commit`
+(`brain_program_manip_commit`), which says what the author wants kept of
+it. `BRAIN_COMMIT_NONE` keeps nothing. The other three are authoring
+actions of a DCC, which the brain does not perform: `ANIMATION` and
+`DEFAULT` are the viewport tools' Write: Animation and Write: Default,
+and `LAYER` keys the pose into the anim layer whose influence is rig
+input `brain_program_manip_layer_input`. An engine usually ignores them.
+Whatever the mode, the brain blends the input back to its own value over
+the release blend. `brain_program_manip_pause_while_held` says whether
+the outputs writing an input stand still while a drag holds it
+([tick.md](tick.md#rig-inputs)).
+
+#### Clips
+
+A layer drive with a clip writes the clip's time and weight to rig host
+inputs on every tick, so an engine that plays the rig's `.rigexec` needs
+nothing more. An engine that binds its own animation assets instead reads
+`brain_program_output_clip_length` at bind time and `brain_get_clip_time`
+after each tick: the time in seconds exactly as the brain keeps it, where
+the host input may be a float. `brain_get_last_rig_write` gives the value
+the brain last wrote to any rig input (a clip's weight, a blend space
+parameter, a joint target).
 
 #### A tick that fails
 
@@ -400,7 +433,8 @@ asynchronous query should return the latest completed result.
 
 `move_capsule` (per capsule output), `set_rig_input` / `reset_rig_input`
 (ascending input index), `commit_rig_inputs` (once, if anything was
-written), `emit_event` (output order; a close before an open of the same
+written), `drag_released` (ascending input index, on the tick a drag is
+released), `emit_event` (output order; a close before an open of the same
 output), `query_sensor` (sensor order). Any callback may be NULL; the brain
 then drops that output.
 
@@ -753,6 +787,39 @@ Rules:
 - A failed instance ([above](#a-tick-that-fails)) gives no snapshot;
   restoring one taken earlier is how it recovers.
 
+## The robot path
+
+A robot host that is not ros2_control drives a joint loop from C. The loop
+is one hardware bridge of the program with the Safety it names; everything
+it decides is described in [robot.md](robot.md).
+
+```c
+brain_joint_loop *loop = brain_joint_loop_create(program, 0, &error);
+uint32_t joints = brain_joint_loop_joint_count(loop);
+
+/* Brain thread, after each brain_tick and rig evaluation: one target
+ * angle per joint, in the bridge's hardware order. */
+brain_joint_loop_publish(loop, brain_tick_count(brain), targets, joints);
+
+/* Hardware thread, at the bridge's rate (brain_program_bridge_rate): */
+uint8_t trip = brain_joint_loop_step(loop, dt, measured_positions,
+                                     measured_velocities, measured_efforts,
+                                     command_positions, command_velocities,
+                                     command_efforts, command_modes, joints);
+```
+
+Where the targets come from depends on the bridge's joints
+(`brain_program_bridge_joint_source`): for `BRAIN_JOINT_FROM_RIG_INPUT`
+the target is `brain_get_last_rig_write` of the joint's index; for the
+other two sources the host reads the evaluated rig (`brainRig`'s
+`JointAngleReader` does it for a `.rigexec` reader). `brain_joint_loop_step`
+returns `BRAIN_TRIP_NONE` while running. After a trip the commands are
+what the Safety's `onTrip` says, until `brain_joint_loop_reset` succeeds:
+the e-stop request withdrawn (`brain_joint_loop_set_estop(loop, 0)`), a
+target published since the trip, and a finite measured position per
+joint. Publish from one thread and step from one thread; the two may
+differ, and neither call allocates, locks or blocks.
+
 ## Function index
 
 Every function `capi/brain_c.h` declares. `docsCApiCurrent` (ctest) and
@@ -797,6 +864,20 @@ Every function `capi/brain_c.h` declares. `docsCApiCurrent` (ctest) and
 | `brain_snapshot` | the instance's state as bytes; returns the size needed, which varies per tick; 0 on a failed instance |
 | `brain_restore` | puts a snapshot of the same program and seed back, and clears a failure; 0 and no change otherwise |
 | `brain_pending_rig_resets` | the rig inputs the next tick will reset after a restore: count, and up to `cap` indices |
+| `brain_program_manip_commit`, `brain_program_manip_layer_input`, `brain_program_manip_pause_while_held` | direct manipulation as authored: the `brain_manip_commit` a release reports, the layer's rig input for `BRAIN_COMMIT_LAYER`, and whether held inputs pause their outputs |
+| `brain_program_inner_rate` | `brain:innerRate`, Hz of the robot joint loop; 0 for none |
+| `brain_program_output_clip_length` | seconds of the clip a layer drive plays; 0 without one |
+| `brain_get_clip_time` | that clip's time as of the last tick, in seconds; 0 while it is not playing |
+| `brain_get_last_rig_write` | the value the brain last wrote to a rig input, before conversion; 0 after a reset or before any write |
+| `brain_program_bridge_count`, `brain_program_bridge_label`, `brain_program_bridge_rate`, `brain_program_bridge_joint_count` | hardware bridges: count, label, inner loop rate in Hz, joint count |
+| `brain_program_bridge_hardware_joint`, `brain_program_bridge_joint_source`, `brain_program_bridge_joint_index` | a bridge joint: hardware interface id, the `brain_joint_source` of its target, and that source's index |
+| `brain_joint_loop_create`, `brain_joint_loop_destroy` | a joint loop for one bridge and the Safety it names; NULL with `*error` for a bad bridge |
+| `brain_joint_loop_joint_count` | its joint count |
+| `brain_joint_loop_publish` | brain thread: the joint targets of one brain tick, radians; 0 and nothing published for a wrong count or a non-finite target |
+| `brain_joint_loop_step` | inner thread: one step of `dt` seconds through Safety; writes position, velocity, effort and `brain_joint_mode` per joint and returns the `brain_trip_reason` |
+| `brain_joint_loop_set_estop` | any thread: request or withdraw the e-stop; a request trips at the next step and the trip latches |
+| `brain_joint_loop_reset` | inner thread: end a trip, when its preconditions hold; resumes from the measured positions |
+| `brain_joint_loop_trip` | any thread: the loop's `brain_trip_reason` |
 
 ## Gaps
 
@@ -809,8 +890,13 @@ expose yet. Each is available in the C++ API.
 - **Machine structure.** Machines and states have counts and labels, but
   nothing says which machine a state belongs to, which machine is the entry
   machine, or which states nest a machine.
-- **Slot meta** (age, confidence, source), `IsBlending`, fired transitions,
-  the last rig write.
+- **Slot meta** (age, confidence, source), `IsBlending`, fired transitions.
+- **The robot path's details.** A joint loop's limits, caps and watchdog
+  are the program's and are not readable back; the dynamics hook
+  (`JointLoop::SetDynamics`) and the loop's target and commanded-position
+  getters are C++ only. Reading joint angles from a rig
+  (`brain::JointAngleReader`) is in `brainRig`, C++ only. See
+  [robot.md](robot.md).
 - **A source's authored `enabled`** as the program has it; the instance's
   current setting is `brain_get_source_enabled`.
 - **Held controls as names.** `brain_held_rig_inputs` gives rig input

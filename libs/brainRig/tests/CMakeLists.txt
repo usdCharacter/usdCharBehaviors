@@ -23,15 +23,21 @@ add_test(NAME brainRigHost COMMAND brainRigHostTest)
 
 brain_rig_test(brainRigMinimalTest testRigMinimal.cpp)
 brain_rig_test(brainRigDriveTest testRigDrive.cpp)
+brain_rig_test(brainRigJointAnglesTest testJointAngles.cpp)
+# For tests/rigSupport.h, which publishes op outputs of a baked file.
+target_include_directories(brainRigJointAnglesTest PRIVATE
+    "${PROJECT_SOURCE_DIR}/tests")
 
 if (USDBRAIN_RIGEXEC_FIXTURE_DIR)
     add_test(NAME brainRigMinimal COMMAND brainRigMinimalTest
         "${USDBRAIN_RIGEXEC_FIXTURE_DIR}/minimal.rigexec")
     add_test(NAME brainRigDrive COMMAND brainRigDriveTest
         "${USDBRAIN_RIGEXEC_FIXTURE_DIR}/tutorial_rolling_ball.rigexec")
+    add_test(NAME brainRigJointAngles COMMAND brainRigJointAnglesTest
+        "${USDBRAIN_RIGEXEC_FIXTURE_DIR}/tutorial_rolling_ball.rigexec")
     if (WIN32)
         # No rpath on Windows: the SDK's DLLs come from PATH.
-        set_tests_properties(brainRigMinimal brainRigDrive PROPERTIES
+        set_tests_properties(brainRigMinimal brainRigDrive brainRigJointAngles PROPERTIES
             ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:${rigExec_LIBRARY_DIR}")
     endif()

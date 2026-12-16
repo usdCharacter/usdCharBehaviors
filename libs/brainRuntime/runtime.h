@@ -41,11 +41,13 @@
 ///     held slot.
 ///  6. Write the rig: RigBindings, LayerDrives and Locomotion compute
 ///     their values (transition cross-fades, weights, smoothing, fades,
-///     drag overrides and release blends) and go to Host::SetRigInput or
-///     ResetRigInput, with the resets a Restore left pending;
-///     CommitRigInputs is then called once, and only on a tick that set
-///     or reset at least one input. Events fire, open and close. Sensor
-///     queries go out. Out channels publish their slots.
+///     drag overrides and release blends), clips advance their time,
+///     sync groups their phase, and inertializers hold their pulse; all
+///     of it goes to Host::SetRigInput or ResetRigInput, with the resets
+///     a Restore left pending; CommitRigInputs is then called once, and
+///     only on a tick that set or reset at least one input. Drag releases
+///     are reported. Events fire, open and close. Sensor queries go out.
+///     Out channels publish their slots.
 /// The host then evaluates the rig and feeds taps for the next tick.
 ///
 /// Slot writers and merge rules: a slot's writers within one tick are, in
@@ -109,6 +111,21 @@ public:
     /// Capsule locomotion: desired velocity (character space, metres per
     /// second) for this tick of \p dt seconds.
     virtual void MoveCapsule(const float velocity[3], float dt) = 0;
+    /// A drag on rig input \p rigInput was released on this tick:
+    /// \p value is the last value it held and \p commit the program's
+    /// ManipCommit, which says what the host should keep of it (none,
+    /// or one of the DCC's commits). Called once per released input, in
+    /// ascending input order, after CommitRigInputs and before
+    /// EmitEvent. The brain itself keeps nothing: it blends the input
+    /// back to its own value whatever \p commit is. Not pure, so a host
+    /// written before it existed still builds; the default ignores it.
+    virtual void OnDragReleased(uint32_t rigInput, const Value &value,
+                                ManipCommit commit)
+    {
+        (void)rigInput;
+        (void)value;
+        (void)commit;
+    }
 };
 
 struct SlotMeta {
@@ -229,6 +246,11 @@ public:
     /// host-kind conversion), for tests and debuggers. False when the
     /// input was never written or its last action was a reset.
     bool GetLastRigWrite(uint32_t rigInput, Value *value) const;
+    /// The time of LayerDrive \p output's clip as of the last tick, in
+    /// seconds, exactly as the brain keeps it (the host input may be a
+    /// float). False for an output without a clip and while the clip is
+    /// not playing.
+    bool GetClipTime(uint32_t output, double *seconds) const;
 
     /// The whole mutable state (tick, slots and meta, op state, machine
     /// state, blends, smoothing, fades, event windows, source enables,
@@ -272,7 +294,16 @@ public:
     void ReplayNextTick(const std::vector<InputEvent> &events);
 
 private:
-    Brain();
+    /// Create's key to the constructor: nothing else can make one.
+    struct _FactoryTag {
+        explicit _FactoryTag(int) {}
+    };
+
+public:
+    /// For Create, which reaches it through std::make_unique.
+    explicit Brain(_FactoryTag);
+
+private:
     struct Impl;
     std::unique_ptr<Impl> _impl;
 };

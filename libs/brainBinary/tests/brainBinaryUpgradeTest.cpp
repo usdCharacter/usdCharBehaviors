@@ -1,6 +1,7 @@
-/// The upgrader: the step table is empty while version 1 is the only
-/// format, so the mechanism is driven here with test steps through
-/// binaryInternal.h.
+/// The upgrader. The mechanism is driven with test steps through
+/// binaryInternal.h, and the one real step, format 1 to 2, with a file
+/// the version 1 writer made: tests/fixtures/example_v1.brainexec, the
+/// worked example as the last format 1 tree compiled and wrote it.
 
 #include "testProgram.h"
 
@@ -12,7 +13,9 @@ namespace {
 
 int g_calls = 0;
 
-// A made-up "version 0": the version 1 payload behind a 4-byte tag.
+// A made-up "version 0": the current payload behind a 4-byte tag. Its
+// chain to the current version is StripTag, then Identity for every
+// version in between.
 bool
 StripTag(const std::vector<uint8_t> &payload, std::vector<uint8_t> *upgraded,
          std::string *error)
@@ -23,6 +26,14 @@ StripTag(const std::vector<uint8_t> &payload, std::vector<uint8_t> *upgraded,
         return false;
     }
     upgraded->assign(payload.begin() + 4, payload.end());
+    return true;
+}
+
+bool
+Identity(const std::vector<uint8_t> &payload, std::vector<uint8_t> *upgraded,
+         std::string *)
+{
+    *upgraded = payload;
     return true;
 }
 
@@ -79,11 +90,13 @@ TestReadThroughUpgrader()
     CHECK(PeekFormatVersion(old.data(), old.size(), &version));
     CHECK(version == 0);
 
-    const UpgradeStep steps[] = {{0, StripTag}};
+    static_assert(kBrainFormatVersion == 2, "one Identity step per version "
+                                            "between 1 and the current one");
+    const UpgradeStep steps[] = {{0, StripTag}, {1, Identity}};
     Program program;
     std::string error;
     g_calls = 0;
-    CHECK(internal::ReadProgramWithUpgraders(old.data(), old.size(), steps, 1,
+    CHECK(internal::ReadProgramWithUpgraders(old.data(), old.size(), steps, 2,
                                              &program, &error));
     CHECK(error.empty());
     CHECK(g_calls == 1);
@@ -126,14 +139,14 @@ TestReadThroughUpgrader()
     std::vector<uint8_t> untagged;
     CHECK(internal::WrapPayload(0, {1, 2, 3}, &untagged, nullptr));
     error.clear();
-    CHECK(!internal::ReadProgramWithUpgraders(untagged.data(), untagged.size(), steps, 1,
+    CHECK(!internal::ReadProgramWithUpgraders(untagged.data(), untagged.size(), steps, 2,
                                               &program, &error));
     CHECK_CONTAINS(error, "the OLD! tag is missing");
 
     // What a step produces is decoded and validated like any payload.
-    const UpgradeStep garbage[] = {{0, MakesGarbage}};
+    const UpgradeStep garbage[] = {{0, MakesGarbage}, {1, Identity}};
     error.clear();
-    CHECK(!internal::ReadProgramWithUpgraders(old.data(), old.size(), garbage, 1,
+    CHECK(!internal::ReadProgramWithUpgraders(old.data(), old.size(), garbage, 2,
                                               &program, &error));
     CHECK(!error.empty());
     CHECK(program.slots.empty());
@@ -143,7 +156,7 @@ TestReadThroughUpgrader()
     corrupt[corrupt.size() / 2] ^= 1;
     g_calls = 0;
     error.clear();
-    CHECK(!internal::ReadProgramWithUpgraders(corrupt.data(), corrupt.size(), steps, 1,
+    CHECK(!internal::ReadProgramWithUpgraders(corrupt.data(), corrupt.size(), steps, 2,
                                               &program, &error));
     CHECK_CONTAINS(error, "checksum");
     CHECK(g_calls == 0);
@@ -151,7 +164,7 @@ TestReadThroughUpgrader()
     // Truncated old files are refused at every length, as current ones.
     for (size_t n = 0; n < old.size(); ++n) {
         const std::unique_ptr<uint8_t[]> copy = ExactCopy(old.data(), n);
-        CHECK(!internal::ReadProgramWithUpgraders(copy.get(), n, steps, 1, &program, nullptr));
+        CHECK(!internal::ReadProgramWithUpgraders(copy.get(), n, steps, 2, &program, nullptr));
     }
 }
 
@@ -242,13 +255,136 @@ TestFramingHelpers()
     CHECK_CONTAINS(error, "truncated");
 }
 
+bool
+LoadFile(const char *path, std::vector<uint8_t> *bytes)
+{
+    std::FILE *file = std::fopen(path, "rb");
+    if (!file)
+        return false;
+    uint8_t buffer[4096];
+    size_t n;
+    while ((n = std::fread(buffer, 1, sizeof(buffer), file)) > 0)
+        bytes->insert(bytes->end(), buffer, buffer + n);
+    std::fclose(file);
+    return true;
+}
+
+/// The real step, on a file the format 1 writer made.
+void
+TestVersion1File(const char *path)
+{
+    std::vector<uint8_t> v1;
+    CHECK(LoadFile(path, &v1));
+    if (v1.empty())
+        return;
+    uint32_t version = 0;
+    CHECK(PeekFormatVersion(v1.data(), v1.size(), &version));
+    CHECK(version == 1);
+
+    Program program;
+    std::string error;
+    CHECK(ReadExact(v1, &program, &error));
+    CHECK(error.empty());
+    CHECK(program.formatVersion == kBrainFormatVersion);
+    // What version 1 held is there...
+    CHECK(program.tickRate == 60 && program.seed == 42);
+    CHECK(program.slots.size() == 6 && program.outputs.size() == 4 &&
+          program.transitions.size() == 3 && program.taps.size() == 3);
+    CHECK(program.transitions[0].mode == BlendMode::Inertialize);
+    CHECK(program.outputs[0].kind == OutputKind::LayerDrive &&
+          program.outputs[0].label == "CrouchLayer" &&
+          program.outputs[0].fadeTicks == 5);
+    // ...and every field version 2 added is at its default.
+    CHECK(program.manipCommit == ManipCommit::None);
+    CHECK(program.manipLayerInput == kNone && !program.manipPauseWhileHeld);
+    CHECK(program.innerRate == 0);
+    CHECK(program.inertializers.empty() && program.safeties.empty() &&
+          program.bridges.empty());
+    for (const TransitionDef &t : program.transitions)
+        CHECK(t.inertializers.empty());
+    const OutputDef fresh;
+    for (const OutputDef &o : program.outputs) {
+        CHECK(o.clipTimeInput == kNone && o.clipWeightInput == kNone &&
+              o.clipParamInput == kNone && o.clipParamInputY == kNone);
+        CHECK(o.clipLength == 0 && o.rate.kind == RefKind::None &&
+              o.param.kind == RefKind::None && o.rateValue == fresh.rateValue);
+        CHECK(o.loop == LoopMode::Loop && o.syncGroup == kNone &&
+              o.syncRole == SyncRole::Auto);
+    }
+
+    // Written back it is a version 2 file that reads as the same program,
+    // and it is longer by exactly what version 2 added.
+    std::vector<uint8_t> v2;
+    CHECK(WriteProgram(program, &v2, &error));
+    CHECK(PeekFormatVersion(v2.data(), v2.size(), &version) && version == 2);
+    Program again;
+    CHECK(ReadExact(v2, &again, &error));
+    std::string where;
+    CHECK(ProgramsEqual(program, again, &where));
+    const size_t refBytes = 1 + 4 + (1 + 4 + 16);
+    const size_t perOutput = 4 * (4 + 1) + 8 + refBytes + 4 + refBytes + 1 + 4 + 1;
+    const size_t perTransition = 4;
+    const size_t tail = 1 + 4 + 1 + 8 + 3 * 4;
+    CHECK(v2.size() == v1.size() + program.outputs.size() * perOutput +
+                           program.transitions.size() * perTransition + tail);
+
+    // Without the step the file is refused with a message to recompile.
+    error.clear();
+    CHECK(!internal::ReadProgramWithUpgraders(v1.data(), v1.size(), nullptr, 0,
+                                              &again, &error));
+    CHECK_CONTAINS(error, "no upgrader from format version 1");
+    CHECK_CONTAINS(error, "recompile");
+
+    // A version 1 file is refused when truncated at any length or with
+    // one byte changed, as a current file is.
+    for (size_t n = 0; n < v1.size(); ++n) {
+        const std::unique_ptr<uint8_t[]> copy = ExactCopy(v1.data(), n);
+        CHECK(!ReadProgram(copy.get(), n, &again, nullptr));
+    }
+    for (size_t at = 0; at < v1.size(); at += 7) {
+        std::vector<uint8_t> bad = v1;
+        bad[at] ^= 0x10;
+        CHECK(!ReadExact(bad, &again, nullptr));
+    }
+
+    // A version 1 payload cut short or followed by bytes, sealed again so
+    // that the framing holds: the step itself refuses it.
+    std::vector<uint8_t> payload(v1.begin() + internal::kHeaderSize,
+                                 v1.end() - internal::kChecksumSize);
+    std::vector<uint8_t> image;
+    std::vector<uint8_t> longer = payload;
+    longer.push_back(0);
+    CHECK(internal::WrapPayload(1, longer, &image, nullptr));
+    error.clear();
+    CHECK(!ReadExact(image, &again, &error));
+    CHECK_CONTAINS(error, "from format version 1 to 2 failed");
+    CHECK_CONTAINS(error, "unexpected bytes");
+    for (size_t n = 0; n < payload.size(); n += 3) {
+        std::vector<uint8_t> shorter(payload.begin(), payload.begin() + long(n));
+        CHECK(internal::WrapPayload(1, shorter, &image, nullptr));
+        error.clear();
+        CHECK(!ReadExact(image, &again, &error));
+        CHECK_CONTAINS(error, "from format version 1 to 2 failed");
+    }
+
+    // A version 2 payload stamped as version 1 does not pass for one.
+    std::vector<uint8_t> v2payload(v2.begin() + internal::kHeaderSize,
+                                   v2.end() - internal::kChecksumSize);
+    CHECK(internal::WrapPayload(1, v2payload, &image, nullptr));
+    CHECK(!ReadExact(image, &again, nullptr));
+}
+
 } // namespace
 
 int
-main()
+main(int argc, char **argv)
 {
     TestReadThroughUpgrader();
     TestUpgradeChain();
     TestFramingHelpers();
+    if (argc == 2)
+        TestVersion1File(argv[1]);
+    else
+        CHECK(!"expected the path of example_v1.brainexec");
     return Finish("brainBinaryUpgradeTest");
 }
