@@ -1,0 +1,46 @@
+{
+    "FileVersion": 3,
+    "Version": 1,
+    "VersionName": "0.1.0",
+    "FriendlyName": "usdBrain",
+    "Description": "Runs usdBrain .brainexec programs against rigExec .rigexec rigs: import, fixed-step ticking, pose, root motion, events and world queries.",
+    "Category": "Animation",
+    "CreatedBy": "usdCharacter",
+    "CreatedByURL": "https://github.com/usdCharacter/usdCharBehaviors",
+    "DocsURL": "https://github.com/usdCharacter/usdCharBehaviors/tree/main/plugins/unreal",
+    "EngineVersion": "5.4.0",
+    "CanContainContent": false,
+    "IsBetaVersion": true,
+    "Installed": false,
+    "Modules": [
+        {
+            "Name": "UsdBrainRuntime",
+            "Type": "Runtime",
+            "LoadingPhase": "PreDefault",
+            "PlatformAllowList": [ "Win64", "Linux", "LinuxArm64", "Mac" ]
+        },
+        {
+            "Name": "UsdBrainStateTree",
+            "Type": "Runtime",
+            "LoadingPhase": "Default",
+            "PlatformAllowList": [ "Win64", "Linux", "LinuxArm64", "Mac" ]
+        },
+        {
+            "Name": "UsdBrainAnimGraph",
+            "Type": "UncookedOnly",
+            "LoadingPhase": "Default",
+            "PlatformAllowList": [ "Win64", "Linux", "Mac" ]
+        },
+        {
+            "Name": "UsdBrainEditor",
+            "Type": "Editor",
+            "LoadingPhase": "Default",
+            "PlatformAllowList": [ "Win64", "Linux", "Mac" ]
+        }
+    ],
+    "Plugins": [
+        { "Name": "EnhancedInput", "Enabled": true },
+        { "Name": "StateTree", "Enabled": true },
+        { "Name": "GameplayAbilities", "Enabled": true }
+    ]
+}

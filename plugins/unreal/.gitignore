@@ -1,0 +1,6 @@
+# Unreal build output and the staged native library (built by Native/ with
+# CMake and installed into the plugin; never committed).
+UsdBrain/Binaries/
+UsdBrain/Intermediate/
+UsdBrain/Source/ThirdParty/UsdBrainNative/include/
+UsdBrain/Source/ThirdParty/UsdBrainNative/lib/
