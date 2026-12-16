@@ -1,0 +1,19 @@
+# The jump-and-land example of tests/exampleBrain.h, driven by hand:
+# move, jump, rise, fall, land on the left foot, a drag on the crouch
+# weight while landing.
+tick 1 push Move 0.5 0 Player
+tick 1 tap FootContactL true
+tick 1 tap FootContactR true
+tick 2 push Jump true Player
+tick 3 push VerticalSpeed 2 Ai
+tick 3 tap FootContactL false
+tick 3 tap FootContactR false
+tick 6 push Move -0.25 1 Ai
+tick 7 push VerticalSpeed -1 Ai
+tick 11 push VerticalSpeed -1 Ai
+tick 12 push VerticalSpeed -1.5 Ai
+tick 12 tap FootContactL true
+tick 12 tap FootContactPosL 0.125 0 0.375
+tick 13 drag 0 float 0.5
+tick 16 release 0
+end 30

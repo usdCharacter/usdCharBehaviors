@@ -1,0 +1,7 @@
+# hero.script with the jump two ticks later.
+tick 1 push Move 0.5 0 Player
+tick 1 tap FootContactL true
+tick 1 tap FootContactR true
+tick 4 push Jump true Player
+tick 5 push VerticalSpeed 2 Ai
+end 30

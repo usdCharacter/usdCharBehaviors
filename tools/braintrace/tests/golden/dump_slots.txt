@@ -1,0 +1,196 @@
+tick 1
+  slot 0 "move" = float2 0.5 0 (tick 1 confidence 1 source 0)
+  slot 4 "verticalSpeed" = float 0 (tick 1 confidence 1 source none)
+  input tap 0 bool 1 confidence 1
+  input tap 1 bool 1 confidence 1
+  input push 0 float2 0.5 0 source 0
+  call capsule 2 0.166666672 0 0 dt 0.0166666675
+tick 2
+  slot 0 "move" = float2 0 0 (tick 2 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 2 confidence 1 source none)
+  machine 0 "Main" -> 1 "Jump"
+  fired 0 "ToJump"
+  input push 1 event 1 source 0
+  call capsule 2 0 0 0 dt 0.0166666675
+tick 3
+  slot 0 "move" = float2 0 0 (tick 3 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 2 (tick 3 confidence 1 source 1)
+  input tap 0 bool 0 confidence 1
+  input tap 1 bool 0 confidence 1
+  input push 2 float 2 source 1
+  call capsule 2 0 0 0 dt 0.0166666675
+tick 4
+  slot 0 "move" = float2 0 0 (tick 4 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 4 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+tick 5
+  slot 0 "move" = float2 0 0 (tick 5 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 5 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+tick 6
+  slot 0 "move" = float2 -0.25 1 (tick 6 confidence 1 source 1)
+  slot 4 "verticalSpeed" = float 0 (tick 6 confidence 1 source none)
+  input push 0 float2 -0.25 1 source 1
+  call capsule 2 -0.0404226035 0 0.161690414 dt 0.0166666675
+tick 7
+  slot 0 "move" = float2 0 0 (tick 7 confidence 1 source none)
+  slot 4 "verticalSpeed" = float -1 (tick 7 confidence 1 source 1)
+  input push 2 float -1 source 1
+  call capsule 2 0 0 0 dt 0.0166666675
+tick 8
+  slot 0 "move" = float2 0 0 (tick 8 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 8 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+tick 9
+  slot 0 "move" = float2 0 0 (tick 9 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 9 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+tick 10
+  slot 0 "move" = float2 0 0 (tick 10 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 10 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+tick 11
+  slot 0 "move" = float2 0 0 (tick 11 confidence 1 source none)
+  slot 4 "verticalSpeed" = float -1 (tick 11 confidence 1 source 1)
+  input push 2 float -1 source 1
+  call capsule 2 0 0 0 dt 0.0166666675
+tick 12
+  slot 0 "move" = float2 0 0 (tick 12 confidence 1 source none)
+  slot 4 "verticalSpeed" = float -1.5 (tick 12 confidence 1 source 1)
+  machine 0 "Main" -> 2 "Land" blending
+  fired 1 "ToLand"
+  input tap 0 bool 1 confidence 1
+  input tap 2 float3 0.125 0 0.375 confidence 1
+  input push 2 float -1.5 source 1
+  call capsule 2 0 0 0 dt 0.0166666675
+  call event 3 fire [float3 0.125 0 0.375] [float -1.5]
+tick 13
+  slot 0 "move" = float2 0 0 (tick 13 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 13 confidence 1 source none)
+  machine 0 "Main" -> 0 "Ground" blending
+  fired 2 "ToGround"
+  input drag 0 hold float 0.5
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.5
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 14
+  slot 0 "move" = float2 0 0 (tick 14 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 14 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.5
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 15
+  slot 0 "move" = float2 0 0 (tick 15 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 15 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.5
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 16
+  slot 0 "move" = float2 0 0 (tick 16 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 16 confidence 1 source none)
+  input drag 0 release
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.49417334794998169
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+  call released 0 float 0.5 commit 0
+tick 17
+  slot 0 "move" = float2 0 0 (tick 17 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 17 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.49912592768669128
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 18
+  slot 0 "move" = float2 0 0 (tick 18 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 18 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.4861111044883728
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 19
+  slot 0 "move" = float2 0 0 (tick 19 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 19 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.46293333172798157
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 20
+  slot 0 "move" = float2 0 0 (tick 20 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 20 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.42914816737174988
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 21
+  slot 0 "move" = float2 0 0 (tick 21 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 21 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.38502222299575806
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 22
+  slot 0 "move" = float2 0 0 (tick 22 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 22 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.33153334259986877
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 23
+  slot 0 "move" = float2 0 0 (tick 23 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 23 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.27037036418914795
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 24
+  slot 0 "move" = float2 0 0 (tick 24 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 24 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.20393335819244385
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 25
+  slot 0 "move" = float2 0 0 (tick 25 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 25 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.13533332943916321
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 26
+  slot 0 "move" = float2 0 0 (tick 26 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 26 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.068392574787139893
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 27
+  slot 0 "move" = float2 0 0 (tick 27 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 27 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.0076444749720394611
+  call set 1 vec3d 0.125 0 0.375
+  call commit
+tick 28
+  slot 0 "move" = float2 0 0 (tick 28 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 28 confidence 1 source none)
+  machine 0 "Main" -> 0 "Ground"
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.0061155799776315689
+  call reset 1
+  call commit
+tick 29
+  slot 0 "move" = float2 0 0 (tick 29 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 29 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.0045866849832236767
+  call commit
+tick 30
+  slot 0 "move" = float2 0 0 (tick 30 confidence 1 source none)
+  slot 4 "verticalSpeed" = float 0 (tick 30 confidence 1 source none)
+  call capsule 2 0 0 0 dt 0.0166666675
+  call set 0 double 0.0030577899888157845
+  call commit

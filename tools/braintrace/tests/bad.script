@@ -1,0 +1,2 @@
+tick 1 push Move 0.5 0 Player
+tick 2 push Jump perhaps
