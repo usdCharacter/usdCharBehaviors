@@ -1,0 +1,19 @@
+{
+    "name": "UsdBrain.Editor",
+    "rootNamespace": "UsdBrain.Unity.Editor",
+    "references": [
+        "UsdBrain.Interop",
+        "UsdBrain.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -1,0 +1,20 @@
+<Project>
+  <!-- Shared by every project under Standalone~: the checks Unity's compiler would
+       not apply, turned on and made errors. -->
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningLevel>4</WarningLevel>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <!-- USDBRAIN_UNITY_DOTNET_OUT moves bin/ and obj/ out of the source tree (run.sh sets
+       it); without it they sit beside each project, where .gitignore keeps them. -->
+  <PropertyGroup Condition="'$(USDBRAIN_UNITY_DOTNET_OUT)' != ''">
+    <BaseOutputPath>$(USDBRAIN_UNITY_DOTNET_OUT)/bin/$(MSBuildProjectName)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(USDBRAIN_UNITY_DOTNET_OUT)/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

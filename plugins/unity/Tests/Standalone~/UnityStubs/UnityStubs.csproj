@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- TEST-ONLY STUBS. Hand-written declarations of the slice of the UnityEngine,
+       UnityEditor, Input System, Burst, Collections and NUnit APIs this package calls,
+       with the signatures as the package's authors understand Unity's public scripting
+       API. Bodies throw. They exist so the Unity-dependent sources can be compiled for
+       syntax, types and nullability outside Unity: a stub compile, not a Unity compile. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>UnityStubs</AssemblyName>
+    <Nullable>disable</Nullable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS0067;CS0660;CS0661;CS8618</NoWarn>
+  </PropertyGroup>
+</Project>

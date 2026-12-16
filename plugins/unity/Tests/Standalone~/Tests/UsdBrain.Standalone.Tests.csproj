@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs the engine-independent assembly against the native library on the build
+       machine: P/Invoke, managed callbacks, the cross-check against the C and C++
+       references, rollback, allocations and the pose math. A console program with its
+       own small runner, so it needs no test framework package.
+
+       dotnet run -c Release -p:NativeDir=<dir of libusdbrain_unity> -p:FixtureDir=<dir> -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>12.0</LangVersion>
+    <RootNamespace>UsdBrain.Tests</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TieredPGO>false</TieredPGO>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Interop/UsdBrain.Interop.Standalone.csproj" />
+  </ItemGroup>
+</Project>

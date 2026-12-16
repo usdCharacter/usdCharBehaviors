@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The package's engine-independent assembly (Runtime/Interop), compiled as is from
+       its Unity sources against .NET Standard 2.1 and C# 9, the API level and language
+       version Unity 2022.3 and Unity 6 compile it with. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>UsdBrain.Interop</AssemblyName>
+    <RootNamespace>UsdBrain</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../Runtime/Interop/**/*.cs" />
+  </ItemGroup>
+</Project>

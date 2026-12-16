@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- STUB COMPILE of UsdBrain.Tests.Runtime (the asmdef of the same name) against UnityStubs: checks syntax,
+       types and nullability of the Unity-dependent sources outside Unity. Not a Unity
+       compile. StubDefines adds scripting defines, e.g. USDBRAIN_INPUT_SYSTEM. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>UsdBrain.Tests.Runtime</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);$(StubDefines)</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Runtime/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../UnityStubs/UnityStubs.csproj" />
+    <ProjectReference Include="../Interop/UsdBrain.Interop.Standalone.csproj" />
+    <ProjectReference Include="UsdBrain.Runtime.csproj" />
+  </ItemGroup>
+</Project>

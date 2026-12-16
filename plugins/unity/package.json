@@ -1,0 +1,28 @@
+{
+    "name": "com.usdcharacter.usdbrain",
+    "version": "0.1.0",
+    "displayName": "usdBrain",
+    "description": "Runs usdBrain brains (.brainexec) on usdRig rigs (.rigexec) in Unity: importers, a fixed-step tick driver, and pose, root motion, event and world query bridges over the brain_c C API through one native library.",
+    "unity": "2022.3",
+    "license": "MIT",
+    "keywords": [
+        "usd",
+        "rigging",
+        "character",
+        "behavior",
+        "animation"
+    ],
+    "author": {
+        "name": "usdCharacter",
+        "url": "https://github.com/usdCharacter/usdCharBehaviors"
+    },
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/usdCharacter/usdCharBehaviors.git"
+    },
+    "dependencies": {
+        "com.unity.modules.animation": "1.0.0",
+        "com.unity.modules.physics": "1.0.0",
+        "com.unity.modules.ai": "1.0.0"
+    }
+}

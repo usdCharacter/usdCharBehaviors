@@ -1,0 +1,8 @@
+/* The exported symbols of usdbrain_unity: brain_c and brain_rig_c, whose
+ * functions all start with brain_, and nothing else. */
+{
+    global:
+        brain_*;
+    local:
+        *;
+};
