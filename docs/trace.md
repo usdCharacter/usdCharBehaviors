@@ -151,7 +151,9 @@ while (reader.Step(&state)) { ... } // forward, frame by frame
 
 - `Open` takes the program the trace was recorded with (labels, `Resume`),
   or uses the embedded one, or none. A program whose content hash is not the
-  header's is refused unless asked for (`allowProgramMismatch`).
+  header's is refused unless asked for (`allowProgramMismatch`). The
+  header's table sizes are outside that hash: a header that names the
+  program's hash but other table sizes is refused, mismatch allowed or not.
 - `Seek(tick)` rebuilds the state from the nearest keyframe at or before it
   and the deltas after: O(log n) to find the frame, then at most one
   keyframe interval of deltas. `seek == iterate` is checked at every tick of
@@ -166,7 +168,9 @@ while (reader.Step(&state)) { ... } // forward, frame by frame
   `tick` (the `TraceHost`, if given, answers no sensor meanwhile: the
   recorded answers are injected), and feeds the carried inputs of that tick.
   The brain is then as it was when that tick was captured, and the debugger
-  can continue, or branch with other inputs. `brainTraceGolden` and
+  can continue, or branch with other inputs. The one exception: carried
+  inputs of a tick whose next frame is not in the trace (the last frame, or
+  the frame before a seam) are not stored, so a resume there lacks them. `brainTraceGolden` and
   `brainTraceResume` resume at keyframes, just after them and between them,
   continue with the recorded run's script, and require the same snapshots
   and host calls as the run.
@@ -198,7 +202,7 @@ The workflow for a desync between an engine and the DCC:
    a determinism bug in one of the builds (or a kernel that is not a pure
    function of its inputs and state), or two builds that are not the same
    brain. Snapshots carry their layout version and the program's content
-   hash, so both builds must share the snapshot layout (4) to verify.
+   hash, so both builds must share the snapshot layout (5) to verify.
 3. To compare two recordings of one session (two platforms, two peers of a
    rollback session): `braintrace diff a.braintrace b.braintrace`.
 
@@ -340,7 +344,8 @@ Slots, machines and out channels are in ascending index order; a keyframe
 lists every slot and machine, index k at position k. Input kinds are those
 of `InputEvent::Kind`: 0 push (index channel, source the source), 1 drag
 (index rig input, source 1 held / 0 released), 2 tap, 3 sensor answer, 4
-source switch (source 1 on / 0 off). A frame that follows its predecessor
+source switch (source 1 on / 0 off), 5 hold from `Brain::SetHeld` (index
+rig input, source 1 held / 0 no longer held). A frame that follows its predecessor
 without a seam starts its input list with that frame's `carried` inputs,
 which are tap feeds or source switches.
 
@@ -442,63 +447,18 @@ What a trace does not hold:
 - Rollbacks of zero ticks need `NoteRestore`; streams keep groups already
   written when a rollback goes back over them.
 
-## What a C API needs
+## From C
 
-`brain_c` does not expose recording yet. An engine plugin that records in
-the engine and verifies in the DCC needs, in the style of
-[c-api.md](c-api.md):
-
-```c
-typedef struct brain_trace brain_trace;          /* a TraceRecorder */
-typedef struct brain_trace_reader brain_trace_reader;
-
-typedef struct brain_trace_options {
-    uint32_t size;               /* sizeof(brain_trace_options) */
-    uint32_t keyframe_interval;  /* ticks */
-    uint64_t ring_bytes;
-    double ring_seconds;         /* 0: as many as ring_bytes holds */
-    int embed_program;
-} brain_trace_options;
-
-/* Creation: the instance's host must be wrapped in a TraceHost at
-   brain_create, since a Brain cannot change its host afterwards. Either a
-   flag in brain_create's options, or: */
-brain_instance *brain_create_traced(const brain_program *program,
-                                    const brain_host *host, uint64_t seed,
-                                    int use_seed, char **error);
-
-brain_trace *brain_trace_attach(brain_instance *brain,
-                                const brain_trace_options *options, char **error);
-void brain_trace_detach(brain_trace *trace);     /* frees it */
-void brain_trace_capture(brain_trace *trace);    /* after each brain_tick */
-void brain_trace_note_restore(brain_trace *trace);
-void brain_trace_request_keyframe(brain_trace *trace);
-uint64_t brain_trace_ring_first_tick(const brain_trace *trace);
-uint64_t brain_trace_ring_last_tick(const brain_trace *trace);
-
-/* Off the tick path. */
-int brain_trace_save_ring(const brain_trace *trace, const char *path, char **error);
-size_t brain_trace_save_ring_bytes(const brain_trace *trace, uint8_t *out, size_t cap);
-int brain_trace_stream_start(brain_trace *trace, const char *path, char **error);
-int brain_trace_stream_drain(brain_trace *trace, char **error);
-int brain_trace_stream_finish(brain_trace *trace, char **error);
-
-/* Reading and checking, for a plugin's own debugger UI or a CI job. */
-brain_trace_reader *brain_trace_open(const uint8_t *bytes, size_t size,
-                                     const brain_program *program, char **error);
-void brain_trace_close(brain_trace_reader *reader);
-uint64_t brain_trace_first_tick(const brain_trace_reader *reader);
-uint64_t brain_trace_last_tick(const brain_trace_reader *reader);
-int brain_trace_resume(const brain_trace_reader *reader, uint64_t tick,
-                       brain_instance *brain, char **error);
-/* 1 when the trace re-simulates bit for bit; 0 with the first divergence's
-   tick and one-line message (free with brain_free_string). */
-int brain_trace_verify(const brain_trace_reader *reader, const brain_program *program,
-                       uint64_t *tick, char **message);
-int brain_trace_diff(const brain_trace_reader *a, const brain_trace_reader *b,
-                     uint64_t *tick, char **message);
-```
-
-`brain_trace_capture` must not allocate once warm, as `brain_tick` does not;
-the rest may. A `brain_instance` created with `brain_create_traced` behaves
-exactly as one created with `brain_create` while no recorder is attached.
+`capi/brain_trace_c.h` is the C API of all this, in every library that
+holds `brain_c` ([c-api.md](c-api.md#recordings-brain_trace_c)):
+`brain_create_traced` (the trace host must be installed at creation),
+`brain_trace_attach` / `_detach` / `_capture` / `_note_restore` /
+`_request_keyframe`, the ring getters, `brain_trace_save_ring` /
+`_save_ring_bytes`, `brain_trace_stream_start` / `_drain` / `_finish`, and
+`brain_trace_open` / `_close` / `_first_tick` / `_last_tick` /
+`_frame_count` / `_resume` / `_verify` / `_diff`. `brain_trace_capture`
+allocates nothing once warm, as `brain_tick` does not; the rest may. An
+instance made with `brain_create_traced` behaves exactly as one made with
+`brain_create` while no trace is attached. `brainE2ETraceCApiC99` drives
+every function from C99: record, save to memory and to a file, stream,
+read back, verify, resume into another instance, and diff two runs.

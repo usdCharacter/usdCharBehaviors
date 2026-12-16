@@ -76,6 +76,13 @@ TestHeldAndRelease(const std::string &fixtures)
     CHECK(!scene->BeginDrag(SdfPath("/IkAsset/Rig/Controls/HandIK.nothing"),
                             VtValue(1.0), &why));
     CHECK(!why.empty());
+    // A value the input's kind cannot take (avars:tx is a double): refused,
+    // not shown as an override the brain never hears of.
+    why.clear();
+    CHECK(!scene->BeginDrag(kTx, VtValue(GfVec3d(1, 2, 3)), &why));
+    CHECK(!why.empty());
+    CHECK(!scene->BeginDrag(kTx, VtValue(true), &why));
+    CHECK(scene->GetDraggedAttributes().empty());
 
     // Held: the override wins over the brain's -0.5, the held flag rises
     // and the guard on it moves the machine the tick after.
@@ -94,6 +101,7 @@ TestHeldAndRelease(const std::string &fixtures)
     // Mouse moves between ticks: the last one before the tick wins.
     CHECK(scene->UpdateDrag(kTx, VtValue(-1.0), &why));
     CHECK(scene->UpdateDrag(kTx, VtValue(-1.25), &why));
+    CHECK(!scene->UpdateDrag(kTx, VtValue(GfVec3d(9, 9, 9)), &why));
     CHECK_NEAR(Reach(*scene), -2.0, 1e-6);
     Tick(scene.get(), -0.5f);
     CHECK_NEAR(Reach(*scene), -1.25, 1e-6);

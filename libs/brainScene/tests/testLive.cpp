@@ -235,6 +235,23 @@ TestMovedPropertyTapAndRecompile(const std::string &fixtures)
     CHECK(!diagnostics.empty());
     CHECK(scene->GetCompileCount() == 3);
     CHECK(scene->GetBrain().GetTick() == 1);
+    CHECK(scene->GetFailedRecompileCount() == 1);
+    // Advance does not retry the broken edit every frame; the running brain
+    // keeps ticking until another edit comes.
+    CHECK(scene->Advance(scene->GetDt()) == 1);
+    CHECK(scene->Advance(scene->GetDt()) == 1);
+    CHECK(scene->GetFailedRecompileCount() == 1);
+    CHECK(scene->GetBrain().GetTick() == 3);
+    CHECK(scene->IsStale());
+    {
+        UsdEditContext context(stage, stage->GetSessionLayer());
+        stage->GetPrimAtPath(SdfPath("/IkAsset/Brain/Reached"))
+            .GetAttribute(TfToken("brain:op"))
+            .Set(TfToken("no.such.op.either"));
+    }
+    CHECK(scene->Advance(scene->GetDt()) == 1);
+    CHECK(scene->GetFailedRecompileCount() == 2);
+    CHECK(scene->GetCompileCount() == 3);
 
     // AdvanceTo runs whole ticks of the stage's time: 1/24 s at 60 Hz is
     // 2.5 ticks.

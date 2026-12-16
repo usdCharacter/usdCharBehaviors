@@ -367,6 +367,21 @@ TraceReader::Open(std::vector<uint8_t> bytes, std::shared_ptr<const Program> pro
         if (!TraceProgramHash(*program, &hash, error))
             return false;
         impl->programMatches = hash == impl->header.programHash;
+        // The table sizes sit outside the content hash: a header that
+        // names this program but lies about its sizes would have the
+        // program's tables indexed out of range (FindStateEntries,
+        // VerifyTrace).
+        const TraceHeader &h = impl->header;
+        const Program &p = *program;
+        if (impl->programMatches &&
+            (h.slotCount != p.slots.size() || h.machineCount != p.machines.size() ||
+             h.stateCount != p.states.size() ||
+             h.transitionCount != p.transitions.size() ||
+             h.channelCount != p.channels.size() || h.sourceCount != p.sources.size() ||
+             h.tapCount != p.taps.size() || h.sensorCount != p.sensors.size() ||
+             h.outputCount != p.outputs.size()))
+            return Fail(error, "the trace's table sizes disagree with the program "
+                               "its content hash names");
         if (!impl->programMatches && !allowProgramMismatch) {
             char text[160];
             std::snprintf(text, sizeof(text),

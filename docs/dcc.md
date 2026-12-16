@@ -76,7 +76,9 @@ boundary of `Advance`/`AdvanceTo` (`recompileOnChange`), or by an explicit
 `Recompile()`. A recompile starts a new brain from its start state: every
 host input the old one held is reset, drags end, staged taps and the
 recording are dropped. A recompile that fails keeps the running brain and
-returns the diagnostics.
+returns the diagnostics; `Advance` does not try again (and so does not walk,
+compile and bake every frame over a broken edit) until a further edit makes
+the brain stale, and `GetFailedRecompileCount()` counts the failures.
 
 ## Live and baked tables
 
@@ -155,7 +157,10 @@ The spec's ranking, as rigExec implements it and SceneBrain uses it:
 The DCC's tools call `BeginDrag(attribute, value)`, `UpdateDrag` and
 `EndDrag` with a host input of the live table: an avar
 (`<control>.avars:tx`) or the whole transform (`<control>.posed:space`,
-a `GfMatrix4d` that is a translation or a rotation). A value goes to the
+a `GfMatrix4d` that is a translation or a rotation). A value the input's
+kind cannot take (`brain::CanWriteHostKind`: a vector or a bool onto a
+double avar, say) is refused with the reason, rather than shown as a
+converted override the brain refuses. A value goes to the
 evaluator as an interactive override converted exactly as the brain would
 write it, so a held drag beats the brain on the same input by rigExec's own
 ranking.

@@ -73,6 +73,7 @@ struct SceneBrainOptions {
     bool trackChanges = true;
     /// Recompile a stale brain at the next tick boundary of Advance or
     /// AdvanceTo. A recompile starts the brain over from its start state.
+    /// One that fails is not tried again until the next edit.
     bool recompileOnChange = true;
     /// The most ticks one Advance runs; time beyond them is dropped, so a
     /// stalled viewport does not replay seconds of ticks at once.
@@ -200,6 +201,10 @@ public:
     double GetDt() const;
     /// How many recompiles succeeded since Create.
     size_t GetCompileCount() const { return _compileCount; }
+    /// How many recompiles failed since Create. After a failure Advance
+    /// does not try again until another edit makes the brain stale, so a
+    /// broken edit is not recompiled (and the rig re-baked) every frame.
+    size_t GetFailedRecompileCount() const { return _failedRecompiles; }
 
     /// For Create, through std::make_unique.
     SceneBrain(const pxr::UsdStageRefPtr &stage, const pxr::SdfPath &root,
@@ -269,6 +274,9 @@ private:
     bool _stale = false;
     bool _collecting = false;
     size_t _compileCount = 0;
+    size_t _failedRecompiles = 0;
+    /// The last recompile failed and no edit has come since.
+    bool _recompileFailed = false;
     pxr::TfNotice::Key _noticeKey;
 };
 

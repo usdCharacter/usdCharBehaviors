@@ -166,6 +166,34 @@ TestFlips(const std::vector<uint8_t> &bytes, const std::shared_ptr<const Program
     }
 }
 
+/// A header whose table sizes disagree with the program its content hash
+/// names (re-sealed, so only the sizes lie): Open refuses it, so nothing
+/// indexes the program's tables with the header's sizes.
+void
+TestForgedSizes(const std::vector<uint8_t> &bytes,
+                const std::shared_ptr<const Program> &program, bool embedded)
+{
+    const Layout layout = LayoutOf(bytes);
+    // slotCount .. outputCount: nine u32 from byte 48.
+    for (size_t field = 0; field < 9; ++field) {
+        for (const uint32_t delta : {1u, 7u, 0xffffffffu}) {
+            std::vector<uint8_t> forged = bytes;
+            const size_t at = 48 + 4 * field;
+            traceCodec::ByteReader in(forged.data() + at, 4);
+            const uint32_t v = in.U32() + delta;
+            for (int k = 0; k < 4; ++k)
+                forged[at + size_t(k)] = uint8_t(v >> (8 * k));
+            Reseal(&forged, layout);
+            std::string error;
+            TraceReader reader;
+            CHECK(!reader.Open(forged, program, &error, true));
+            TraceReader blind;
+            CHECK(!embedded || !blind.Open(forged, nullptr, &error));
+            Exercise(forged, program, true);
+        }
+    }
+}
+
 } // namespace
 
 int
@@ -182,6 +210,7 @@ main()
                     embed ? ", program embedded" : "");
         TestTruncation(run.stream.bytes, run.program);
         TestFlips(run.stream.bytes, run.program, embed ? 0x5eed : 0xf00d, 2000);
+        TestForgedSizes(run.stream.bytes, run.program, embed);
     }
     return Finish("brainTraceFuzz");
 }

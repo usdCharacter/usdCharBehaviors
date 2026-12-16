@@ -1,5 +1,6 @@
 #include "brainScene/sceneBrain.h"
 
+#include "brainBinary/hostKinds.h"
 #include "brainLoader/schemaTokens.h"
 
 #include "rigExec/api/evaluationObserver.h"
@@ -218,20 +219,27 @@ SceneBrain::_Build(std::vector<LoadDiagnostic> *diagnostics)
 bool
 SceneBrain::Recompile(std::vector<LoadDiagnostic> *diagnostics)
 {
-    return _Build(diagnostics);
+    if (_Build(diagnostics)) {
+        _recompileFailed = false;
+        return true;
+    }
+    ++_failedRecompiles;
+    _recompileFailed = true;
+    return false;
 }
 
 void
 SceneBrain::_OnObjectsChanged(const UsdNotice::ObjectsChanged &notice,
                               const UsdStageWeakPtr &)
 {
-    if (_stale)
-        return;
+    // Scanned even when already stale: a further edit is what lets Advance
+    // try again after a failed recompile.
     static const TfToken bakeOutputs("rigExec:bake:opOutputs");
     for (const SdfPath &path : notice.GetResyncedPaths()) {
         const SdfPath prim = path.GetPrimPath();
         if (prim.HasPrefix(_root) || _root.HasPrefix(prim)) {
             _stale = true;
+            _recompileFailed = false;
             return;
         }
         // The rig's structure: a prim under it, or the property that
@@ -239,11 +247,13 @@ SceneBrain::_OnObjectsChanged(const UsdNotice::ObjectsChanged &notice,
         if (path.IsPrimPath() &&
             (path.HasPrefix(_rig) || _rig.HasPrefix(path))) {
             _stale = true;
+            _recompileFailed = false;
             return;
         }
         if (path.IsPropertyPath() && prim == _rig &&
             path.GetNameToken() == bakeOutputs) {
             _stale = true;
+            _recompileFailed = false;
             return;
         }
     }
@@ -252,6 +262,7 @@ SceneBrain::_OnObjectsChanged(const UsdNotice::ObjectsChanged &notice,
             (path.GetPrimPath() == _rig && path.IsPropertyPath() &&
              path.GetNameToken() == bakeOutputs)) {
             _stale = true;
+            _recompileFailed = false;
             return;
         }
     }
@@ -271,7 +282,7 @@ SceneBrain::Advance(double seconds)
 {
     if (_paused || !_brain || !(seconds > 0))
         return 0;
-    if (_stale && _options.recompileOnChange)
+    if (_stale && _options.recompileOnChange && !_recompileFailed)
         Recompile(nullptr);
     const double dt = GetDt();
     _accumulated += seconds;
@@ -418,6 +429,14 @@ SceneBrain::BeginDrag(const SdfPath &attribute, const VtValue &value,
     if (shown.IsEmpty())
         return Fail(why, "<" + attribute.GetString() +
                              "> is of a kind the brain does not write");
+    // A value the input's kind cannot take would show as a converted
+    // override (a vector's x, a bool as 0) while Brain::PushDrag refuses
+    // it: refused here instead.
+    if (!brain::CanWriteHostKind(v.type, hostKind))
+        return Fail(why, "a " + value.GetTypeName() + " value cannot be "
+                             "dragged onto <" + attribute.GetString() +
+                             ">, a " + brain::HostKindName(hostKind) +
+                             " input");
     _Drag &drag = _drags[input];
     const bool pushed = drag.pushed && !drag.releasing;
     drag = _Drag();
@@ -443,6 +462,11 @@ SceneBrain::UpdateDrag(const SdfPath &attribute, const VtValue &value,
         if (!ValueFromVt(value, &v))
             return Fail(why, "a " + value.GetTypeName() +
                                  " value cannot be dragged (or is not finite)");
+        if (!brain::CanWriteHostKind(v.type, drag.hostKind))
+            return Fail(why, "a " + value.GetTypeName() + " value cannot be "
+                                 "dragged onto <" + attribute.GetString() +
+                                 ">, a " + brain::HostKindName(drag.hostKind) +
+                                 " input");
         drag.value = v;
         drag.pending = true;
         drag.overrideValue = VtFromValue(v, drag.hostKind);
