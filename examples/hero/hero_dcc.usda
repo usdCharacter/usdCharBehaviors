@@ -1,0 +1,14 @@
+#usda 1.0
+(
+    """
+    The hero as a DCC opens it: the brain with the pad input profile layered
+    over it. An engine build composes hero_brain.usda alone.
+    """
+    defaultPrim = "Hero"
+    metersPerUnit = 1
+    subLayers = [
+        @./hero_pad_profile.usda@,
+        @./hero_brain.usda@
+    ]
+    upAxis = "Y"
+)

@@ -1,0 +1,233 @@
+#usda 1.0
+(
+    """
+    The design spec's worked example: a player character that jumps and lands.
+
+    The brain moves on the left stick, jumps on a button, and in Land raises a
+    crouch layer and plants the left foot. The landed guard reads foot contact
+    taps. The pad mapping is not here: it is the optional input profile in
+    hero_pad_profile.usda (hero_dcc.usda composes the two).
+
+    /Hero/Rig is a stand-in for a real usdRig rig: typeless prims at the paths
+    the brain's relationships name, so that every target resolves without the
+    rigExec schemas.
+    """
+    defaultPrim = "Hero"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Hero"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Root_ctrl"
+        {
+        }
+
+        def "RootMotion"
+        {
+            custom float outputs:verticalSpeed
+        }
+
+        def "Legs"
+        {
+            def "ContactL"
+            {
+                custom bool outputs:contact
+                custom float3 outputs:position
+            }
+
+            def "ContactR"
+            {
+                custom bool outputs:contact
+            }
+
+            def "FootIkL_ctrl"
+            {
+            }
+        }
+
+        def "Layers"
+        {
+            def "Crouch"
+            {
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "hero.brain"
+        uniform double brain:tickRate = 60
+        uniform int brain:seed = 0
+        uniform int brain:formatVersion = 1
+        rel brain:rig = </Hero/Rig>
+        rel brain:entry = </Hero/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "hero.source.player"
+            uniform token brain:sourceKind = "player"
+            uniform int brain:priority = 10
+        }
+
+        # Lets an engine AI or a mind drive the same brain.
+        def BrainIntentSource "Ai"
+        {
+            uniform string brain:id = "hero.source.ai"
+            uniform token brain:sourceKind = "ai"
+            uniform int brain:priority = 0
+        }
+
+        def BrainIntentChannel "Move"
+        {
+            uniform string brain:id = "hero.channel.move"
+            uniform token brain:semantic = "move"
+            uniform token brain:valueType = "float2"
+            uniform float2 brain:range = (-1, 1)
+            uniform float2 brain:default = (0, 0)
+            rel brain:slot = </Hero/Brain/Memory.slot:move>
+        }
+
+        def BrainIntentChannel "Jump"
+        {
+            uniform string brain:id = "hero.channel.jump"
+            uniform token brain:semantic = "action"
+            uniform token brain:valueType = "event"
+            rel brain:slot = </Hero/Brain/Memory.slot:jump>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "hero.memory"
+            float2 slot:move = (0, 0)
+            bool slot:jump = false
+            bool slot:footL:contact = true
+            bool slot:footR:contact = true
+            float slot:verticalSpeed = 0
+            float3 slot:footL:contactPos = (0, 0, 0)
+        }
+
+        def BrainTapBinding "FootContactL"
+        {
+            uniform string brain:id = "hero.tap.footContactL"
+            rel brain:tap = </Hero/Rig/Legs/ContactL.outputs:contact>
+            rel brain:slot = </Hero/Brain/Memory.slot:footL:contact>
+        }
+
+        def BrainTapBinding "FootContactR"
+        {
+            uniform string brain:id = "hero.tap.footContactR"
+            rel brain:tap = </Hero/Rig/Legs/ContactR.outputs:contact>
+            rel brain:slot = </Hero/Brain/Memory.slot:footR:contact>
+        }
+
+        def BrainTapBinding "FootContactPosL"
+        {
+            uniform string brain:id = "hero.tap.footContactPosL"
+            rel brain:tap = </Hero/Rig/Legs/ContactL.outputs:position>
+            rel brain:slot = </Hero/Brain/Memory.slot:footL:contactPos>
+        }
+
+        def BrainTapBinding "VerticalSpeed"
+        {
+            uniform string brain:id = "hero.tap.verticalSpeed"
+            rel brain:tap = </Hero/Rig/RootMotion.outputs:verticalSpeed>
+            rel brain:slot = </Hero/Brain/Memory.slot:verticalSpeed>
+        }
+
+        def BrainLogicNode "Falling"
+        {
+            uniform string brain:id = "hero.node.falling"
+            uniform token brain:op = "compare.less"
+            float inputs:a.connect = </Hero/Brain/Memory.slot:verticalSpeed>
+            float inputs:b = 0
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Landed"
+        {
+            uniform string brain:id = "hero.node.landed"
+            uniform token brain:op = "bool.and"
+            bool inputs:a.connect = </Hero/Brain/Memory.slot:footL:contact>
+            bool inputs:b.connect = </Hero/Brain/Falling.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "hero.main"
+            rel brain:initial = </Hero/Brain/Main/Ground>
+
+            def BrainState "Ground"
+            {
+                uniform string brain:id = "hero.main.ground"
+
+                def BrainTransition "ToJump"
+                {
+                    uniform string brain:id = "hero.main.ground.toJump"
+                    rel brain:to = </Hero/Brain/Main/Jump>
+                    rel brain:guard = </Hero/Brain/Memory.slot:jump>
+                    # Snappy take-off.
+                    uniform token brain:blendMode = "inertialize"
+                    uniform double brain:blendTime = 0.1
+                }
+            }
+
+            def BrainState "Jump"
+            {
+                uniform string brain:id = "hero.main.jump"
+                uniform double brain:minDuration = 0.15
+
+                def BrainTransition "ToLand"
+                {
+                    uniform string brain:id = "hero.main.jump.toLand"
+                    rel brain:to = </Hero/Brain/Main/Land>
+                    rel brain:guard = </Hero/Brain/Landed.outputs:result>
+                }
+            }
+
+            def BrainState "Land"
+            {
+                uniform string brain:id = "hero.main.land"
+                rel brain:onEnter = [
+                    </Hero/Brain/CrouchLayer>,
+                    </Hero/Brain/PlantFootL>,
+                ]
+
+                def BrainTransition "ToGround"
+                {
+                    uniform string brain:id = "hero.main.land.toGround"
+                    rel brain:to = </Hero/Brain/Main/Ground>
+                    uniform double brain:blendTime = 0.25
+                }
+            }
+        }
+
+        def BrainLayerDrive "CrouchLayer"
+        {
+            uniform string brain:id = "hero.out.crouchLayer"
+            rel brain:layer = </Hero/Rig/Layers/Crouch>
+            double brain:value = 0.6
+            uniform double brain:fadeTime = 0.08
+        }
+
+        def BrainRigBinding "PlantFootL"
+        {
+            uniform string brain:id = "hero.out.plantFootL"
+            rel brain:source = </Hero/Brain/Memory.slot:footL:contactPos>
+            rel brain:target = </Hero/Rig/Legs/FootIkL_ctrl>
+            uniform token brain:targetKind = "ikGoal"
+            uniform token brain:space = "world"
+        }
+
+        def BrainLocomotion "Locomotion"
+        {
+            uniform string brain:id = "hero.out.locomotion"
+            uniform token brain:mode = "capsule"
+            rel brain:move = </Hero/Brain/Memory.slot:move>
+            rel brain:root = </Hero/Rig/Root_ctrl>
+        }
+    }
+}

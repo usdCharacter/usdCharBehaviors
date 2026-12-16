@@ -1,0 +1,188 @@
+#usda 1.0
+(
+    """
+    An NPC: the hero's rig and body brain, driven by a second BrainRoot, a mind.
+
+    /Guard references the whole hero, so /Guard/Rig and /Guard/Brain are the
+    hero's rig and body brain, unchanged. /Guard/Mind is the AI: it holds the
+    Sensor and Goal prims and publishes a Move out channel. The body's Ai
+    source names the mind with brain:upstream and reads the out channel of
+    the same name as its own Move channel. The mind ticks before the body in
+    the same tick.
+
+    /Bench is a world object with an InteractionPoint, outside every brain;
+    the mind's SeatFinder sensor matches its "seat" tag.
+    """
+    defaultPrim = "Guard"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Guard" (
+    references = @../hero/hero_brain.usda@</Hero>
+)
+{
+    over "Rig"
+    {
+        def "Head_jnt"
+        {
+        }
+    }
+
+    def BrainRoot "Mind"
+    {
+        uniform string brain:id = "guard.mind"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </Guard/Rig>
+        rel brain:entry = </Guard/Mind/Main>
+
+        def BrainIntentChannel "Move"
+        {
+            uniform string brain:id = "guard.mind.channel.move"
+            uniform token brain:semantic = "move"
+            uniform token brain:direction = "out"
+            uniform token brain:valueType = "float2"
+            rel brain:slot = </Guard/Mind/Memory.slot:move>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "guard.mind.memory"
+            float2 slot:move = (0, 0)
+            float2 slot:move.connect = </Guard/Mind/Steer.outputs:result>
+            float3 slot:target = (0, 0, 0)
+            float3 slot:seat = (0, 0, 0)
+            float slot:patrolScore = 0.5
+        }
+
+        # NPC: sees the player, scores goals, uses a bench.
+        def BrainSensor "Eyes"
+        {
+            uniform string brain:id = "guard.mind.sensor.eyes"
+            uniform token brain:sensorKind = "sight"
+            uniform double brain:range = 20
+            uniform double brain:fov = 120
+            uniform double brain:rate = 10
+            rel brain:origin = </Guard/Rig/Head_jnt>
+            uniform token[] brain:filterTags = ["player"]
+            rel brain:resultSlot = </Guard/Mind/Memory.slot:target>
+        }
+
+        def BrainSensor "SeatFinder"
+        {
+            uniform string brain:id = "guard.mind.sensor.seatFinder"
+            uniform token brain:sensorKind = "proximity"
+            uniform double brain:range = 10
+            rel brain:origin = </Guard/Rig/Root_ctrl>
+            uniform token[] brain:filterTags = ["seat"]
+            rel brain:resultSlot = </Guard/Mind/Memory.slot:seat>
+        }
+
+        # The longer the guard has been up, the more it wants to rest.
+        def BrainLogicNode "Awake"
+        {
+            uniform string brain:id = "guard.mind.node.awake"
+            uniform token brain:op = "timer.elapsed"
+            bool inputs:a = true
+            float outputs:result
+        }
+
+        def BrainLogicNode "Tired"
+        {
+            uniform string brain:id = "guard.mind.node.tired"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Guard/Mind/Awake.outputs:result>
+            float inputs:b = 0.01
+            float outputs:result
+        }
+
+        def BrainLogicNode "RestScore"
+        {
+            uniform string brain:id = "guard.mind.node.restScore"
+            uniform token brain:op = "math.clamp"
+            float inputs:a.connect = </Guard/Mind/Tired.outputs:result>
+            float inputs:min = 0
+            float inputs:max = 1
+            float outputs:result
+        }
+
+        # A tired guard walks slower.
+        def BrainLogicNode "PatrolSpeed"
+        {
+            uniform string brain:id = "guard.mind.node.patrolSpeed"
+            uniform token brain:op = "math.sub"
+            float inputs:a = 1
+            float inputs:b.connect = </Guard/Mind/RestScore.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Steer"
+        {
+            uniform string brain:id = "guard.mind.node.steer"
+            uniform token brain:op = "vec.make2"
+            float inputs:x = 0
+            float inputs:y.connect = </Guard/Mind/PatrolSpeed.outputs:result>
+            float2 outputs:result
+        }
+
+        def BrainGoal "Patrol"
+        {
+            uniform string brain:id = "guard.mind.goal.patrol"
+            rel brain:score = </Guard/Mind/Memory.slot:patrolScore>
+            rel brain:enter = </Guard/Mind/Main/Patrol>
+        }
+
+        def BrainGoal "Rest"
+        {
+            uniform string brain:id = "guard.mind.goal.rest"
+            rel brain:score = </Guard/Mind/RestScore.outputs:result>
+            uniform double brain:commitTime = 2
+            rel brain:enter = </Guard/Mind/Main/GoSit>
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "guard.mind.main"
+            rel brain:initial = </Guard/Mind/Main/Patrol>
+
+            def BrainState "Patrol"
+            {
+                uniform string brain:id = "guard.mind.main.patrol"
+            }
+
+            def BrainState "GoSit"
+            {
+                uniform string brain:id = "guard.mind.main.goSit"
+            }
+        }
+    }
+
+    # The same body brain the hero uses.
+    over "Brain"
+    {
+        over "Ai"
+        {
+            rel brain:upstream = </Guard/Mind>
+        }
+    }
+}
+
+# On a world object, outside any brain.
+def Xform "Bench"
+{
+    def BrainInteractionPoint "Seat"
+    {
+        uniform string brain:id = "bench.seat"
+        uniform token brain:interaction = "sit"
+        rel brain:approach = </Bench/Seat/Approach>
+        uniform double brain:radius = 0.4
+        uniform int brain:capacity = 2
+        uniform token[] brain:tags = ["seat"]
+
+        def Xform "Approach"
+        {
+            double3 xformOp:translate = (0, 0, 0.6)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+}

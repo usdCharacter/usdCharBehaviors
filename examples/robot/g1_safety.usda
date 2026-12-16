@@ -1,0 +1,120 @@
+#usda 1.0
+(
+    """
+    A robot: every hardware write passes Safety.
+
+    A planner writes two IK goals as intents; two RigBindings turn them into
+    rig targets; Safety sits behind both bindings; the HardwareBridge names
+    that Safety (a bridge without one does not compile) and lists the rig
+    joints in hardware order. The brain ticks at 50 Hz and the joint loop
+    runs at 1 kHz inside the bridge.
+
+    /G1/Rig is a stand-in for a real usdRig rig, as in hero_brain.usda.
+    """
+    defaultPrim = "G1"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "G1"
+{
+    def RigExecRoot "Rig"
+    {
+        def "LHip_jnt"
+        {
+        }
+
+        def "LKnee_jnt"
+        {
+        }
+
+        def "LArmIk_ctrl"
+        {
+        }
+
+        def "LLegIk_ctrl"
+        {
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "g1.brain"
+        uniform double brain:tickRate = 50
+        uniform double brain:innerRate = 1000
+        rel brain:rig = </G1/Rig>
+
+        def BrainIntentSource "Planner"
+        {
+            uniform string brain:id = "g1.source.planner"
+            uniform token brain:sourceKind = "script"
+        }
+
+        def BrainIntentChannel "ArmGoal"
+        {
+            uniform string brain:id = "g1.channel.armGoal"
+            uniform token brain:valueType = "float3"
+            rel brain:slot = </G1/Brain/Memory.slot:armGoal>
+        }
+
+        def BrainIntentChannel "LegGoal"
+        {
+            uniform string brain:id = "g1.channel.legGoal"
+            uniform token brain:valueType = "float3"
+            rel brain:slot = </G1/Brain/Memory.slot:legGoal>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "g1.memory"
+            float3 slot:armGoal = (0, 0, 0)
+            float3 slot:legGoal = (0, 0, 0)
+        }
+
+        def BrainRigBinding "ArmTargets"
+        {
+            uniform string brain:id = "g1.out.armTargets"
+            rel brain:source = </G1/Brain/Memory.slot:armGoal>
+            rel brain:target = </G1/Rig/LArmIk_ctrl>
+            uniform token brain:targetKind = "ikGoal"
+            uniform double brain:smoothing = 0.1
+        }
+
+        def BrainRigBinding "LegTargets"
+        {
+            uniform string brain:id = "g1.out.legTargets"
+            rel brain:source = </G1/Brain/Memory.slot:legGoal>
+            rel brain:target = </G1/Rig/LLegIk_ctrl>
+            uniform token brain:targetKind = "ikGoal"
+            uniform double brain:smoothing = 0.1
+        }
+
+        # Robot: every hardware write passes Safety.
+        def BrainSafety "Safety"
+        {
+            uniform string brain:id = "g1.safety"
+            rel brain:guards = [
+                </G1/Brain/ArmTargets>,
+                </G1/Brain/LegTargets>,
+            ]
+            uniform double brain:maxVelocity = 1.2
+            rel brain:limits = </G1/Rig>
+            uniform double brain:watchdog = 0.05
+            bool brain:estop = false
+            uniform token brain:onTrip = "damp"
+        }
+
+        def BrainHardwareBridge "Ros2"
+        {
+            uniform string brain:id = "g1.bridge.ros2"
+            uniform token brain:bridgeKind = "ros2_control"
+            rel brain:safety = </G1/Brain/Safety>
+            rel brain:joints = [
+                </G1/Rig/LHip_jnt>,
+                </G1/Rig/LKnee_jnt>,
+            ]
+            uniform token[] brain:hardwareJoints = ["left_hip_pitch_joint", "left_knee_joint"]
+            uniform double brain:rate = 1000
+        }
+    }
+}

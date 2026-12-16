@@ -1,0 +1,915 @@
+#usda 1.0
+(
+    """
+    usdBrain schema domain: the brain layer of usdRig.
+
+    Twenty concrete typed prims authored under one BrainRoot (BrainInteractionPoint
+    alone sits on world prims), the multiple-apply BrainInputBindingAPI, the
+    single-apply BrainRigAPI and four single-apply engine hint APIs. The library
+    is codeless: OpenUSD needs only resources/plugInfo.json and
+    resources/generatedSchema.usda, both generated from this file by generate.sh.
+
+    Conventions of this file
+    ------------------------
+    * Every property lives in the "brain:" namespace. Animatable attributes
+      (enabled, active, weight, value, rate, estop) are varying; everything
+      else is uniform.
+    * A Default of "none" in the design spec means "no fallback": the property
+      is declared without a value. The one exception is brain:manip:commit,
+      whose fallback is the token "none".
+    * Dynamically named or dynamically typed properties cannot be schema
+      properties and are documented conventions instead, checked by
+      python/usdBrainValidate.py:
+        - BrainBlackboard     slot:<name>     (see BrainBlackboard)
+        - BrainLogicNode      inputs:<name>, outputs:<name>  (see BrainLogicNode)
+        - BrainIntentChannel  brain:default   (see BrainIntentChannel)
+    * USD relationships are always lists. customData on each relationship
+      records what the design spec says about it, for the validator and the
+      generated reference (usdGenSchema strips it from generatedSchema.usda,
+      so both read this file from the plugin's resources):
+        - bool brainMultiple     the spec's "rel[]": several targets allowed.
+                                 Without it the relationship takes at most one.
+        - bool brainRequired     the brain is invalid without a target.
+        - token[] brainTargets   what a target may be:
+            slot          a slot:<name> attribute of a BrainBlackboard
+            nodeOutput    an outputs:<name> attribute of a BrainLogicNode
+            Brain<Type>   a prim of that brain type
+            rigPrim       a prim outside every BrainRoot (a usdRig prim)
+            rigProperty   a property of a prim outside every BrainRoot
+            xformable     any UsdGeomXformable prim
+        - token[] brainValueTypes  for slot and nodeOutput targets, the value
+                                 types the target attribute may have.
+      Targets of the brain kinds must lie under the same BrainRoot as the
+      prim that names them; brain:upstream and BrainRigAPI's brain:brain are
+      the two that cross to another BrainRoot.
+    * customData token[] brainLivesUnder on a class is the "Lives under"
+      column of the spec's inventory: the type of the nearest typed ancestor,
+      Scope prims (used only for grouping) skipped.
+    """
+    subLayers = [
+        @usd/schema.usda@
+    ]
+)
+
+over "GLOBAL" (
+    customData = {
+        string libraryName = "usdBrain"
+        string libraryPath = "usdBrain"
+        string libraryPrefix = "Brain"
+        bool skipCodeGeneration = true
+    }
+)
+{
+}
+
+################################################################
+# Common base
+################################################################
+
+class "BrainPrim" (
+    inherits = </Typed>
+    customData = {
+        string className = "Prim"
+    }
+    doc = """Abstract base of the twenty brain prims. It carries the one property every brain prim has, brain:id."""
+)
+{
+    uniform string brain:id (
+        doc = """Stable id. Set once when the prim is made and kept through renames; a phase 2 re-export matches engine assets by it and updates them in place instead of making duplicates. Unique among the prims of one BrainRoot. Prim names stay debug labels."""
+    )
+}
+
+################################################################
+# Root
+################################################################
+
+class BrainRoot "BrainRoot" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "Root"
+    }
+    doc = """Root of one brain: tick rate, seed, format version and the link to the rig. Lives on the character prim, beside the RigExecRoot it drives and never inside it. Every other brain prim except BrainInteractionPoint lives under it. A second BrainRoot beside the first can act as a USD-authored AI mind (see BrainIntentSource brain:upstream)."""
+)
+{
+    uniform double brain:tickRate = 60 (
+        doc = """Hz. Fixed. 30 to 60 for characters."""
+    )
+    uniform double brain:innerRate = 0 (
+        doc = """Hz of the robot joint loop; 0 means none."""
+    )
+    uniform int brain:seed = 0 (
+        doc = """Seeds every random LogicNode."""
+    )
+    uniform int brain:formatVersion = 1 (
+        doc = """Authored format version. Bumped with an upgrader, like .rigexec."""
+    )
+    rel brain:rig (
+        customData = {
+            token[] brainTargets = ["rigPrim"]
+        }
+        doc = """Exactly one RigExecRoot. Only a mind that neither drives nor reads a rig leaves it empty."""
+    )
+    rel brain:entry (
+        customData = {
+            token[] brainTargets = ["BrainStateMachine"]
+        }
+        doc = """Top-level StateMachine."""
+    )
+    uniform double brain:manip:releaseBlend = 0.2 (
+        doc = """Direct manipulation: seconds back to the brain's value after a held drag is released; 0 snaps."""
+    )
+    uniform token brain:manip:commit = "none" (
+        allowedTokens = ["none", "animation", "default", "layer"]
+        doc = """Direct manipulation: what is kept on release. none drives live only and the brain takes back over; animation and default use the viewport tools' Write: Animation and Write: Default commits; layer keys the pose into the RigExecAnimLayer named by brain:manip:layer."""
+    )
+    rel brain:manip:layer (
+        customData = {
+            token[] brainTargets = ["rigPrim"]
+        }
+        doc = """The RigExecAnimLayer for layer commits."""
+    )
+    rel brain:manip:heldSlot (
+        customData = {
+            token[] brainTargets = ["slot"]
+            token[] brainValueTypes = ["bool"]
+        }
+        doc = """Bool slot for the held flag, which the host writes once per tick."""
+    )
+}
+
+################################################################
+# Inputs
+################################################################
+
+class BrainIntentSource "BrainIntentSource" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "IntentSource"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """Declares a source allowed to write channels (player, AI, timeline, network replay) and its priority. A source only says who may write and how writers rank; it does not point at an input map."""
+)
+{
+    uniform token brain:sourceKind = "player" (
+        allowedTokens = ["player", "ai", "timeline", "network", "script"]
+        doc = """Who writes through this source."""
+    )
+    uniform int brain:priority = 0 (
+        doc = """Higher wins in arbitration."""
+    )
+    uniform token brain:arbitration = "override" (
+        allowedTokens = ["override", "blend", "max"]
+        doc = """How this source combines with lower-priority sources writing the same channel."""
+    )
+    bool brain:enabled = true (
+        doc = """Animatable. A disabled source's writes are ignored."""
+    )
+    rel brain:upstream (
+        customData = {
+            token[] brainTargets = ["BrainRoot"]
+        }
+        doc = """Another BrainRoot whose out channels of the same name feed this source (a USD-authored AI mind). The mind ticks before this brain in the same tick; a cycle of upstream links is refused."""
+    )
+}
+
+class BrainIntentChannel "BrainIntentChannel" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "IntentChannel"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """One typed intent (name, type, range) and its slot; together the channels are the brain's whole input contract. The prim name is the channel name.
+
+    Convention, not a schema property: brain:default, the value when no source writes, is a uniform attribute whose type follows brain:valueType (bool, float, float2, float3 or quatf); unauthored it is zero (identity for quatf). An event channel takes no brain:default. The slot a channel fills has the channel's value type; an event channel fills a bool slot."""
+)
+{
+    uniform token brain:semantic = "custom" (
+        allowedTokens = ["move", "look", "action", "custom"]
+        doc = """What the intent means, for hosts that map their own input onto channels."""
+    )
+    uniform token brain:valueType = "float" (
+        allowedTokens = ["bool", "float", "float2", "float3", "quatf", "event"]
+        doc = """Value type of the channel, of brain:default and of its slot."""
+    )
+    uniform token brain:direction = "in" (
+        allowedTokens = ["in", "out"]
+        doc = """in channels are written by sources. An out channel publishes its slot at the end of each tick for a downstream brain or the engine to read."""
+    )
+    uniform float2 brain:range (
+        doc = """(min, max). Unset means unbounded; writes are clamped to it, per component."""
+    )
+    rel brain:slot (
+        customData = {
+            token[] brainTargets = ["slot"]
+        }
+        doc = """Blackboard slot it fills (in) or publishes (out)."""
+    )
+}
+
+################################################################
+# Input profile (optional, never compiled)
+################################################################
+
+class BrainInputMap "BrainInputMap" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "InputMap"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """Device controls to channels, through the multiple-apply BrainInputBindingAPI: one applied instance per binding. Part of the optional input profile, authored in its own layer over the brain; the compiler skips it."""
+)
+{
+}
+
+class "BrainInputBindingAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "InputBindingAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "brain:binding"
+        token[] apiSchemaCanOnlyApplyTo = ["BrainInputMap"]
+    }
+    doc = """One device binding of a BrainInputMap. Applied once per binding; instance <n> owns brain:binding:<n>:device and the properties beside it."""
+)
+{
+    uniform token device (
+        doc = """Device control id, for example gamepad:leftStick."""
+    )
+    uniform token trigger = "value" (
+        allowedTokens = ["value", "pressed", "released", "held", "tap"]
+        doc = """When the binding writes its channel."""
+    )
+    uniform float deadzone = 0.15 (
+        doc = """Radial for 2D, absolute for 1D."""
+    )
+    uniform float holdTime = 0.3 (
+        doc = """Seconds, for held."""
+    )
+    uniform float tapTime = 0.2 (
+        doc = """Seconds, for tap."""
+    )
+    uniform token[] modifiers = [] (
+        allowedTokens = ["negate", "swizzleYX", "scale", "normalize"]
+        doc = """Applied to the device value in order, before it is written."""
+    )
+    rel channel (
+        customData = {
+            token[] brainTargets = ["BrainIntentChannel"]
+        }
+        doc = """Target IntentChannel."""
+    )
+    rel context (
+        customData = {
+            token[] brainTargets = ["BrainInputContext"]
+        }
+        doc = """Active only in this InputContext; empty means always active."""
+    )
+}
+
+class BrainInputContext "BrainInputContext" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "InputContext"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """A mapping set that can be active (on foot, driving, menu). Part of the optional input profile; the compiler skips it."""
+)
+{
+    uniform int brain:priority = 0 (
+        doc = """Higher contexts are checked first."""
+    )
+    uniform bool brain:consumes = true (
+        doc = """Blocks lower contexts on the same device control."""
+    )
+    bool brain:active = false (
+        doc = """Animatable. Initial value; logic can switch it."""
+    )
+    rel brain:activeWhen (
+        customData = {
+            token[] brainTargets = ["BrainIntentChannel"]
+        }
+        doc = """A bool out IntentChannel the brain publishes; the context follows it, so the profile never reads brain internals."""
+    )
+}
+
+################################################################
+# Logic
+################################################################
+
+class BrainStateMachine "BrainStateMachine" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "StateMachine"
+        token[] brainLivesUnder = ["BrainRoot", "BrainState"]
+    }
+    doc = """States, an initial state and a transition budget. Its BrainState children are found by type."""
+)
+{
+    rel brain:initial (
+        customData = {
+            bool brainRequired = true
+            token[] brainTargets = ["BrainState"]
+        }
+        doc = """Must be a child State."""
+    )
+    uniform int brain:maxTransitionsPerTick = 1 (
+        doc = """Caps chained transitions for determinism."""
+    )
+}
+
+class BrainState "BrainState" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "State"
+        token[] brainLivesUnder = ["BrainStateMachine"]
+    }
+    doc = """Enter, update and exit outputs; may nest a StateMachine. Its BrainTransition children leave it."""
+)
+{
+    rel brain:onEnter (
+        customData = {
+            bool brainMultiple = true
+            token[] brainTargets = ["BrainRigBinding", "BrainLayerDrive", "BrainLocomotion", "BrainEvent"]
+        }
+        doc = """Output prims active in the enter phase."""
+    )
+    rel brain:onUpdate (
+        customData = {
+            bool brainMultiple = true
+            token[] brainTargets = ["BrainRigBinding", "BrainLayerDrive", "BrainLocomotion", "BrainEvent"]
+        }
+        doc = """Output prims active in the update phase."""
+    )
+    rel brain:onExit (
+        customData = {
+            bool brainMultiple = true
+            token[] brainTargets = ["BrainRigBinding", "BrainLayerDrive", "BrainLocomotion", "BrainEvent"]
+        }
+        doc = """Output prims active in the exit phase."""
+    )
+    uniform double brain:minDuration = 0 (
+        doc = """Seconds before any transition may leave."""
+    )
+    uniform bool brain:resetOnEnter = true (
+        doc = """Resets a nested StateMachine to its initial state."""
+    )
+}
+
+class BrainTransition "BrainTransition" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "Transition"
+        token[] brainLivesUnder = ["BrainState"]
+    }
+    doc = """Guard, priority and blend of one transition. The parent State is the source."""
+)
+{
+    rel brain:to (
+        customData = {
+            bool brainRequired = true
+            token[] brainTargets = ["BrainState"]
+        }
+        doc = """Target State, in the same StateMachine; the parent State is the source."""
+    )
+    uniform bool brain:fromAny = false (
+        doc = """When true, checked from every sibling State."""
+    )
+    rel brain:guard (
+        customData = {
+            token[] brainTargets = ["slot", "nodeOutput"]
+            token[] brainValueTypes = ["bool"]
+        }
+        doc = """A bool slot or LogicNode output; empty means always."""
+    )
+    uniform int brain:priority = 0 (
+        doc = """Higher first; ties break by authored order."""
+    )
+    uniform double brain:blendTime = 0.2 (
+        doc = """Seconds of output cross-fade."""
+    )
+    uniform token brain:blendCurve = "smoothstep" (
+        allowedTokens = ["linear", "smoothstep", "easeIn", "easeOut"]
+        doc = """Shape of the cross-fade."""
+    )
+    uniform bool brain:interruptible = true (
+        doc = """Can another transition cut the blend."""
+    )
+    uniform token brain:blendMode = "crossfade" (
+        allowedTokens = ["crossfade", "inertialize"]
+        doc = """crossfade drives the outgoing and incoming outputs over brain:blendTime. With inertialize the switch is instant and a RigExecInertialize op hides the pose jump."""
+    )
+}
+
+class BrainLogicNode "BrainLogicNode" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "LogicNode"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """One registered op: math, compare, boolean, timer, seeded random.
+
+    Convention, not schema properties: the op's parameters are inputs:<name> and outputs:<name> attributes, typed and defaulted by the op (bool, int, float, float2, float3 or quatf). An input is either a value or a connection, inputs:x.connect, to one Blackboard slot or one other node's output under the same BrainRoot. Outputs are declared without a value."""
+)
+{
+    uniform token brain:op (
+        doc = """Registered op id and the only token resolved through the brain op registry."""
+    )
+    uniform int brain:opVersion = 1 (
+        doc = """Per-op version, upgraded by the format upgrader."""
+    )
+}
+
+################################################################
+# Memory
+################################################################
+
+class BrainBlackboard "BrainBlackboard" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "Blackboard"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """Typed slot: attributes; per-character shared memory.
+
+    Convention, not schema properties: one slot per attribute named slot:<name>, nested names with ":" (slot:footL:contact). The supported types are bool, int, float, float2, float3 and quatf; the authored value is the slot's initial value. An event is held in a bool slot.
+
+    A slot the brain's own logic writes carries a connection to the writer, slot:x.connect, naming a LogicNode output or another slot of the same type under the same BrainRoot; the write lands at the end of the tick. In channels, TapBindings, Sensors and the held flag write the slots their relationships name.
+
+    Two writers to one slot in a tick is a compile error unless the slot declares a merge rule, authored as attribute metadata on the slot: customData = { token merge = "max" }, one of max, or, sum. (A slot:<name>:merge sibling would collide with nested slot names.)"""
+)
+{
+    uniform token brain:scope = "character" (
+        allowedTokens = ["character"]
+        doc = """character now; squad and world are open questions."""
+    )
+}
+
+class BrainTapBinding "BrainTapBinding" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "TapBinding"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """One rigExec tap into one slot. The value read after one rig evaluation becomes the slot's value on the next tick."""
+)
+{
+    rel brain:tap (
+        customData = {
+            token[] brainTargets = ["rigProperty"]
+        }
+        doc = """An op output property on a rigExec prim."""
+    )
+    rel brain:slot (
+        customData = {
+            token[] brainTargets = ["slot"]
+        }
+        doc = """Blackboard slot it fills."""
+    )
+    uniform token brain:reduce = "latest" (
+        allowedTokens = ["latest", "any", "all", "min", "max"]
+        doc = """How an array tap becomes one slot value."""
+    )
+    uniform float brain:confidence = 1 (
+        doc = """Stamped on the slot."""
+    )
+}
+
+class BrainSensor "BrainSensor" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "Sensor"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """Sight, hearing and nav query results into slots (NPC only). The host answers the query; the answer lands in the slot for the next tick."""
+)
+{
+    uniform token brain:sensorKind = "sight" (
+        allowedTokens = ["sight", "hearing", "navQuery", "raycast", "proximity"]
+        doc = """The query the host answers."""
+    )
+    uniform double brain:range = 15 (
+        doc = """Meters."""
+    )
+    uniform double brain:fov = 110 (
+        doc = """Degrees, sight only."""
+    )
+    uniform double brain:rate = 10 (
+        doc = """Hz, at most tickRate."""
+    )
+    rel brain:origin (
+        customData = {
+            token[] brainTargets = ["rigPrim"]
+        }
+        doc = """A RigExecJoint or RigExecControl."""
+    )
+    uniform token[] brain:filterTags = [] (
+        doc = """Host-side tags the query matches; also matched against BrainInteractionPoint brain:tags."""
+    )
+    rel brain:resultSlot (
+        customData = {
+            token[] brainTargets = ["slot"]
+        }
+        doc = """Slot that receives result and confidence."""
+    )
+}
+
+class BrainGoal "BrainGoal" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "Goal"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """Utility score that picks a top-level state (NPC only)."""
+)
+{
+    rel brain:score (
+        customData = {
+            token[] brainTargets = ["slot", "nodeOutput"]
+            token[] brainValueTypes = ["float"]
+        }
+        doc = """A float slot or LogicNode output."""
+    )
+    uniform double brain:weight = 1 (
+        doc = """Multiplies the score."""
+    )
+    uniform double brain:commitTime = 1 (
+        doc = """Seconds of hysteresis before a switch."""
+    )
+    rel brain:enter (
+        customData = {
+            token[] brainTargets = ["BrainState"]
+        }
+        doc = """The State entered when this goal wins."""
+    )
+}
+
+################################################################
+# Output
+################################################################
+
+class BrainRigBinding "BrainRigBinding" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "RigBinding"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """Slot to a control, IK goal or mover input. Several bindings on one target blend by brain:weight, normalised."""
+)
+{
+    rel brain:source (
+        customData = {
+            token[] brainTargets = ["slot", "nodeOutput"]
+        }
+        doc = """Slot or LogicNode output."""
+    )
+    rel brain:target (
+        customData = {
+            token[] brainTargets = ["rigPrim", "rigProperty"]
+        }
+        doc = """RigExecControl, IK effector control, or a mover input property."""
+    )
+    uniform token brain:targetKind = "control" (
+        allowedTokens = ["control", "ikGoal", "moverInput", "hostInput"]
+        doc = """What brain:target is, and so how it is written."""
+    )
+    uniform token brain:space = "character" (
+        allowedTokens = ["world", "character", "parent"]
+        doc = """Space of the source value. character is the default, so a brain authored on one character works on another of a different scale."""
+    )
+    double brain:weight = 1 (
+        doc = """Animatable. May instead connect to a float slot or LogicNode output."""
+    )
+    uniform double brain:smoothing = 0 (
+        doc = """Seconds of critically damped smoothing."""
+    )
+    uniform bool brain:holdOnExit = false (
+        doc = """Keep the last value when its State exits."""
+    )
+}
+
+class BrainLayerDrive "BrainLayerDrive" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "LayerDrive"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """Slot to a RigExecAnimLayer influence, with optional clip playback and sync."""
+)
+{
+    rel brain:layer (
+        customData = {
+            token[] brainTargets = ["rigPrim"]
+        }
+        doc = """A RigExecAnimLayer."""
+    )
+    rel brain:source (
+        customData = {
+            token[] brainTargets = ["slot"]
+            token[] brainValueTypes = ["float"]
+        }
+        doc = """Float slot; empty uses brain:value."""
+    )
+    double brain:value = 1 (
+        doc = """Animatable. Constant weight when there is no source."""
+    )
+    uniform double brain:fadeTime = 0.15 (
+        doc = """Seconds."""
+    )
+    uniform double2 brain:range = (0, 1) (
+        doc = """Clamp before writing rigExec:influence."""
+    )
+    rel brain:clip (
+        customData = {
+            token[] brainTargets = ["rigPrim"]
+        }
+        doc = """A RigExecClipPlayer or RigExecBlendSpace; the brain writes its time and weight."""
+    )
+    double brain:rate = 1 (
+        doc = """Playback rate; can connect to a slot."""
+    )
+    rel brain:param (
+        customData = {
+            token[] brainTargets = ["slot"]
+            token[] brainValueTypes = ["float", "float2"]
+        }
+        doc = """Slot written to a blend space's parameter."""
+    )
+    uniform token brain:loop = "loop" (
+        allowedTokens = ["loop", "once", "pingPong"]
+        doc = """Loop mode of the clip."""
+    )
+    uniform token brain:syncGroup (
+        doc = """Clips in one group share a normalised phase."""
+    )
+    uniform token brain:syncRole = "auto" (
+        allowedTokens = ["auto", "leader", "follower"]
+        doc = """auto follows the heaviest weight."""
+    )
+}
+
+class BrainLocomotion "BrainLocomotion" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "Locomotion"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """Root motion, capsule, procedural or learned movement: how a move intent becomes movement."""
+)
+{
+    uniform token brain:mode = "capsule" (
+        allowedTokens = ["rootMotion", "capsule", "procedural", "learned"]
+        doc = """capsule sets capsule velocity in the host; rootMotion lets animation drive the root; procedural and learned gaits run as rigExec ops."""
+    )
+    rel brain:move (
+        customData = {
+            token[] brainTargets = ["slot"]
+            token[] brainValueTypes = ["float2", "float3"]
+        }
+        doc = """Float2 or float3 move slot."""
+    )
+    rel brain:root (
+        customData = {
+            token[] brainTargets = ["rigPrim"]
+        }
+        doc = """Root RigExecControl."""
+    )
+    uniform double brain:maxSpeed = 5 (
+        doc = """m/s."""
+    )
+    uniform double brain:maxAccel = 10 (
+        doc = """m/s²."""
+    )
+    uniform double brain:turnRate = 540 (
+        doc = """Degrees per second."""
+    )
+    rel brain:gaitOp (
+        customData = {
+            token[] brainTargets = ["rigPrim"]
+        }
+        doc = """A rigExec op prim for procedural or learned gaits."""
+    )
+    uniform bool brain:deterministic = true (
+        doc = """False marks a learned gait outside the replay contract."""
+    )
+}
+
+class BrainEvent "BrainEvent" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "Event"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """Footstep, hit window and similar events out to the game."""
+)
+{
+    uniform token brain:label (
+        doc = """Debug label; engines get the compiled event index."""
+    )
+    rel brain:trigger (
+        customData = {
+            token[] brainTargets = ["slot", "nodeOutput"]
+            token[] brainValueTypes = ["bool"]
+        }
+        doc = """Bool slot or LogicNode output."""
+    )
+    uniform token brain:edge = "rising" (
+        allowedTokens = ["rising", "falling", "level"]
+        doc = """Which change of the trigger fires the event."""
+    )
+    uniform double brain:window = 0 (
+        doc = """Seconds the event stays open, for hit windows."""
+    )
+    rel brain:payload (
+        customData = {
+            bool brainMultiple = true
+            token[] brainTargets = ["slot"]
+        }
+        doc = """Slots copied into the event."""
+    )
+}
+
+class BrainSafety "BrainSafety" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "Safety"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """Limits, e-stop and watchdog between bindings and hardware (robots). Runs on every inner tick; nothing bypasses it."""
+)
+{
+    rel brain:guards (
+        customData = {
+            bool brainMultiple = true
+            token[] brainTargets = ["BrainRigBinding"]
+        }
+        doc = """RigBindings it sits behind."""
+    )
+    uniform double brain:maxVelocity = 1.5 (
+        doc = """rad/s per joint."""
+    )
+    uniform double brain:maxTorque = 0 (
+        doc = """N·m; 0 means not checked."""
+    )
+    rel brain:limits (
+        customData = {
+            token[] brainTargets = ["rigPrim", "rigProperty"]
+        }
+        doc = """Joint-limit source, for example RigExecJoint limits."""
+    )
+    uniform double brain:watchdog = 0.1 (
+        doc = """Seconds without a tick before tripping."""
+    )
+    bool brain:estop = false (
+        doc = """Animatable. Host or hardware can set it; latches."""
+    )
+    uniform token brain:onTrip = "holdPose" (
+        allowedTokens = ["holdPose", "damp", "zeroTorque"]
+        doc = """What the hardware does once Safety trips."""
+    )
+}
+
+################################################################
+# External
+################################################################
+
+class BrainHardwareBridge "BrainHardwareBridge" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "HardwareBridge"
+        token[] brainLivesUnder = ["BrainRoot"]
+    }
+    doc = """Optional robot output, for example ros2_control. Every hardware write passes the Safety it names."""
+)
+{
+    uniform token brain:bridgeKind = "ros2_control" (
+        allowedTokens = ["ros2_control", "custom"]
+        doc = """The hardware interface behind the bridge."""
+    )
+    rel brain:safety (
+        customData = {
+            bool brainRequired = true
+            token[] brainTargets = ["BrainSafety"]
+        }
+        doc = """Required; compile fails without it."""
+    )
+    rel brain:joints (
+        customData = {
+            bool brainMultiple = true
+            token[] brainTargets = ["rigPrim"]
+        }
+        doc = """RigExecJoint prims in hardware order."""
+    )
+    uniform token[] brain:hardwareJoints = [] (
+        doc = """Hardware interface ids, same order as brain:joints."""
+    )
+    uniform double brain:rate = 1000 (
+        doc = """Hz of the inner loop."""
+    )
+}
+
+class BrainInteractionPoint "BrainInteractionPoint" (
+    inherits = </BrainPrim>
+    customData = {
+        string className = "InteractionPoint"
+    }
+    doc = """A place an NPC can use: sit, open, grab. Sits on any world prim, outside every brain. It is not Xformable itself; brain:approach names the transform an NPC aligns to."""
+)
+{
+    uniform token brain:interaction (
+        allowedTokens = ["sit", "open", "grab", "lean", "custom"]
+        doc = """What an NPC does here."""
+    )
+    rel brain:approach (
+        customData = {
+            token[] brainTargets = ["xformable"]
+        }
+        doc = """Xformable the NPC aligns to."""
+    )
+    uniform double brain:radius = 0.5 (
+        doc = """Meters."""
+    )
+    uniform int brain:capacity = 1 (
+        doc = """NPCs at once."""
+    )
+    uniform token[] brain:tags = [] (
+        doc = """Matched by Sensor filters."""
+    )
+}
+
+################################################################
+# Applied API schemas
+################################################################
+
+class "BrainRigAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "RigAPI"
+        token apiSchemaType = "singleApply"
+        token[] apiSchemaCanOnlyApplyTo = ["RigExecRoot"]
+    }
+    doc = """Optional. Applied to a RigExecRoot so tools can find the rig's brain. Applying it needs no usdRig change."""
+)
+{
+    rel brain:brain (
+        customData = {
+            token[] brainTargets = ["BrainRoot"]
+        }
+        doc = """The BrainRoot that drives this rig."""
+    )
+}
+
+class "BrainUnrealAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "UnrealAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """Unreal hints for the phase 2 translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Only the asset path is defined; the rest of the brain:unreal: namespace (gameplay tags and the like) is reserved for phase 2."""
+)
+{
+    uniform asset brain:unreal:assetPath (
+        doc = """The asset the translator writes this prim to."""
+    )
+}
+
+class "BrainUnityAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "UnityAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """Unity hints for the phase 2 translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Only the asset path is defined; the rest of the brain:unity: namespace (avatar masks and the like) is reserved for phase 2."""
+)
+{
+    uniform asset brain:unity:assetPath (
+        doc = """The asset the translator writes this prim to."""
+    )
+}
+
+class "BrainGodotAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "GodotAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """Godot hints for the phase 2 translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Only the asset path is defined; the rest of the brain:godot: namespace is reserved for phase 2."""
+)
+{
+    uniform asset brain:godot:assetPath (
+        doc = """The resource the translator writes this prim to."""
+    )
+}
+
+class "BrainOmniAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "OmniAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """Omniverse hints for the phase 2 Action Graph and Animation Graph translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Only the asset path is defined; the rest of the brain:omni: namespace is reserved for phase 2."""
+)
+{
+    uniform asset brain:omni:assetPath (
+        doc = """The layer the translator writes this prim to."""
+    )
+}

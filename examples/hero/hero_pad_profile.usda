@@ -1,0 +1,38 @@
+#usda 1.0
+(
+    """
+    hero_pad_profile.usda: an input profile, never compiled into the .brainexec.
+
+    A layer of overs, meant to be sublayered over hero_brain.usda (see
+    hero_dcc.usda). The DCC sublayers it; engines leave it out and map their
+    own input onto the Move and Jump channels.
+    """
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+over "Hero"
+{
+    over "Brain"
+    {
+        def BrainInputContext "OnFoot"
+        {
+            uniform string brain:id = "hero.input.onFoot"
+            bool brain:active = true
+        }
+
+        def BrainInputMap "PadMap" (
+            prepend apiSchemas = ["BrainInputBindingAPI:stick", "BrainInputBindingAPI:jump"]
+        )
+        {
+            uniform string brain:id = "hero.input.padMap"
+            uniform token brain:binding:stick:device = "gamepad:leftStick"
+            uniform float brain:binding:stick:deadzone = 0.15
+            rel brain:binding:stick:channel = </Hero/Brain/Move>
+            uniform token brain:binding:jump:device = "gamepad:south"
+            uniform token brain:binding:jump:trigger = "pressed"
+            rel brain:binding:jump:channel = </Hero/Brain/Jump>
+            rel brain:binding:jump:context = </Hero/Brain/OnFoot>
+        }
+    }
+}
