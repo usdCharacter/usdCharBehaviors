@@ -60,7 +60,11 @@ enum class JointMode : uint8_t {
     /// Go to `position` at `velocity`, with `effort` as feed-forward.
     Position = 0,
     /// Stay at `position`: before the first target, and after a trip with
-    /// OnTrip::HoldPose (the last command before the trip).
+    /// OnTrip::HoldPose (the last command before the trip). A loop that
+    /// tripped before any Step measured a finite position for every joint
+    /// has no position to hold and writes NaN ("no position"): a drive
+    /// must treat a NaN position as no command, the ros2_control
+    /// convention, and never as a set point.
     Hold = 1,
     /// After a trip with OnTrip::Damp: zero velocity with the drive's
     /// damping; `position` is where the joint was last known to be.
@@ -162,8 +166,10 @@ public:
                     const JointCommands &commands, size_t count);
 
     /// Any thread. Requests (true) or withdraws (false) the e-stop. A
-    /// request trips the loop at its next Step and the trip stays latched
-    /// after the request is withdrawn: only Reset ends it.
+    /// request trips the loop at its next Step, even when it is withdrawn
+    /// before that Step runs (a request is never lost to a withdrawal),
+    /// and the trip stays latched after the request is withdrawn: only
+    /// Reset ends it, and Reset refuses while a request is pending.
     void SetEStop(bool requested);
     bool IsEStopRequested() const;
 

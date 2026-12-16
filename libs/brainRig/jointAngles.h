@@ -53,7 +53,10 @@ namespace brain {
 ///    its swing-twist split), so a rotation component about another axis
 ///    is ignored, not reported.
 ///  - Translation is not looked at: a prismatic joint reads as 0.
-/// A degenerate input (a zero axis, a matrix with a zero row) gives 0.
+/// A degenerate input (a zero axis, a matrix with a zero row or a
+/// non-finite entry) gives NaN, never 0: Read and ReadMatrices then fail,
+/// so the host publishes no target and the JointLoop's watchdog, not a
+/// drive to angle 0, deals with a rig that stopped posing the joint.
 double HingeAngle(const double joint[16], const double *parent,
                   const double jointRest[16], const double *parentRest,
                   const float axis[3]);

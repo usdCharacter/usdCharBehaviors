@@ -136,6 +136,13 @@ target_link_libraries(brainE2ERandomTest PRIVATE
 add_test(NAME brainE2ERandom COMMAND brainE2ERandomTest)
 brain_e2e_uses_brain_c(brainE2ERandom)
 
+# Snapshot completeness for format 2: restored into a fresh brain, the
+# blend brain goes on exactly as the straight run.
+brain_e2e_executable(brainE2ESnapshotBlendTest brainE2ESnapshotBlend.cpp)
+target_link_libraries(brainE2ESnapshotBlendTest PRIVATE
+    brainCompile brainRuntime brainBinary brainOps)
+add_test(NAME brainE2ESnapshotBlend COMMAND brainE2ESnapshotBlendTest)
+
 # d. The C API from C99. The driver loads the example's .brainexec and the
 # blend brain's, which a fixture test writes into the build tree first.
 brain_e2e_executable(brainE2EWriteExample brainE2EWriteExample.cpp)

@@ -73,7 +73,9 @@ In this order:
    that does not match, missing command arrays, a measurement that is not
    finite, or no measured positions on the very first step: trip
    `BadInput`.
-2. **E-stop.** If a stop is requested: trip `EStop`.
+2. **E-stop.** If a stop is requested, or was requested since the last
+   step and withdrawn before it (a request is never lost to a quick
+   withdrawal): trip `EStop`.
 3. **Torque.** With `maxTorque` above 0 and measured efforts given: any
    `|effort| > maxTorque` trips `Torque`. `maxTorque` 0 means not checked.
 4. **Watchdog.** Once a first target has been taken, each step without a
@@ -89,8 +91,12 @@ In this order:
    `±maxTorque` when the cap is on.
 
 The invariants, which `brainRobotJointLoop` fuzzes with fixed seeds over
-wild targets, uneven steps, spikes, stops and resets:
+wild targets, uneven steps, spikes, stops and resets, and adversarially
+over `dt` NaN, infinite, negative, denormal or huge, targets up to the
+double range, non-finite and missing measurements, unlimited and
+zero-width limits, and extreme caps and tick rates:
 
+- a position and velocity command of a running loop is finite;
 - a position command of a running loop is inside the joint's limits;
 - two consecutive position commands differ by at most `maxVelocity × dt`;
 - a velocity command is at most `maxVelocity` in size;
@@ -113,6 +119,15 @@ it. While tripped, every step writes velocity 0, effort 0 and:
 | `damp` | `Damp` | the measured position when given, else the last command |
 | `zeroTorque` | `ZeroTorque` | the same |
 
+A loop that trips **before it ever knew the pose** (its first steps
+measured no finite position for every joint) has no last command and no
+measurement: it writes position NaN, meaning *no position*, in whichever
+mode. A drive must treat a NaN position as no command (the ros2_control
+convention for command interfaces), never as a set point. It never
+writes a made-up position such as 0, which a position-controlled drive
+would jump to. A first step whose positions are finite starts from them
+even when it trips on its velocities or efforts.
+
 `Damp` and `ZeroTorque` are *modes*: what a drive does with them (apply
 damping, cut current) is the hardware interface's. A hardware interface
 with position commands only cannot express them.
@@ -121,7 +136,7 @@ with position commands only cannot express them.
 
 - the loop is tripped;
 - no e-stop is requested (`SetEStop(false)` first: withdrawing the request
-  does not by itself end the trip);
+  does not by itself end the trip), and none was since the last step;
 - a target was **published after the trip**, so the brain is ticking, for
   every trip reason and not only the watchdog;
 - a finite measured position is given for every joint, and with the
@@ -208,9 +223,19 @@ the twist of `Q` about the axis, in (−π, π]. Assumed:
 - the joint is a hinge: a rotation about any other axis is ignored, not
   reported;
 - translation is not looked at, so a prismatic joint reads 0;
+- a degenerate pose (a joint scaled to nothing, a non-finite matrix, a
+  zero axis) has no angle: the read fails and nothing is published, so
+  the loop's watchdog deals with it. It is never read as angle 0;
 - the angle is within half a turn of rest. A joint that turns further
   wraps, which is wrong for a continuous joint: use an `OpOutput` or a
-  `RigInput` for those.
+  `RigInput` for those. **This is a hazard, not only a wrong reading.**
+  A joint whose rig pose oscillates across ±π gives targets that jump by
+  nearly 2π between brain ticks, and `JointLoop` does exactly what it is
+  told: it drives the joint the long way round, through its whole range
+  (from one limit to the other when it has limits), at `maxVelocity`.
+  Nothing in the loop detects the wrap. A `PoseMatrix` joint must have
+  its rest pose chosen so that its whole range of motion stays well
+  inside (−π, π] of it.
 
 The program records each `PoseMatrix` joint's path as well as its index,
 and `JointAngleReader::Create` refuses a rig whose joint at that index

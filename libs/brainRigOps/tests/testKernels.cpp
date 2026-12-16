@@ -6,6 +6,7 @@
 #include "rigOpsTestSupport.h"
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace brainRigOps;
@@ -414,6 +415,36 @@ TestInertialize()
 
 } // namespace
 
+/// Edges found in review: an infinite time wraps to 0 rather than NaN,
+/// and a blend too short for its coefficients makes no blend rather
+/// than a NaN output.
+void
+TestKernelEdges()
+{
+    const double inf = std::numeric_limits<double>::infinity();
+    CHECK(WrapTime(inf, 2, Loop::Loop) == 0);
+    CHECK(WrapTime(-inf, 2, Loop::PingPong) == 0);
+    CHECK(WrapTime(inf, 2, Loop::Once) == 0);
+    CHECK(WrapTime(1, inf, Loop::Loop) == 0);
+    {
+        InertialState s;
+        InertialStep(s, 0, 0.01);
+        InertialStep(s, 0, 0.01);
+        InertialStart(s, 1e-80, 1e-70, 0.01);
+        const double out = InertialStep(s, 2e-80, 0.01);
+        CHECK(std::isfinite(out));
+    }
+    {
+        // A tiny offset moving fast: the duration shrinks to -5 x0 / v0.
+        InertialState s;
+        InertialStep(s, 1e-300, 0.01);
+        InertialStep(s, 0, 0.01);
+        InertialStart(s, -1e-300, 0.5, 0.01);
+        for (int k = 0; k < 5; ++k)
+            CHECK(std::isfinite(InertialStep(s, double(k) * 1e-301, 0.01)));
+    }
+}
+
 int
 main()
 {
@@ -423,5 +454,6 @@ main()
     TestBlendWeights2D();
     TestAvarMask();
     TestInertialize();
+    TestKernelEdges();
     return rigOpsTest::Finish("brainRigOpsKernels");
 }

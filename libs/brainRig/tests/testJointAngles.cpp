@@ -196,17 +196,18 @@ TestHingeAngle()
         // A turn about x alone has no twist about z.
         CHECK(Near(HingeAngle(swing.m, nullptr, identity.m, nullptr, zAxis), 0, 1e-12));
     }
-    // Degenerate inputs give 0, not a NaN.
+    // Degenerate inputs give NaN, never 0 (a target a robot would be
+    // driven to): Read refuses them.
     {
         const float none[3] = {0, 0, 0};
-        CHECK(HingeAngle(quarter.m, nullptr, identity.m, nullptr, none) == 0);
+        CHECK(std::isnan(HingeAngle(quarter.m, nullptr, identity.m, nullptr, none)));
         M4 flat = quarter;
         flat.m[0] = flat.m[1] = flat.m[2] = 0;
-        CHECK(HingeAngle(flat.m, nullptr, identity.m, nullptr, zAxis) == 0);
-        CHECK(HingeAngle(quarter.m, nullptr, flat.m, nullptr, zAxis) == 0);
+        CHECK(std::isnan(HingeAngle(flat.m, nullptr, identity.m, nullptr, zAxis)));
+        CHECK(std::isnan(HingeAngle(quarter.m, nullptr, flat.m, nullptr, zAxis)));
         M4 nan = quarter;
         nan.m[5] = std::nan("");
-        CHECK(HingeAngle(nan.m, nullptr, identity.m, nullptr, zAxis) == 0);
+        CHECK(std::isnan(HingeAngle(nan.m, nullptr, identity.m, nullptr, zAxis)));
     }
 }
 
@@ -357,6 +358,25 @@ TestReader(const std::string &path)
     CHECK(!angles->Read(*reader, Lookup::Get, &lookup, keep, 4));
     CHECK(!angles->Read(*reader, Lookup::Get, &lookup, nullptr, 4));
     CHECK(keep[0] == 1 && keep[1] == 2 && keep[2] == 3 && keep[3] == 4);
+    // A joint the rig scaled to nothing (or posed as NaN) has no angle:
+    // ReadMatrices refuses it rather than giving the target 0.
+    {
+        lookup.has[3] = true;
+        const uint32_t index = program.bridges[0].joints[0].index;
+        const size_t jointCount = size_t(index) + 1 > 4 ? size_t(index) + 1 : 4;
+        std::vector<double> poses(16 * jointCount, 0.0), rests(16 * jointCount, 0.0);
+        for (size_t j = 0; j < jointCount; ++j)
+            for (int d = 0; d < 4; ++d)
+                poses[16 * j + 5 * d] = rests[16 * j + 5 * d] = 1;
+        CHECK(angles->ReadMatrices(*reader, poses.data(), rests.data(), jointCount,
+                                   Lookup::Get, &lookup, keep, 4));
+        for (int d = 0; d < 3; ++d)
+            poses[16 * index + 5 * d] = 0;
+        double untouched[4] = {1, 2, 3, 4};
+        CHECK(!angles->ReadMatrices(*reader, poses.data(), rests.data(), jointCount,
+                                    Lookup::Get, &lookup, untouched, 4));
+        CHECK(untouched[0] == 1 && untouched[3] == 4);
+    }
 
     // Create's refusals.
     CHECK(!JointAngleReader::Create(program, 1, *reader, &error));

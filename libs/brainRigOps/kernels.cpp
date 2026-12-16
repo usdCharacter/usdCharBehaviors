@@ -66,7 +66,7 @@ SampleCurve(const Curve &c, double time)
 double
 WrapTime(double time, double length, Loop loop)
 {
-    if (!(length > 0) || !(time == time))
+    if (!(length > 0) || !std::isfinite(time) || !std::isfinite(length))
         return 0;
     switch (loop) {
     case Loop::Once:
@@ -236,12 +236,21 @@ InertialStart(InertialState &s, double input, double duration, double dt)
     double a0 = (-8 * v0 * t1 - 20 * x0) / t2;
     if (a0 < 0)
         a0 = 0;
+    const double a = -(a0 * t2 + 6 * v0 * t1 + 12 * x0) / (2 * t5);
+    const double b = (3 * a0 * t2 + 16 * v0 * t1 + 30 * x0) / (2 * t4);
+    const double c = -(3 * a0 * t2 + 12 * v0 * t1 + 20 * x0) / (2 * t3);
+    // A blend so short that its powers underflow (t1 near 1e-62 s and
+    // under) has coefficients that are not finite, and an offset of
+    // 0 * inf = NaN at t = 0: there is no blend that short to make.
+    if (!(std::isfinite(a) && std::isfinite(b) && std::isfinite(c) &&
+          std::isfinite(a0) && t5 > 0))
+        return;
     s.x0 = sign * x0;
     s.v0 = sign * v0;
     s.a0 = sign * a0;
-    s.a = sign * -(a0 * t2 + 6 * v0 * t1 + 12 * x0) / (2 * t5);
-    s.b = sign * (3 * a0 * t2 + 16 * v0 * t1 + 30 * x0) / (2 * t4);
-    s.c = sign * -(3 * a0 * t2 + 12 * v0 * t1 + 20 * x0) / (2 * t3);
+    s.a = sign * a;
+    s.b = sign * b;
+    s.c = sign * c;
     s.duration = t1;
     s.t = 0;
     s.startInput = input;

@@ -953,7 +953,8 @@ and publishes them for the brain's tick
 ([the rig bridge](#the-rig-bridge-brain_rig_c)). `brain_joint_loop_step`
 returns `BRAIN_TRIP_NONE` while running. After a trip the commands are
 what the Safety's `onTrip` says, until `brain_joint_loop_reset` succeeds:
-the e-stop request withdrawn (`brain_joint_loop_set_estop(loop, 0)`), a
+the e-stop request withdrawn (`brain_joint_loop_set_estop(loop, 0)`) and
+stepped over (a request withdrawn before a step saw it still trips), a
 target published since the trip, and a finite measured position per
 joint. Publish from one thread and step from one thread; the two may
 differ, and neither call allocates, locks or blocks.
@@ -1142,7 +1143,7 @@ export, or that its C99 driver (`tests/brainE2ECApi.c`,
 | `brain_joint_loop_joint_count` | its joint count |
 | `brain_joint_loop_publish` | brain thread: the joint targets of one brain tick, radians; 0 and nothing published for a wrong count or a non-finite target |
 | `brain_joint_loop_step` | inner thread: one step of `dt` seconds through Safety; writes position, velocity, effort and `brain_joint_mode` per joint and returns the `brain_trip_reason` |
-| `brain_joint_loop_set_estop` | any thread: request or withdraw the e-stop; a request trips at the next step and the trip latches |
+| `brain_joint_loop_set_estop` | any thread: request or withdraw the e-stop; a request trips at the next step, even when withdrawn before it, and the trip latches |
 | `brain_joint_loop_reset` | inner thread: end a trip, when its preconditions hold; resumes from the measured positions |
 | `brain_joint_loop_trip` | any thread: the loop's `brain_trip_reason` |
 | `brain_api_has` | version 2: 1 when the library implements a function of either header, or a `brain_host` callback named `"brain_host.<member>"` |

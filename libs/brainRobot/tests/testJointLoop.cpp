@@ -410,6 +410,9 @@ TestEStop()
     loop->SetEStop(true);
     CHECK(!loop->Reset(At(start), 1));
     loop->SetEStop(false);
+    // The request is still pending for the next Step (TestEStopPulse).
+    CHECK(!loop->Reset(At(start), 1));
+    CHECK(loop->Step(dt, JointFeedback(), out.Commands(), 1) == TripReason::EStop);
     CHECK(loop->Reset(At(start), 1));
     CHECK(loop->Step(dt, JointFeedback(), out.Commands(), 1) == TripReason::None);
     CHECK(out.mode[0] == JointMode::Position);
@@ -710,6 +713,292 @@ TestFuzz()
     CHECK(positionSteps > 100000 && trips > 100 && resets > 50);
 }
 
+/// An e-stop requested and withdrawn between two Steps still trips: the
+/// request is never lost to the withdrawal. Reset refuses while such a
+/// request has not been stepped over.
+void
+TestEStopPulse()
+{
+    auto loop = MakeLoop(RobotProgram(1));
+    Out out(1);
+    double measured = 0.1;
+    JointFeedback f;
+    f.position = &measured;
+    const double target = 0.2;
+    CHECK(loop->PublishTargets(1, &target, 1));
+    CHECK(loop->Step(0.001, f, out.Commands(), 1) == TripReason::None);
+    loop->SetEStop(true);
+    loop->SetEStop(false);
+    CHECK(loop->Step(0.001, f, out.Commands(), 1) == TripReason::EStop);
+    // Tripped by something else, a pulse arrives: Reset waits for a Step.
+    CHECK(loop->PublishTargets(2, &target, 1));
+    CHECK(loop->Reset(f, 1));
+    CHECK(loop->Step(0.001, f, out.Commands(), 1) == TripReason::None);
+    loop->SetEStop(true);
+    loop->SetEStop(false);
+    CHECK(loop->PublishTargets(3, &target, 1));
+    CHECK(!loop->Reset(f, 1));
+    CHECK(loop->Step(0.001, f, out.Commands(), 1) == TripReason::EStop);
+    CHECK(loop->PublishTargets(4, &target, 1));
+    CHECK(loop->Reset(f, 1));
+    CHECK(loop->Step(0.001, f, out.Commands(), 1) == TripReason::None);
+}
+
+/// A loop tripped before it ever measured a finite position has nothing
+/// to hold: it commands NaN ("no position"), never 0, which a position
+/// drive would jump to. A first Step with finite positions but a bad
+/// velocity or effort starts from those positions and holds them.
+void
+TestTripBeforeKnownPose()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (int onTrip = 0; onTrip < 3; ++onTrip) {
+        Program p = RobotProgram(2);
+        p.safeties[0].onTrip = OnTrip(onTrip);
+        auto loop = MakeLoop(p);
+        Out out(2);
+        double measured[2] = {0.8, nan};
+        JointFeedback f;
+        f.position = measured;
+        CHECK(loop->Step(0.001, f, out.Commands(), 2) == TripReason::BadInput);
+        for (int j = 0; j < 2; ++j)
+            CHECK_MSG(std::isnan(out.position[j]), "onTrip %d joint %d: %g",
+                      onTrip, j, out.position[j]);
+        f.position = nullptr;
+        loop->Step(0.001, f, out.Commands(), 2);
+        CHECK(std::isnan(out.position[0]) && std::isnan(out.position[1]));
+    }
+    {
+        auto loop = MakeLoop(RobotProgram(1));
+        Out out(1);
+        double measured = 0.8, effort = nan;
+        JointFeedback f;
+        f.position = &measured;
+        f.effort = &effort;
+        CHECK(loop->Step(0.001, f, out.Commands(), 1) == TripReason::BadInput);
+        CHECK(out.mode[0] == JointMode::Hold && out.position[0] == 0.8);
+    }
+}
+
+/// Spans beyond the double range: no NaN or infinite command, and the
+/// cap holds to the last bit far from 0.
+void
+TestExtremeValues()
+{
+    {
+        // tickRate 1e-300: elapsed / period underflows to 0 while
+        // target - from overflows; the old form gave inf * 0 = NaN.
+        Program p = RobotProgram(1, 1e-300, false);
+        p.safeties[0].maxVelocity = 1e300;
+        p.safeties[0].watchdog = 1e300;
+        auto loop = MakeLoop(p);
+        Out out(1);
+        double measured = -1.7e308;
+        JointFeedback f;
+        f.position = &measured;
+        loop->Step(0.001, f, out.Commands(), 1);
+        const double target = 1.7e308;
+        CHECK(loop->PublishTargets(1, &target, 1));
+        CHECK(loop->Step(1e-320, f, out.Commands(), 1) == TripReason::None);
+        CHECK_MSG(std::isfinite(out.position[0]) && std::isfinite(out.velocity[0]),
+                  "position %g velocity %g", out.position[0], out.velocity[0]);
+    }
+    {
+        // An unlimited joint far from 0: last + step rounds; the step
+        // stays within maxVelocity * dt all the same.
+        Program p = RobotProgram(1, 50, false);
+        p.safeties[0].maxVelocity = 0.6;
+        auto loop = MakeLoop(p);
+        Out out(1);
+        double measured = 987654.321;
+        JointFeedback f;
+        f.position = &measured;
+        loop->Step(0.001, f, out.Commands(), 1);
+        const double target = -1e6;
+        CHECK(loop->PublishTargets(1, &target, 1));
+        double previous = measured;
+        for (int k = 0; k < 200; ++k) {
+            loop->Step(0.001, f, out.Commands(), 1);
+            CHECK_MSG(std::fabs(out.position[0] - previous) <= 0.6 * 0.001,
+                      "step %d moved %.17g", k, out.position[0] - previous);
+            previous = out.position[0];
+        }
+    }
+}
+
+/// Fixed-seed adversarial fuzz: dt NaN, infinite, negative, denormal or
+/// huge; targets up to the double range; non-finite and missing
+/// measurements; unlimited, equal and wide limits; a robot switched on
+/// outside its limits; extreme caps and tick rates. On every step a
+/// running command is finite, inside its limits (or, from outside,
+/// never further out), within maxVelocity * dt of the one before, and a
+/// tripped one is what onTrip says.
+void
+TestAdversarialFuzz()
+{
+    uint64_t s = 0x1234567ull;
+    const auto next = [&s]() {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        return s;
+    };
+    const auto unit = [&]() { return double(next() % 2000001) / 1000000.0 - 1.0; };
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto wildDt = [&]() {
+        switch (next() % 12) {
+        case 0: return nan;
+        case 1: return inf;
+        case 2: return -inf;
+        case 3: return 1e308 * unit();
+        case 4: return 1e-320;
+        case 5: return -1.0;
+        case 6: return 0.0;
+        case 7: return 1e300;
+        default: return 0.0001 + double(next() % 1000) / 100000;
+        }
+    };
+    const auto wildTarget = [&]() {
+        switch (next() % 6) {
+        case 0: return next() & 1 ? 1.7e308 : -1.7e308;
+        case 1: return 1e6 * unit();
+        default: return 3 * unit();
+        }
+    };
+    size_t running = 0, resets = 0;
+    for (int round = 0; round < 400; ++round) {
+        const size_t n = 1 + next() % 4;
+        Program p = RobotProgram(n, next() % 5 == 0 ? 1e-300 : 1 + double(next() % 999),
+                                 next() % 3 != 0);
+        SafetyDef &sd = p.safeties[0];
+        const int vm = int(next() % 4);
+        sd.maxVelocity = vm == 0 ? 1e-300 : vm == 1 ? 1e300 : 0.1 + double(next() % 100) / 10;
+        sd.maxTorque = next() % 3 == 0 ? 5 : 0;
+        sd.watchdog = next() % 4 == 0 ? 1e300 : 0.01 + double(next() % 100) / 1000;
+        sd.onTrip = OnTrip(next() % 3);
+        for (size_t j = 0; j < sd.lowerLimits.size(); ++j) {
+            sd.lowerLimits[j] = -3 * double(next() % 100) / 100;
+            sd.upperLimits[j] = next() % 5 == 0 ? sd.lowerLimits[j]
+                                                : 3 * double(next() % 100) / 100;
+        }
+        auto loop = MakeLoop(p);
+        CHECK(loop);
+        if (!loop)
+            return;
+        std::vector<double> lo(n), hi(n);
+        for (size_t j = 0; j < n; ++j) {
+            lo[j] = loop->GetLowerLimit(j);
+            hi[j] = loop->GetUpperLimit(j);
+        }
+        Out out(n);
+        const JointCommands c = out.Commands();
+        std::vector<double> meas(n), sent(n), vel(n), eff(n), tgt(n), prev(n), held(n, nan);
+        for (size_t j = 0; j < n; ++j)
+            meas[j] = next() % 4 == 0 ? 10 * unit() : unit();
+        bool havePrev = false;
+        const JointMode tripMode = sd.onTrip == OnTrip::HoldPose ? JointMode::Hold
+                                   : sd.onTrip == OnTrip::Damp   ? JointMode::Damp
+                                                                 : JointMode::ZeroTorque;
+        TripReason before = TripReason::None;
+        for (int k = 0; k < 3000; ++k) {
+            const uint64_t r = next();
+            if (r % 7 == 0) {
+                for (size_t j = 0; j < n; ++j)
+                    tgt[j] = wildTarget();
+                loop->PublishTargets(uint64_t(k), tgt.data(), n);
+            }
+            if (r % 1301 == 0)
+                loop->SetEStop(true);
+            if (r % 1303 == 0)
+                loop->SetEStop(false);
+            const double dt = (r >> 8) % 9 == 0 ? wildDt() : 0.001;
+            sent = meas;
+            if ((r >> 16) % 97 == 0)
+                sent[next() % n] = next() & 1 ? nan : inf;
+            for (size_t j = 0; j < n; ++j) {
+                eff[j] = 4 * unit();
+                vel[j] = unit();
+            }
+            if ((r >> 30) % 89 == 0)
+                vel[0] = nan;
+            JointFeedback f;
+            f.position = (r >> 24) % 211 == 0 ? nullptr : sent.data();
+            f.velocity = vel.data();
+            f.effort = eff.data();
+            TripReason t = loop->Step(dt, f, c, n);
+            if (before != TripReason::None)
+                CHECK(t == before);
+            // The first Step that knew every position starts from them.
+            if (std::isnan(held[0]) && f.position) {
+                bool all = true;
+                for (size_t j = 0; j < n; ++j)
+                    all = all && std::isfinite(f.position[j]);
+                if (all)
+                    held = sent;
+            }
+            if (t == TripReason::None) {
+                ++running;
+                for (size_t j = 0; j < n; ++j) {
+                    const double x = out.position[j];
+                    CHECK_MSG(std::isfinite(x) && std::isfinite(out.velocity[j]),
+                              "round %d step %d: %g %g", round, k, x, out.velocity[j]);
+                    CHECK(std::fabs(out.velocity[j]) <= sd.maxVelocity);
+                    if (havePrev) {
+                        const double p0 = prev[j];
+                        if (p0 >= lo[j] && p0 <= hi[j])
+                            CHECK_MSG(x >= lo[j] && x <= hi[j], "round %d step %d: %.17g",
+                                      round, k, x);
+                        else
+                            CHECK(std::max(lo[j] - x, x - hi[j]) <=
+                                  std::max(lo[j] - p0, p0 - hi[j]));
+                        CHECK_MSG(std::fabs(x - p0) <= sd.maxVelocity * dt,
+                                  "round %d step %d moved %.17g, cap %.17g", round, k,
+                                  x - p0, sd.maxVelocity * dt);
+                    }
+                    prev[j] = held[j] = x;
+                    meas[j] = x + 0.001 * unit();
+                }
+                havePrev = true;
+            } else {
+                for (size_t j = 0; j < n; ++j) {
+                    CHECK(out.mode[j] == tripMode);
+                    CHECK(out.velocity[j] == 0 && out.effort[j] == 0);
+                    const bool measuredKnown =
+                        f.position && sd.onTrip != OnTrip::HoldPose && [&]() {
+                            for (size_t i = 0; i < n; ++i)
+                                if (!std::isfinite(f.position[i]))
+                                    return false;
+                            return true;
+                        }();
+                    const double expect = measuredKnown ? f.position[j] : held[j];
+                    CHECK_MSG(out.position[j] == expect ||
+                                  (std::isnan(expect) && std::isnan(out.position[j])),
+                              "round %d step %d: tripped command %g, expected %g", round,
+                              k, out.position[j], expect);
+                }
+                if (next() % 40 == 0) {
+                    for (size_t j = 0; j < n; ++j)
+                        tgt[j] = unit();
+                    loop->PublishTargets(uint64_t(k), tgt.data(), n);
+                    JointFeedback rf;
+                    rf.position = meas.data();
+                    rf.effort = eff.data();
+                    if (loop->Reset(rf, n)) {
+                        ++resets;
+                        prev = meas;
+                        held = meas;
+                        havePrev = true;
+                        t = TripReason::None;
+                    }
+                }
+            }
+            before = t;
+        }
+    }
+    CHECK(running > 100000 && resets > 1000);
+}
+
 void
 TestNoAllocation()
 {
@@ -757,6 +1046,10 @@ main()
     TestBadInput();
     TestDeterminism();
     TestFuzz();
+    TestEStopPulse();
+    TestTripBeforeKnownPose();
+    TestExtremeValues();
+    TestAdversarialFuzz();
     TestNoAllocation();
     return robotTest::Finish("brainRobotJointLoop");
 }

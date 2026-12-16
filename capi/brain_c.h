@@ -123,7 +123,9 @@ typedef enum brain_manip_commit {
  * joint. POSITION: go to the position at the velocity, with the effort
  * as feed-forward. HOLD: stay at the position (before the first target,
  * and after a trip whose safety says holdPose). DAMP and ZERO_TORQUE:
- * after a trip whose safety says damp or zeroTorque. */
+ * after a trip whose safety says damp or zeroTorque. A loop tripped
+ * before any step measured a finite position for every joint knows no
+ * position: it writes NaN there, "no position", never a made-up one. */
 typedef enum brain_joint_mode {
     BRAIN_JOINT_POSITION = 0,
     BRAIN_JOINT_HOLD = 1,
@@ -665,7 +667,9 @@ BRAIN_C_API uint8_t BRAIN_C_CALL brain_joint_loop_step(
     double *command_positions, double *command_velocities,
     double *command_efforts, uint8_t *command_modes, uint32_t count);
 /* Requests (non-zero) or withdraws (0) the e-stop. A request trips the
- * loop at its next step; withdrawing it does not end the trip. */
+ * loop at its next step, even one withdrawn before that step runs;
+ * withdrawing it does not end the trip, and brain_joint_loop_reset
+ * refuses until a step has seen the last request. */
 BRAIN_C_API void BRAIN_C_CALL brain_joint_loop_set_estop(
     brain_joint_loop *loop, int requested);
 /* Ends a trip: 1 on success. 0, changing nothing, unless the loop is

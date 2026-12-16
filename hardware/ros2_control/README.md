@@ -47,7 +47,9 @@ moves numbers between ros2_control's interfaces and that class.
   alone a controller cannot switch a drive into a damping or free mode, so
   after a trip this controller writes: the commanded position (the last
   safe one for `holdPose`, the measured one otherwise), velocity 0 and
-  effort 0. A robot that needs a real damped or torque-free stop needs a
+  effort 0. A loop tripped before it ever measured a finite position
+  (a hardware interface that reports NaN until it is up) writes NaN as
+  the position, the ros2_control "no command" value. A robot that needs a real damped or torque-free stop needs a
   hardware interface with a mode switch, and this controller extended to
   drive it.
 - **Dynamics.** Targets are kinematic. Nothing here checks that the robot

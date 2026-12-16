@@ -5,6 +5,7 @@
 #include "rigExecStdTypes/stdTypes.h"
 
 #include <cmath>
+#include <limits>
 
 namespace brain {
 
@@ -59,18 +60,22 @@ HingeAngle(const double joint[16], const double *parent,
 {
     double a[3] = {double(axis[0]), double(axis[1]), double(axis[2])};
     const double length = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    // No angle at all for a degenerate input: NaN, which Read refuses, so
+    // a joint scaled to nothing or a pose gone NaN is never published as
+    // the target 0 (a JointLoop would drive the robot there).
+    const double none = std::numeric_limits<double>::quiet_NaN();
     if (!(length > 0) || !std::isfinite(length))
-        return 0;
+        return none;
     for (double &c : a)
         c /= length;
 
     double local[3][3], rest[3][3];
     if (!Rotation(joint, local) || !Rotation(jointRest, rest))
-        return 0;
+        return none;
     if (parent && parentRest) {
         double p[3][3], pr[3][3], l[3][3], r[3][3];
         if (!Rotation(parent, p) || !Rotation(parentRest, pr))
-            return 0;
+            return none;
         MulTranspose(local, p, l);
         MulTranspose(rest, pr, r);
         for (int i = 0; i < 3; ++i)
@@ -125,7 +130,7 @@ HingeAngle(const double joint[16], const double *parent,
         angle -= 2 * pi;
     if (angle <= -pi)
         angle += 2 * pi;
-    return std::isfinite(angle) ? angle : 0;
+    return std::isfinite(angle) ? angle : none;
 }
 
 struct JointAngleReader::Impl {

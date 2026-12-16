@@ -47,7 +47,8 @@ double SampleCurve(const Curve &curve, double time);
 
 /// \p time brought into [0, length] by \p loop: Loop wraps (length itself
 /// wraps to 0), Once clamps, PingPong reflects with period 2 * length. A
-/// length that is not above 0 gives 0.
+/// length that is not finite and above 0, or a time that is not finite,
+/// gives 0.
 double WrapTime(double time, double length, Loop loop);
 
 /// How far the clip's time ran from \p from to \p to, both wrapped
@@ -111,7 +112,8 @@ struct InertialState {
 /// (duration = min(duration, -5 x0 / v0)), and the starting acceleration
 /// is chosen for zero jerk at the end and kept from pulling away from
 /// zero. With no output yet, or a duration that is not above 0, there is
-/// nothing to blend and the state holds no offset.
+/// nothing to blend and the state holds no offset; nor is there for a
+/// blend so short (about 1e-62 s) that its coefficients overflow.
 void InertialStart(InertialState &state, double input, double duration,
                    double dt);
 

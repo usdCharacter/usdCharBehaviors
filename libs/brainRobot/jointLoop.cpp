@@ -48,6 +48,9 @@ struct JointLoop::Impl {
     std::atomic<uint32_t> middle{1};
 
     std::atomic<bool> estop{false};
+    // Set by every request and taken by the next Step: a request withdrawn
+    // before the inner thread stepped still trips.
+    std::atomic<bool> estopPulse{false};
     std::atomic<uint8_t> trip{uint8_t(TripReason::None)};
 
     // Inner thread only.
@@ -87,27 +90,32 @@ JointLoop::Impl::Trip(TripReason reason)
 }
 
 /// The command of a tripped loop. `last` is the last position commanded
-/// before the trip and does not move while tripped.
+/// before the trip and does not move while tripped. A loop that has never
+/// known where its joints are (tripped before any Step measured a finite
+/// position) has no position to hold: it commands NaN, "no position",
+/// rather than a made-up one such as 0, which a drive would jump to.
 void
 JointLoop::Impl::WriteTripped(const JointFeedback &measured,
                               const JointCommands &out)
 {
     const bool known = measured.position && Finite(measured.position, count);
+    const double none = std::numeric_limits<double>::quiet_NaN();
     for (size_t j = 0; j < count; ++j) {
         out.velocity[j] = 0;
         out.effort[j] = 0;
+        const double held = started ? last[j] : none;
         switch (onTrip) {
         case OnTrip::Damp:
             out.mode[j] = JointMode::Damp;
-            out.position[j] = known ? measured.position[j] : last[j];
+            out.position[j] = known ? measured.position[j] : held;
             break;
         case OnTrip::ZeroTorque:
             out.mode[j] = JointMode::ZeroTorque;
-            out.position[j] = known ? measured.position[j] : last[j];
+            out.position[j] = known ? measured.position[j] : held;
             break;
         default:
             out.mode[j] = JointMode::Hold;
-            out.position[j] = last[j];
+            out.position[j] = held;
             break;
         }
     }
@@ -206,6 +214,8 @@ JointLoop::PublishTargets(uint64_t tick, const double *targets, size_t count)
 void
 JointLoop::SetEStop(bool requested)
 {
+    if (requested)
+        _impl->estopPulse.store(true, std::memory_order_release);
     _impl->estop.store(requested, std::memory_order_release);
 }
 
@@ -267,8 +277,10 @@ JointLoop::Step(double dt, const JointFeedback &measured,
         (!measured.velocity || Finite(measured.velocity, n)) &&
         (!measured.effort || Finite(measured.effort, n));
     if (!impl.started) {
-        // Where the joints are is where the command starts.
-        if (measured.position && measuredOk) {
+        // Where the joints are is where the command starts. A finite
+        // position is enough to know that, even on a Step that trips on
+        // its velocities or efforts: the trip then holds there.
+        if (measured.position && Finite(measured.position, n)) {
             for (size_t j = 0; j < n; ++j)
                 impl.last[j] = measured.position[j];
             impl.started = true;
@@ -278,7 +290,9 @@ JointLoop::Step(double dt, const JointFeedback &measured,
     }
     if (!dtOk || !measuredOk)
         impl.Trip(TripReason::BadInput);
-    if (impl.estop.load(std::memory_order_acquire))
+    // Both are read, so a pulse is taken whatever the level says.
+    const bool pulse = impl.estopPulse.exchange(false, std::memory_order_acq_rel);
+    if (impl.estop.load(std::memory_order_acquire) || pulse)
         impl.Trip(TripReason::EStop);
     if (impl.maxTorque > 0 && measured.effort && measuredOk)
         for (size_t j = 0; j < n; ++j)
@@ -324,6 +338,11 @@ JointLoop::Step(double dt, const JointFeedback &measured,
         // The interpolated set point, exactly the target once it is due.
         double want = a >= 1.0 ? impl.target[j]
                                : impl.from[j] + (impl.target[j] - impl.from[j]) * a;
+        // A span beyond the double range overflows the form above (inf
+        // times an `a` that underflowed to 0 is NaN); the convex form
+        // cannot overflow there.
+        if (!std::isfinite(want))
+            want = impl.from[j] * (1.0 - a) + impl.target[j] * a;
         // Joint limits.
         if (want < impl.lower[j])
             want = impl.lower[j];
@@ -335,7 +354,17 @@ JointLoop::Step(double dt, const JointFeedback &measured,
             step = maxStep;
         if (step < -maxStep)
             step = -maxStep;
+        if (!(step == step)) // NaN: a set point no form above could give
+            step = 0;
         double position = impl.last[j] + step;
+        if (!std::isfinite(position))
+            position = impl.last[j];
+        // Far from 0 the sum rounds, and may round to a step just over
+        // the cap: walk it back to the last double within the cap.
+        while (position - impl.last[j] > maxStep)
+            position = std::nextafter(position, impl.last[j]);
+        while (impl.last[j] - position > maxStep)
+            position = std::nextafter(position, impl.last[j]);
         // The sum may round past a limit the set point was inside of. A
         // command that started outside its limits (a robot switched on
         // out of range) comes in at the capped speed and is not clamped
@@ -388,7 +417,10 @@ JointLoop::Reset(const JointFeedback &measured, size_t count)
     const size_t n = impl.count;
     if (!IsTripped() || count != n)
         return false;
-    if (impl.estop.load(std::memory_order_acquire))
+    // A request withdrawn since the last Step still counts: that Step
+    // has not seen it yet.
+    if (impl.estop.load(std::memory_order_acquire) ||
+        impl.estopPulse.load(std::memory_order_acquire))
         return false;
     // A publication the inner thread has not stepped over yet counts too.
     if (impl.Take())
