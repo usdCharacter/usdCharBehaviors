@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<class xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="RigExecLoader" inherits="ResourceFormatLoader" api_type="extension" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+    <brief_description>Loads .rigexec files as RigProgram at run time.</brief_description>
+    <description>Registered by the extension, for files that are not imported.</description>
+    <tutorials>
+    </tutorials>
+</class>

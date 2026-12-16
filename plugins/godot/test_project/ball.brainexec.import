@@ -1,0 +1,12 @@
+[remap]
+
+importer="usdbrain.brainexec"
+type="BrainProgram"
+
+[deps]
+
+source_file="res://ball.brainexec"
+
+[params]
+
+rig_program="res://ball.rigexec"

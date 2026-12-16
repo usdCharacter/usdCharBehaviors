@@ -1,0 +1,37 @@
+[configuration]
+
+entry_symbol = "usdbrain_library_init"
+compatibility_minimum = "4.7"
+reloadable = false
+
+[libraries]
+
+linux.debug.x86_64 = "res://addons/usdbrain/bin/libusdbrain.linux.template_debug.x86_64.so"
+linux.release.x86_64 = "res://addons/usdbrain/bin/libusdbrain.linux.template_release.x86_64.so"
+linux.debug.arm64 = "res://addons/usdbrain/bin/libusdbrain.linux.template_debug.arm64.so"
+linux.release.arm64 = "res://addons/usdbrain/bin/libusdbrain.linux.template_release.arm64.so"
+windows.debug.x86_64 = "res://addons/usdbrain/bin/libusdbrain.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "res://addons/usdbrain/bin/libusdbrain.windows.template_release.x86_64.dll"
+macos.debug.arm64 = "res://addons/usdbrain/bin/libusdbrain.macos.template_debug.arm64.dylib"
+macos.release.arm64 = "res://addons/usdbrain/bin/libusdbrain.macos.template_release.arm64.dylib"
+macos.debug.x86_64 = "res://addons/usdbrain/bin/libusdbrain.macos.template_debug.x86_64.dylib"
+macos.release.x86_64 = "res://addons/usdbrain/bin/libusdbrain.macos.template_release.x86_64.dylib"
+
+[dependencies]
+
+linux.x86_64 = {
+    "res://addons/usdbrain/bin/librigExecOpCore.so": "",
+    "res://addons/usdbrain/bin/librigExecBuiltins.so": ""
+}
+linux.arm64 = {
+    "res://addons/usdbrain/bin/librigExecOpCore.so": "",
+    "res://addons/usdbrain/bin/librigExecBuiltins.so": ""
+}
+windows.x86_64 = {
+    "res://addons/usdbrain/bin/rigExecOpCore.dll": "",
+    "res://addons/usdbrain/bin/rigExecBuiltins.dll": ""
+}
+macos = {
+    "res://addons/usdbrain/bin/librigExecOpCore.dylib": "Contents/Frameworks",
+    "res://addons/usdbrain/bin/librigExecBuiltins.dylib": "Contents/Frameworks"
+}

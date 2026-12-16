@@ -1,0 +1,17 @@
+; The usdBrain plugin's headless smoke test. plugins/godot/cmake/runGodotTest.cmake
+; copies this folder into the build tree with the built addon and the test
+; assets, imports it, then runs run_tests.gd.
+
+config_version=5
+
+[application]
+
+config/name="usdBrain plugin test"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/usdbrain/plugin.cfg")
+
+[physics]
+
+common/physics_ticks_per_second=60

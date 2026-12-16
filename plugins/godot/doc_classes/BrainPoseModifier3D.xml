@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<class xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="BrainPoseModifier3D" inherits="SkeletonModifier3D" api_type="extension" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+    <brief_description>The pose bridge: copies a BrainCharacter's rig joints onto a Skeleton3D.</brief_description>
+    <description>A SkeletonModifier3D placed under the Skeleton3D it poses. In the skeleton's modifier pass it writes each mapped joint's asset-space transform as the bone's global pose, interpolated between the last two brain steps. A joint maps to the bone named like the last component of its path unless [member joint_to_bone] names another; the map is built once per bind, by name, and bones are written parents first.</description>
+    <tutorials>
+    </tutorials>
+    <methods>
+        <method name="get_joint_bones" qualifiers="const">
+            <return type="PackedInt32Array" />
+            <description>The bone each joint maps to, -1 for none.</description>
+        </method>
+    </methods>
+    <members>
+        <member name="character_path" type="NodePath" setter="set_character_path" getter="get_character_path" default="NodePath(&quot;&quot;)">The BrainCharacter to read. Empty: the nearest BrainCharacter above this node.</member>
+        <member name="interpolate" type="bool" setter="set_interpolate" getter="get_interpolate" default="true">Show the pose between the last two steps (true) or the newest step's pose (false).</member>
+        <member name="joint_to_bone" type="Dictionary" setter="set_joint_to_bone" getter="get_joint_to_bone" default="{}">Joint path to bone name overrides.</member>
+    </members>
+</class>

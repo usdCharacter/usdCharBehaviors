@@ -1,0 +1,229 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<class xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="BrainCharacter" inherits="Node3D" api_type="extension" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+    <brief_description>A character driven by a usdBrain program and its rigExec rig.</brief_description>
+    <description>Owns a brain instance over [member brain_program] and a rig runtime over [member rig_program], and bridges them to the scene. In [code]_physics_process[/code] it samples the bound InputMap actions, then runs as many fixed steps of 1/tick-rate seconds as the physics delta makes due (the physics rate need not equal the tick rate; at most [member max_steps_per_frame] per frame). Each step pushes held and bound inputs and the Position/Velocity write-back, ticks the brain, evaluates the rig, feeds the taps for the next tick, keeps the step's joint poses, emits [signal brain_event] for the events of the step and moves the [member body_path] body with move_and_slide. Use it from the main thread only. Channels, sources, slots and machines may be given by name (StringName or String) or by index; names resolve through tables built at bind.</description>
+    <tutorials>
+    </tutorials>
+    <methods>
+        <method name="advance">
+            <return type="int" />
+            <param index="0" name="delta" type="float" />
+            <description>Runs the steps [param delta] seconds make due, as the physics callback does; returns how many ran.</description>
+        </method>
+        <method name="bind_action">
+            <return type="bool" />
+            <param index="0" name="action" type="StringName" />
+            <param index="1" name="channel" type="Variant" />
+            <param index="2" name="mode" type="int" default="-1" />
+            <param index="3" name="source" type="Variant" default="0" />
+            <description>Binds InputMap [param action] to [param channel], sampled in the fixed step. BIND_AUTO picks BUTTON for a Bool channel, PRESS for an Event channel, STRENGTH for a Float channel. A press is latched until a step consumes it.</description>
+        </method>
+        <method name="bind_axis">
+            <return type="bool" />
+            <param index="0" name="negative" type="StringName" />
+            <param index="1" name="positive" type="StringName" />
+            <param index="2" name="channel" type="Variant" />
+            <param index="3" name="source" type="Variant" default="0" />
+            <description>Binds a Float channel to Input.get_axis([param negative], [param positive]).</description>
+        </method>
+        <method name="bind_vector">
+            <return type="bool" />
+            <param index="0" name="negative_x" type="StringName" />
+            <param index="1" name="positive_x" type="StringName" />
+            <param index="2" name="negative_y" type="StringName" />
+            <param index="3" name="positive_y" type="StringName" />
+            <param index="4" name="channel" type="Variant" />
+            <param index="5" name="deadzone" type="float" default="-1.0" />
+            <param index="6" name="source" type="Variant" default="0" />
+            <description>Binds a Float2 channel to Input.get_vector over the four actions; a negative [param deadzone] averages the actions' deadzones as get_vector does.</description>
+        </method>
+        <method name="channel_index" qualifiers="const">
+            <return type="int" />
+            <param index="0" name="name" type="StringName" />
+            <description>Index of a channel by name, or -1.</description>
+        </method>
+        <method name="clear_input">
+            <return type="bool" />
+            <param index="0" name="channel" type="Variant" />
+            <param index="1" name="source" type="Variant" default="0" />
+            <description>Stops pushing the value [method set_input] held.</description>
+        </method>
+        <method name="find_rig_input" qualifiers="const">
+            <return type="int" />
+            <param index="0" name="name" type="String" />
+            <description>Index of the rig host input at path [param name], or -1.</description>
+        </method>
+        <method name="get_active_state" qualifiers="const">
+            <return type="String" />
+            <param index="0" name="machine" type="Variant" />
+            <description>The active state's name of [param machine], or an empty string while it is not running.</description>
+        </method>
+        <method name="get_dropped_steps" qualifiers="const">
+            <return type="int" />
+            <description>Whole steps the spike clamp dropped.</description>
+        </method>
+        <method name="get_interpolation_alpha" qualifiers="const">
+            <return type="float" />
+            <description>Where render frames sit between the previous and the newest step, in [0, 1]: the accumulator's pending time plus the physics interpolation fraction, over the step.</description>
+        </method>
+        <method name="get_joint_count" qualifiers="const">
+            <return type="int" />
+            <description>Joints of the rig.</description>
+        </method>
+        <method name="get_joint_paths" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>Joint paths of the rig.</description>
+        </method>
+        <method name="get_joint_transform" qualifiers="const">
+            <return type="Transform3D" />
+            <param index="0" name="joint" type="int" />
+            <param index="1" name="interpolated" type="bool" default="true" />
+            <description>Joint [param joint] in the rig's asset space, interpolated or the newest step's.</description>
+        </method>
+        <method name="get_last_error" qualifiers="const">
+            <return type="String" />
+            <description>Why the last bind failed, or the brain's error while it is failed.</description>
+        </method>
+        <method name="get_last_restore_resets" qualifiers="const">
+            <return type="PackedInt32Array" />
+            <description>The rig inputs the last restore reset on the rig.</description>
+        </method>
+        <method name="get_out_channel" qualifiers="const">
+            <return type="Variant" />
+            <param index="0" name="channel" type="Variant" />
+            <description>An Out channel's value as of the last tick, or null.</description>
+        </method>
+        <method name="get_slot" qualifiers="const">
+            <return type="Variant" />
+            <param index="0" name="slot" type="Variant" />
+            <description>A slot's value as of the last tick, or null.</description>
+        </method>
+        <method name="get_step_seconds" qualifiers="const">
+            <return type="float" />
+            <description>Seconds per step.</description>
+        </method>
+        <method name="get_tick_count" qualifiers="const">
+            <return type="int" />
+            <description>Ticks run.</description>
+        </method>
+        <method name="is_bound" qualifiers="const">
+            <return type="bool" />
+            <description>True while a brain is bound.</description>
+        </method>
+        <method name="is_failed" qualifiers="const">
+            <return type="bool" />
+            <description>True after a callback failed a tick, until a restore succeeds.</description>
+        </method>
+        <method name="is_source_enabled" qualifiers="const">
+            <return type="bool" />
+            <param index="0" name="source" type="Variant" />
+            <description>Whether [param source] takes part in arbitration.</description>
+        </method>
+        <method name="push_drag">
+            <return type="bool" />
+            <param index="0" name="rig_input" type="Variant" />
+            <param index="1" name="value" type="Variant" />
+            <param index="2" name="held" type="bool" default="true" />
+            <description>Direct manipulation: a held drag of [param rig_input] (path or index) to [param value], or its release when [param held] is false.</description>
+        </method>
+        <method name="push_input">
+            <return type="bool" />
+            <param index="0" name="channel" type="Variant" />
+            <param index="1" name="value" type="Variant" />
+            <param index="2" name="source" type="Variant" default="0" />
+            <description>Pushes [param value] to an In channel for the next tick only. False for an unknown channel or source, an Out channel, a disabled source or a value of the wrong type.</description>
+        </method>
+        <method name="rebind">
+            <return type="bool" />
+            <description>Creates the brain and the rig from the resources (done on ready and when a resource changes). False with the reason in [method get_last_error].</description>
+        </method>
+        <method name="restore">
+            <return type="bool" />
+            <param index="0" name="bytes" type="PackedByteArray" />
+            <description>Restores a [method snapshot] of the same program and seed, and resets on the rig the inputs brain_pending_rig_resets lists. False, changing nothing, for other bytes.</description>
+        </method>
+        <method name="set_input">
+            <return type="bool" />
+            <param index="0" name="channel" type="Variant" />
+            <param index="1" name="value" type="Variant" />
+            <param index="2" name="source" type="Variant" default="0" />
+            <description>Holds [param value] on a channel: pushed again on every step until [method clear_input].</description>
+        </method>
+        <method name="set_source_enabled">
+            <return type="bool" />
+            <param index="0" name="source" type="Variant" />
+            <param index="1" name="enabled" type="bool" />
+            <description>Switches an intent source on or off from the next tick.</description>
+        </method>
+        <method name="snapshot" qualifiers="const">
+            <return type="PackedByteArray" />
+            <description>The brain's whole state as bytes, for rollback within this run.</description>
+        </method>
+        <method name="source_index" qualifiers="const">
+            <return type="int" />
+            <param index="0" name="name" type="StringName" />
+            <description>Index of a source by name, or -1.</description>
+        </method>
+        <method name="step">
+            <return type="bool" />
+            <description>One step now, ignoring the accumulator (rollback resimulation).</description>
+        </method>
+        <method name="unbind">
+            <return type="void" />
+            <description>Destroys the brain and the rig.</description>
+        </method>
+        <method name="unbind_channel">
+            <return type="int" />
+            <param index="0" name="channel" type="Variant" />
+            <description>Drops the action bindings of [param channel].</description>
+        </method>
+    </methods>
+    <members>
+        <member name="apply_gravity" type="bool" setter="set_apply_gravity" getter="get_apply_gravity" default="false">Add project gravity to the capsule velocity while the body is off the floor and the brain asks for no vertical speed.</member>
+        <member name="auto_tick" type="bool" setter="set_auto_tick" getter="get_auto_tick" default="true">Step in _physics_process. Off: call [method advance] or [method step] yourself.</member>
+        <member name="body_path" type="NodePath" setter="set_body_path" getter="get_body_path" default="NodePath(&quot;&quot;)">The CharacterBody3D the capsule locomotion moves with move_and_slide; its position and velocity are written back to [member position_channel] and [member velocity_channel].</member>
+        <member name="brain_program" type="BrainProgram" setter="set_brain_program" getter="get_brain_program">The program to run.</member>
+        <member name="debug_active_states" type="Dictionary" setter="" getter="get_debug_active_states" default="{}">Read-only: machine to active state, for the remote inspector.</member>
+        <member name="debug_slots" type="Dictionary" setter="" getter="get_debug_slots" default="{}">Read-only: slot values, for the remote inspector.</member>
+        <member name="emit_event_signals" type="bool" setter="set_emit_event_signals" getter="get_emit_event_signals" default="false">Also emit a user signal [code]event_&lt;output label&gt;(phase, payload)[/code] per event output.</member>
+        <member name="max_steps_per_frame" type="int" setter="set_max_steps_per_frame" getter="get_max_steps_per_frame" default="8">The most steps one physics frame runs; the excess whole steps of a spike are dropped. 0: no limit.</member>
+        <member name="position_channel" type="StringName" setter="set_position_channel" getter="get_position_channel" default="&amp;&quot;Position&quot;">In Float3 channel that receives the body's global position before each tick, when the program has one.</member>
+        <member name="rig_meters_per_unit" type="float" setter="set_rig_meters_per_unit" getter="get_rig_meters_per_unit" default="1.0">Metres per rig unit; scales joint translations.</member>
+        <member name="rig_program" type="RigProgram" setter="set_rig_program" getter="get_rig_program">The rig the program was compiled against. Empty: the BrainProgram's rig_path.</member>
+        <member name="rig_up_axis" type="int" setter="set_rig_up_axis" getter="get_rig_up_axis" enum="BrainCharacter.UpAxis" default="0">The rig's up axis; a Z-up rig is turned Y-up.</member>
+        <member name="root_motion_source" type="int" setter="set_root_motion_source" getter="get_root_motion_source" default="0">The source the Position/Velocity write-back pushes from.</member>
+        <member name="seed" type="int" setter="set_seed" getter="get_seed" default="-1">The seed of the brain's random ops; -1 uses the program's.</member>
+        <member name="sensor_default_mask" type="int" setter="set_sensor_default_mask" getter="get_sensor_default_mask" default="4294967295">Collision mask of sensors whose tags map to no layer.</member>
+        <member name="sensor_handler" type="Callable" setter="set_sensor_handler" getter="get_sensor_handler">A Callable(query: Dictionary) answering sensors instead of the built-in physics queries; return null for no answer.</member>
+        <member name="sensor_tag_groups" type="Dictionary" setter="set_sensor_tag_groups" getter="get_sensor_tag_groups" default="{}">Sensor filter tag to node group: hits must be in one of the groups.</member>
+        <member name="sensor_tag_layers" type="Dictionary" setter="set_sensor_tag_layers" getter="get_sensor_tag_layers" default="{}">Sensor filter tag to collision layer bits.</member>
+        <member name="skeleton_path" type="NodePath" setter="set_skeleton_path" getter="get_skeleton_path" default="NodePath(&quot;&quot;)">A Skeleton3D to pose: a BrainPoseModifier3D is added under it when it has none.</member>
+        <member name="velocity_channel" type="StringName" setter="set_velocity_channel" getter="get_velocity_channel" default="&amp;&quot;Velocity&quot;">In Float3 channel that receives the body's velocity before each tick, when the program has one.</member>
+    </members>
+    <signals>
+        <signal name="brain_event">
+            <param index="0" name="output_name" type="StringName" />
+            <param index="1" name="phase" type="int" />
+            <param index="2" name="payload" type="Array" />
+            <description>An event output fired, opened or closed ([enum BrainProgram.EventPhase]) with its payload values.</description>
+        </signal>
+        <signal name="brain_failed">
+            <param index="0" name="message" type="String" />
+            <description>Binding failed or a tick failed.</description>
+        </signal>
+        <signal name="stepped">
+            <param index="0" name="tick" type="int" />
+            <description>A fixed step finished.</description>
+        </signal>
+    </signals>
+    <constants>
+        <constant name="BIND_AUTO" value="-1" enum="BindMode">Pick the mode from the channel's type.</constant>
+        <constant name="BIND_BUTTON" value="0" enum="BindMode">Bool channel: pressed state.</constant>
+        <constant name="BIND_PRESS" value="1" enum="BindMode">Event channel: fires once per press.</constant>
+        <constant name="BIND_STRENGTH" value="2" enum="BindMode">Float channel: action strength.</constant>
+        <constant name="BIND_AXIS" value="3" enum="BindMode">Float channel from two actions.</constant>
+        <constant name="BIND_VECTOR" value="4" enum="BindMode">Float2 channel from four actions.</constant>
+        <constant name="UP_Y" value="0" enum="UpAxis">The rig is Y-up.</constant>
+        <constant name="UP_Z" value="1" enum="UpAxis">The rig is Z-up.</constant>
+    </constants>
+</class>

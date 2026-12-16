@@ -1,0 +1,58 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<class xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="RigProgram" inherits="Resource" api_type="extension" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+    <brief_description>A rigExec rig (.rigexec) and its tables.</brief_description>
+    <description>The resource the usdBrain importer makes from a [code].rigexec[/code]. It keeps the bytes in [member data] and opens them once with rigExec's runtime reader to list the rig's host inputs, published op outputs and joints. Each BrainCharacter opens its own reader from the same bytes.</description>
+    <tutorials>
+    </tutorials>
+    <methods>
+        <method name="find_input" qualifiers="const">
+            <return type="int" />
+            <param index="0" name="name" type="String" />
+            <description>Index of the host input at attribute path [param name], or -1.</description>
+        </method>
+        <method name="from_bytes" qualifiers="static">
+            <return type="RigProgram" />
+            <param index="0" name="bytes" type="PackedByteArray" />
+            <description>Returns a RigProgram over [param bytes]; check [method is_valid].</description>
+        </method>
+        <method name="get_input_kinds" qualifiers="const">
+            <return type="PackedInt32Array" />
+            <description>RigExecHostValueKind numbers of the host inputs.</description>
+        </method>
+        <method name="get_input_names" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>Attribute paths of the host inputs, in index order.</description>
+        </method>
+        <method name="get_joint_paths" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>Joint paths in the order the pose bridge reads them.</description>
+        </method>
+        <method name="get_load_error" qualifiers="const">
+            <return type="String" />
+            <description>The reader's message when [member data] was refused.</description>
+        </method>
+        <method name="get_op_output_names" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>Published op output names, in index order.</description>
+        </method>
+        <method name="get_runtime_format_version" qualifiers="static">
+            <return type="int" />
+            <description>The .rigexec format version of the embedded rigExec.</description>
+        </method>
+        <method name="get_runtime_registry_abi" qualifiers="static">
+            <return type="int" />
+            <description>The op registry ABI of the embedded rigExec.</description>
+        </method>
+        <method name="get_table_hash" qualifiers="const">
+            <return type="int" />
+            <description>brain_hash_rig_table of the rig's tables (the bits of the uint64).</description>
+        </method>
+        <method name="is_valid" qualifiers="const">
+            <return type="bool" />
+            <description>True when rigExec opened [member data].</description>
+        </method>
+    </methods>
+    <members>
+        <member name="data" type="PackedByteArray" setter="set_data" getter="get_data" default="PackedByteArray()">The .rigexec bytes.</member>
+    </members>
+</class>

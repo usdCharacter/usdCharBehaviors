@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<class xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="BrainExecImporter" inherits="EditorImportPlugin" api_type="editor_extension" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+    <brief_description>Editor importer: .brainexec to BrainProgram, checking the rig at import time.</brief_description>
+    <description>Added by the usdBrain editor plugin. The [code]rig_program[/code] import option names the paired .rigexec; the import fails with brain_program_check_rig's message when the program was not compiled against that rig.</description>
+    <tutorials>
+    </tutorials>
+    <members>
+        <member name="rig_program" type="String" setter="" getter="" default="&quot;&quot;">The import option naming the .rigexec the program is checked against.</member>
+    </members>
+</class>

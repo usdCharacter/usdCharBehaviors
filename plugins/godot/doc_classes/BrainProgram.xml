@@ -1,0 +1,162 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<class xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="BrainProgram" inherits="Resource" api_type="extension" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+    <brief_description>A usdBrain program (.brainexec) and its tables.</brief_description>
+    <description>The resource the usdBrain importer makes from a [code].brainexec[/code]. It keeps the file's bytes in [member data] and loads them with brain_load whenever they are set; [method is_valid] and [method get_load_error] report the result. The table getters read the program through the brain_program_* lookups and are meant for bind time, tools and the inspector, not for every tick. Index getters return -1 for a name the program does not have.</description>
+    <tutorials>
+    </tutorials>
+    <methods>
+        <method name="check_rig" qualifiers="const">
+            <return type="String" />
+            <param index="0" name="rig" type="RigProgram" />
+            <description>The importer's rig check: returns an empty string when this program may run against [param rig] with the rigExec the plugin embeds (brain_hash_rig_table, then brain_program_check_rig), otherwise the reason. A null [param rig] checks that the program was compiled against no rig.</description>
+        </method>
+        <method name="describe" qualifiers="const">
+            <return type="Dictionary" />
+            <description>Returns every table as one Dictionary.</description>
+        </method>
+        <method name="find_channel" qualifiers="const">
+            <return type="int" />
+            <param index="0" name="label" type="String" />
+            <description>Index of the channel named [param label], or -1.</description>
+        </method>
+        <method name="find_output" qualifiers="const">
+            <return type="int" />
+            <param index="0" name="label" type="String" />
+            <description>Index of the output named [param label], or -1.</description>
+        </method>
+        <method name="find_slot" qualifiers="const">
+            <return type="int" />
+            <param index="0" name="label" type="String" />
+            <description>Index of the slot named [param label], or -1.</description>
+        </method>
+        <method name="find_source" qualifiers="const">
+            <return type="int" />
+            <param index="0" name="label" type="String" />
+            <description>Index of the source named [param label], or -1.</description>
+        </method>
+        <method name="from_bytes" qualifiers="static">
+            <return type="BrainProgram" />
+            <param index="0" name="bytes" type="PackedByteArray" />
+            <description>Returns a BrainProgram loaded from [param bytes]; check [method is_valid].</description>
+        </method>
+        <method name="get_channel_names" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>Channel labels in index order.</description>
+        </method>
+        <method name="get_channel_type" qualifiers="const">
+            <return type="int" />
+            <param index="0" name="channel" type="int" />
+            <description>The [enum ValueType] of [param channel], or -1.</description>
+        </method>
+        <method name="get_event_names" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>Labels of the outputs of kind [constant OUTPUT_EVENT].</description>
+        </method>
+        <method name="get_load_error" qualifiers="const">
+            <return type="String" />
+            <description>brain_load's message when [member data] was refused, else an empty string.</description>
+        </method>
+        <method name="get_machine_names" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>State machine labels in index order.</description>
+        </method>
+        <method name="get_output_kind" qualifiers="const">
+            <return type="int" />
+            <param index="0" name="output" type="int" />
+            <description>The [enum OutputKind] of [param output], or -1.</description>
+        </method>
+        <method name="get_output_names" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>Output labels in index order.</description>
+        </method>
+        <method name="get_registry_abi" qualifiers="const">
+            <return type="int" />
+            <description>The op registry ABI the program was compiled against.</description>
+        </method>
+        <method name="get_rig_hash" qualifiers="const">
+            <return type="int" />
+            <description>The rig table hash the program is pinned to (0: no rig), as the bits of the uint64.</description>
+        </method>
+        <method name="get_rigexec_format" qualifiers="const">
+            <return type="int" />
+            <description>The .rigexec format version the program was compiled against.</description>
+        </method>
+        <method name="get_seed" qualifiers="const">
+            <return type="int" />
+            <description>The authored seed.</description>
+        </method>
+        <method name="get_sensor_info" qualifiers="const">
+            <return type="Dictionary" />
+            <param index="0" name="sensor" type="int" />
+            <description>label, kind, range (m), fov (degrees), origin_input, result_type, period_ticks and filter_tags of [param sensor].</description>
+        </method>
+        <method name="get_sensor_names" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>Sensor labels in index order.</description>
+        </method>
+        <method name="get_slot_names" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>Slot labels in index order.</description>
+        </method>
+        <method name="get_slot_type" qualifiers="const">
+            <return type="int" />
+            <param index="0" name="slot" type="int" />
+            <description>The [enum ValueType] of [param slot], or -1.</description>
+        </method>
+        <method name="get_source_names" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>Intent source labels in index order.</description>
+        </method>
+        <method name="get_state_names" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>State labels, numbered program-wide.</description>
+        </method>
+        <method name="get_tap_info" qualifiers="const">
+            <return type="Dictionary" />
+            <param index="0" name="tap" type="int" />
+            <description>label, rig_output, slot and type of [param tap].</description>
+        </method>
+        <method name="get_tap_names" qualifiers="const">
+            <return type="PackedStringArray" />
+            <description>Tap labels in index order.</description>
+        </method>
+        <method name="get_tick_rate" qualifiers="const">
+            <return type="float" />
+            <description>Ticks per second.</description>
+        </method>
+        <method name="is_channel_out" qualifiers="const">
+            <return type="bool" />
+            <param index="0" name="channel" type="int" />
+            <description>True for an Out channel.</description>
+        </method>
+        <method name="is_valid" qualifiers="const">
+            <return type="bool" />
+            <description>True when [member data] holds a program brain_load accepted.</description>
+        </method>
+    </methods>
+    <members>
+        <member name="data" type="PackedByteArray" setter="set_data" getter="get_data" default="PackedByteArray()">The .brainexec bytes. Setting them loads the program.</member>
+        <member name="rig_path" type="String" setter="set_rig_path" getter="get_rig_path" default="&quot;&quot;">The .rigexec the importer checked this program against; BrainCharacter loads it when its own rig_program is not set.</member>
+    </members>
+    <constants>
+        <constant name="TYPE_BOOL" value="0" enum="ValueType">Bool.</constant>
+        <constant name="TYPE_INT" value="1" enum="ValueType">Int.</constant>
+        <constant name="TYPE_FLOAT" value="2" enum="ValueType">Float.</constant>
+        <constant name="TYPE_FLOAT2" value="3" enum="ValueType">Float2.</constant>
+        <constant name="TYPE_FLOAT3" value="4" enum="ValueType">Float3.</constant>
+        <constant name="TYPE_QUATF" value="5" enum="ValueType">Quatf.</constant>
+        <constant name="TYPE_EVENT" value="6" enum="ValueType">Event.</constant>
+        <constant name="OUTPUT_RIG_BINDING" value="0" enum="OutputKind">Rig binding.</constant>
+        <constant name="OUTPUT_LAYER_DRIVE" value="1" enum="OutputKind">Layer drive.</constant>
+        <constant name="OUTPUT_EVENT" value="2" enum="OutputKind">Event.</constant>
+        <constant name="OUTPUT_LOCOMOTION" value="3" enum="OutputKind">Locomotion.</constant>
+        <constant name="PHASE_FIRE" value="0" enum="EventPhase">Fire.</constant>
+        <constant name="PHASE_OPEN" value="1" enum="EventPhase">Open.</constant>
+        <constant name="PHASE_CLOSE" value="2" enum="EventPhase">Close.</constant>
+        <constant name="SENSOR_SIGHT" value="0" enum="SensorKind">Sight.</constant>
+        <constant name="SENSOR_HEARING" value="1" enum="SensorKind">Hearing.</constant>
+        <constant name="SENSOR_NAV_QUERY" value="2" enum="SensorKind">Nav query.</constant>
+        <constant name="SENSOR_RAYCAST" value="3" enum="SensorKind">Raycast.</constant>
+        <constant name="SENSOR_PROXIMITY" value="4" enum="SensorKind">Proximity.</constant>
+    </constants>
+</class>

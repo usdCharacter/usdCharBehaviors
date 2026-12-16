@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<class xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="RigExecImporter" inherits="EditorImportPlugin" api_type="editor_extension" xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/godotengine/godot/master/doc/class.xsd">
+    <brief_description>Editor importer: .rigexec to RigProgram.</brief_description>
+    <description>Added by the usdBrain editor plugin, at a priority below the default so another addon's .rigexec importer stays the default.</description>
+    <tutorials>
+    </tutorials>
+</class>
