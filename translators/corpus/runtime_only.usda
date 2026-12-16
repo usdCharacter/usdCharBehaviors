@@ -1,0 +1,222 @@
+#usda 1.0
+(
+    """
+    Corpus, negative: prims the portable subset does not translate. Taps,
+    a sensor, a goal, timer, random and freshness logic (the transitions
+    they guard become external parameters), logic writing a slot, a
+    machine the entry does not reach, and an InteractionPoint. Every one
+    must be in the report, and --strict must fail.
+    """
+    defaultPrim = "Corpus"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Corpus"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Layers"
+        {
+            def "Upper"
+            {
+            }
+
+            def "Lower"
+            {
+            }
+
+            def "Face"
+            {
+            }
+        }
+
+        def "Ctrl"
+        {
+            def "Hand_ctrl"
+            {
+            }
+
+            def "FootIk_ctrl"
+            {
+            }
+
+            def "Root_ctrl"
+            {
+            }
+        }
+
+        def "Movers"
+        {
+            def "Gait"
+            {
+                custom double inputs:speed = 0
+                custom double inputs:lean = 0
+            }
+        }
+
+        def "Sensors"
+        {
+            def "Contact"
+            {
+                custom bool outputs:contact
+                custom float outputs:height
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "corpus.runtimeOnly"
+        uniform double brain:tickRate = 60
+        uniform int brain:seed = 3
+        rel brain:rig = </Corpus/Rig>
+        rel brain:entry = </Corpus/Brain/Main>
+
+        def BrainIntentSource "Ai"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.ai"
+            uniform token brain:sourceKind = "ai"
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.memory"
+            bool slot:contact = false
+            float slot:height = 0
+            float3 slot:target = (0, 0, 0)
+            float slot:patrolScore = 0.5
+            bool slot:tired = false
+            bool slot:tired.connect = </Corpus/Brain/Tired.outputs:result>
+        }
+
+        def BrainTapBinding "Contact"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.tapContact"
+            rel brain:tap = </Corpus/Rig/Sensors/Contact.outputs:contact>
+            rel brain:slot = </Corpus/Brain/Memory.slot:contact>
+        }
+
+        def BrainTapBinding "Height"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.tapHeight"
+            rel brain:tap = </Corpus/Rig/Sensors/Contact.outputs:height>
+            rel brain:slot = </Corpus/Brain/Memory.slot:height>
+            uniform float brain:confidence = 0.8
+        }
+
+        def BrainSensor "Eyes"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.eyes"
+            rel brain:origin = </Corpus/Rig/Ctrl/Root_ctrl>
+            rel brain:resultSlot = </Corpus/Brain/Memory.slot:target>
+        }
+
+        def BrainLogicNode "Awake"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.awake"
+            uniform token brain:op = "timer.elapsed"
+            bool inputs:a = true
+            float outputs:result
+        }
+
+        def BrainLogicNode "Tired"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.tiredNode"
+            uniform token brain:op = "compare.greater"
+            float inputs:a.connect = </Corpus/Brain/Awake.outputs:result>
+            float inputs:b = 0.5
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Coin"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.coin"
+            uniform token brain:op = "random.chance"
+            float inputs:probability = 0.1
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Fresh"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.fresh"
+            uniform token brain:op = "fresh.bool"
+            bool inputs:value.connect = </Corpus/Brain/Memory.slot:contact>
+            float inputs:maxAge = 0.1
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Unused"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.unused"
+            uniform token brain:op = "compare.less"
+            float inputs:a.connect = </Corpus/Brain/Memory.slot:height>
+            bool outputs:result
+        }
+
+        def BrainGoal "Patrol"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.goalPatrol"
+            rel brain:score = </Corpus/Brain/Memory.slot:patrolScore>
+            rel brain:enter = </Corpus/Brain/Main/Patrol>
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.main"
+            rel brain:initial = </Corpus/Brain/Main/Patrol>
+
+            def BrainState "Patrol"
+            {
+                uniform string brain:id = "corpus.runtimeOnly.patrol"
+
+                def BrainTransition "ToRest"
+                {
+                    uniform string brain:id = "corpus.runtimeOnly.toRest"
+                    rel brain:to = </Corpus/Brain/Main/Rest>
+                    rel brain:guard = </Corpus/Brain/Tired.outputs:result>
+                }
+
+                def BrainTransition "ToGamble"
+                {
+                    uniform string brain:id = "corpus.runtimeOnly.toGamble"
+                    rel brain:to = </Corpus/Brain/Main/Rest>
+                    rel brain:guard = </Corpus/Brain/Coin.outputs:result>
+                }
+
+                def BrainTransition "ToCheck"
+                {
+                    uniform string brain:id = "corpus.runtimeOnly.toCheck"
+                    rel brain:to = </Corpus/Brain/Main/Rest>
+                    rel brain:guard = </Corpus/Brain/Fresh.outputs:result>
+                }
+            }
+
+            def BrainState "Rest"
+            {
+                uniform string brain:id = "corpus.runtimeOnly.rest"
+            }
+        }
+
+        def BrainStateMachine "Orphan"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.orphan"
+            rel brain:initial = </Corpus/Brain/Orphan/Only>
+
+            def BrainState "Only"
+            {
+                uniform string brain:id = "corpus.runtimeOnly.orphanOnly"
+            }
+        }
+    }
+
+    def Xform "Bench"
+    {
+        def BrainInteractionPoint "Seat"
+        {
+            uniform string brain:id = "corpus.runtimeOnly.seat"
+            uniform token brain:interaction = "sit"
+            uniform token[] brain:tags = ["seat"]
+        }
+    }
+}

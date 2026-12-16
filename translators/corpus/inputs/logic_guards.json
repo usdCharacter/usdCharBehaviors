@@ -1,0 +1,21 @@
+{
+  "ticks": 60,
+  "steps": [
+    {"from": 5, "to": 5, "channels": {"X": 0.1, "Y": 0.6}},
+    {"from": 8, "to": 8, "channels": {"X": 1.0}},
+    {"from": 10, "to": 10, "channels": {"P": true}},
+    {"from": 15, "to": 15, "channels": {"Y": -1.0}},
+    {"from": 20, "to": 20, "channels": {"X": 0.95, "Y": 0.2, "P": true, "Q": true}},
+    {"from": 22, "to": 22, "channels": {"X": 1.0}},
+    {"from": 25, "to": 27, "channels": {"Hold": true, "X": 0.1, "Y": 0.6}},
+    {"from": 28, "to": 28, "channels": {"X": 0.1, "Y": 0.6}},
+    {"from": 30, "to": 30, "channels": {"X": 1.0}},
+    {"from": 33, "to": 33, "channels": {"E": true}},
+    {"from": 40, "to": 40, "channels": {"P": true, "X": 0.1, "Y": 0.6}},
+    {"from": 42, "to": 42, "channels": {"X": 1.0}},
+    {"from": 45, "to": 45, "channels": {"X": 0.95, "Y": 0.2, "P": true}},
+    {"from": 48, "to": 48, "channels": {"X": 3.0}},
+    {"from": 52, "to": 52, "channels": {"X": 2.0}},
+    {"from": 53, "to": 53, "channels": {"X": 2.0000002}}
+  ]
+}

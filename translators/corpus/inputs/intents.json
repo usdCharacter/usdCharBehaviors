@@ -1,0 +1,15 @@
+{
+  "ticks": 80,
+  "steps": [
+    {"from": 1, "to": 80, "channels": {"Move": [0.3, -2.0], "Aim": [0.0, 1.0, 0.5]}},
+    {"from": 5, "to": 9, "channels": {"Throttle": 0.5}},
+    {"from": 10, "to": 12, "channels": {"Throttle": 0.50000006}},
+    {"from": 13, "to": 20, "channels": {"Throttle": 2.0}},
+    {"from": 21, "to": 21, "channels": {"Throttle": -1.0}},
+    {"from": 30, "to": 30, "channels": {"Fire": true}},
+    {"from": 31, "to": 31, "channels": {"Fire": true}},
+    {"from": 40, "to": 50, "channels": {"Crouch": true, "Throttle": 0.9}},
+    {"from": 52, "to": 52, "channels": {"Fire": true, "Throttle": 0.9}},
+    {"from": 60, "to": 80, "channels": {"Throttle": 0.75}}
+  ]
+}

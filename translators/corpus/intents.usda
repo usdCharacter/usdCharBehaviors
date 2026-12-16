@@ -1,0 +1,296 @@
+#usda 1.0
+(
+    """
+    Corpus: IntentChannel of every value type (quatf has no input action
+    type and is dropped), an Out channel, ranges and defaults, and the
+    input profile: an InputMap with bindings in two contexts (one consuming,
+    following an Out channel), triggers, a modifier and a device no engine
+    table knows (gamepad:gyro, dropped).
+    """
+    defaultPrim = "Corpus"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Corpus"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Layers"
+        {
+            def "Upper"
+            {
+            }
+
+            def "Lower"
+            {
+            }
+
+            def "Face"
+            {
+            }
+        }
+
+        def "Ctrl"
+        {
+            def "Hand_ctrl"
+            {
+            }
+
+            def "FootIk_ctrl"
+            {
+            }
+
+            def "Root_ctrl"
+            {
+            }
+        }
+
+        def "Movers"
+        {
+            def "Gait"
+            {
+                custom double inputs:speed = 0
+                custom double inputs:lean = 0
+            }
+        }
+
+        def "Sensors"
+        {
+            def "Contact"
+            {
+                custom bool outputs:contact
+                custom float outputs:height
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "corpus.intents"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </Corpus/Rig>
+        rel brain:entry = </Corpus/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "corpus.intents.player"
+        }
+
+        def BrainIntentChannel "Move"
+        {
+            uniform string brain:id = "corpus.intents.move"
+            uniform token brain:semantic = "move"
+            uniform token brain:valueType = "float2"
+            uniform float2 brain:range = (-1, 1)
+            rel brain:slot = </Corpus/Brain/Memory.slot:move>
+        }
+
+        def BrainIntentChannel "Throttle"
+        {
+            uniform string brain:id = "corpus.intents.throttle"
+            uniform token brain:valueType = "float"
+            uniform float2 brain:range = (0, 1)
+            uniform float brain:default = 0.25
+            rel brain:slot = </Corpus/Brain/Memory.slot:throttle>
+        }
+
+        def BrainIntentChannel "Fire"
+        {
+            uniform string brain:id = "corpus.intents.fire"
+            uniform token brain:semantic = "action"
+            uniform token brain:valueType = "event"
+            rel brain:slot = </Corpus/Brain/Memory.slot:fire>
+        }
+
+        def BrainIntentChannel "Crouch"
+        {
+            uniform string brain:id = "corpus.intents.crouch"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:crouch>
+        }
+
+        def BrainIntentChannel "Aim"
+        {
+            uniform string brain:id = "corpus.intents.aim"
+            uniform token brain:semantic = "look"
+            uniform token brain:valueType = "float3"
+            rel brain:slot = </Corpus/Brain/Memory.slot:aim>
+        }
+
+        def BrainIntentChannel "Facing"
+        {
+            uniform string brain:id = "corpus.intents.facing"
+            uniform token brain:valueType = "quatf"
+            rel brain:slot = </Corpus/Brain/Memory.slot:facing>
+        }
+
+        def BrainIntentChannel "MenuOpen"
+        {
+            uniform string brain:id = "corpus.intents.menuOpen"
+            uniform token brain:direction = "out"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:menuOpen>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "corpus.intents.memory"
+            float2 slot:move = (0, 0)
+            float slot:throttle = 0
+            bool slot:fire = false
+            bool slot:crouch = false
+            float3 slot:aim = (0, 0, 0)
+            quatf slot:facing = (1, 0, 0, 0)
+            bool slot:menuOpen = false
+        }
+
+        def BrainLogicNode "Fast"
+        {
+            uniform string brain:id = "corpus.intents.fast"
+            uniform token brain:op = "compare.greater"
+            float inputs:a.connect = </Corpus/Brain/Memory.slot:throttle>
+            float inputs:b = 0.5
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Slow"
+        {
+            uniform string brain:id = "corpus.intents.slow"
+            uniform token brain:op = "compare.lessEqual"
+            float inputs:a.connect = </Corpus/Brain/Memory.slot:throttle>
+            float inputs:b = 0.5
+            bool outputs:result
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "corpus.intents.main"
+            rel brain:initial = </Corpus/Brain/Main/Idle>
+
+            def BrainState "Idle"
+            {
+                uniform string brain:id = "corpus.intents.idle"
+
+                def BrainTransition "ToShoot"
+                {
+                    uniform string brain:id = "corpus.intents.idle.toShoot"
+                    rel brain:to = </Corpus/Brain/Main/Shoot>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:fire>
+                    uniform int brain:priority = 1
+                    uniform double brain:blendTime = 0
+                }
+
+                def BrainTransition "ToDrive"
+                {
+                    uniform string brain:id = "corpus.intents.idle.toDrive"
+                    rel brain:to = </Corpus/Brain/Main/Drive>
+                    rel brain:guard = </Corpus/Brain/Fast.outputs:result>
+                    uniform double brain:blendTime = 0.05
+                }
+
+                def BrainTransition "ToSneak"
+                {
+                    uniform string brain:id = "corpus.intents.idle.toSneak"
+                    rel brain:to = </Corpus/Brain/Main/Sneak>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:crouch>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "Drive"
+            {
+                uniform string brain:id = "corpus.intents.drive"
+
+                def BrainTransition "ToIdle"
+                {
+                    uniform string brain:id = "corpus.intents.drive.toIdle"
+                    rel brain:to = </Corpus/Brain/Main/Idle>
+                    rel brain:guard = </Corpus/Brain/Slow.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "Shoot"
+            {
+                uniform string brain:id = "corpus.intents.shoot"
+                uniform double brain:minDuration = 0.05
+
+                def BrainTransition "ToIdle"
+                {
+                    uniform string brain:id = "corpus.intents.shoot.toIdle"
+                    rel brain:to = </Corpus/Brain/Main/Idle>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "Sneak"
+            {
+                uniform string brain:id = "corpus.intents.sneak"
+
+                def BrainTransition "ToIdle"
+                {
+                    uniform string brain:id = "corpus.intents.sneak.toIdle"
+                    rel brain:to = </Corpus/Brain/Main/Idle>
+                    rel brain:guard = </Corpus/Brain/NotCrouch.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+        }
+
+        def BrainLogicNode "NotCrouch"
+        {
+            uniform string brain:id = "corpus.intents.notCrouch"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Corpus/Brain/Memory.slot:crouch>
+            bool outputs:result
+        }
+
+        # The input profile, in the same layer for the corpus (a production
+        # brain keeps it in its own layer, as examples/hero does).
+        def BrainInputContext "OnFoot"
+        {
+            uniform string brain:id = "corpus.intents.onFoot"
+            uniform int brain:priority = 1
+            bool brain:active = true
+        }
+
+        def BrainInputContext "Menu"
+        {
+            uniform string brain:id = "corpus.intents.menu"
+            uniform int brain:priority = 5
+            uniform bool brain:consumes = true
+            rel brain:activeWhen = </Corpus/Brain/MenuOpen>
+        }
+
+        def BrainInputMap "Pad" (
+            prepend apiSchemas = ["BrainInputBindingAPI:stick", "BrainInputBindingAPI:keys", "BrainInputBindingAPI:throttle", "BrainInputBindingAPI:fire", "BrainInputBindingAPI:menuFire", "BrainInputBindingAPI:crouch", "BrainInputBindingAPI:gyro"]
+        )
+        {
+            uniform string brain:id = "corpus.intents.pad"
+            uniform token brain:binding:stick:device = "gamepad:leftStick"
+            uniform float brain:binding:stick:deadzone = 0.2
+            rel brain:binding:stick:channel = </Corpus/Brain/Move>
+            rel brain:binding:stick:context = </Corpus/Brain/OnFoot>
+            uniform token brain:binding:keys:device = "keyboard:wasd"
+            uniform token[] brain:binding:keys:modifiers = ["normalize"]
+            rel brain:binding:keys:channel = </Corpus/Brain/Move>
+            uniform token brain:binding:throttle:device = "gamepad:rightTrigger"
+            rel brain:binding:throttle:channel = </Corpus/Brain/Throttle>
+            uniform token brain:binding:fire:device = "gamepad:south"
+            uniform token brain:binding:fire:trigger = "pressed"
+            rel brain:binding:fire:channel = </Corpus/Brain/Fire>
+            rel brain:binding:fire:context = </Corpus/Brain/OnFoot>
+            uniform token brain:binding:menuFire:device = "gamepad:south"
+            uniform token brain:binding:menuFire:trigger = "released"
+            rel brain:binding:menuFire:channel = </Corpus/Brain/Fire>
+            rel brain:binding:menuFire:context = </Corpus/Brain/Menu>
+            uniform token brain:binding:crouch:device = "keyboard:c"
+            uniform token brain:binding:crouch:trigger = "held"
+            uniform float brain:binding:crouch:holdTime = 0.2
+            rel brain:binding:crouch:channel = </Corpus/Brain/Crouch>
+            uniform token brain:binding:gyro:device = "gamepad:gyro"
+            rel brain:binding:gyro:channel = </Corpus/Brain/Aim>
+        }
+    }
+}

@@ -1,0 +1,202 @@
+#usda 1.0
+(
+    """
+    Corpus: Locomotion, capsule and rootMotion (the modes that translate).
+    The capsule follows a float2 move slot (x, z on the ground), clamped to
+    maxSpeed and approached at maxAccel; its state is entered through a
+    cross-fade.
+    """
+    defaultPrim = "Corpus"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Corpus"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Layers"
+        {
+            def "Upper"
+            {
+            }
+
+            def "Lower"
+            {
+            }
+
+            def "Face"
+            {
+            }
+        }
+
+        def "Ctrl"
+        {
+            def "Hand_ctrl"
+            {
+            }
+
+            def "FootIk_ctrl"
+            {
+            }
+
+            def "Root_ctrl"
+            {
+            }
+        }
+
+        def "Movers"
+        {
+            def "Gait"
+            {
+                custom double inputs:speed = 0
+                custom double inputs:lean = 0
+            }
+        }
+
+        def "Sensors"
+        {
+            def "Contact"
+            {
+                custom bool outputs:contact
+                custom float outputs:height
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "corpus.loco"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </Corpus/Rig>
+        rel brain:entry = </Corpus/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "corpus.loco.player"
+        }
+
+        def BrainIntentChannel "Move"
+        {
+            uniform string brain:id = "corpus.loco.moveCh"
+            uniform token brain:valueType = "float2"
+            rel brain:slot = </Corpus/Brain/Memory.slot:move>
+        }
+
+        def BrainIntentChannel "Walk"
+        {
+            uniform string brain:id = "corpus.loco.walkCh"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:walk>
+        }
+
+        def BrainIntentChannel "Roll"
+        {
+            uniform string brain:id = "corpus.loco.rollCh"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:roll>
+        }
+
+        def BrainIntentChannel "Fly"
+        {
+            uniform string brain:id = "corpus.loco.flyCh"
+            uniform token brain:valueType = "float3"
+            rel brain:slot = </Corpus/Brain/Memory.slot:fly>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "corpus.loco.memory"
+            float2 slot:move = (0, 0)
+            float3 slot:fly = (0, 0, 0)
+            bool slot:walk = false
+            bool slot:roll = false
+        }
+
+        def BrainLogicNode "NotWalk"
+        {
+            uniform string brain:id = "corpus.loco.notWalk"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Corpus/Brain/Memory.slot:walk>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "NotRoll"
+        {
+            uniform string brain:id = "corpus.loco.notRoll"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Corpus/Brain/Memory.slot:roll>
+            bool outputs:result
+        }
+
+        def BrainLocomotion "Capsule"
+        {
+            uniform string brain:id = "corpus.loco.capsule"
+            uniform token brain:mode = "capsule"
+            rel brain:move = </Corpus/Brain/Memory.slot:move>
+            uniform double brain:maxSpeed = 4
+            uniform double brain:maxAccel = 8
+        }
+
+        def BrainLocomotion "Rolling"
+        {
+            uniform string brain:id = "corpus.loco.rolling"
+            uniform token brain:mode = "rootMotion"
+            rel brain:move = </Corpus/Brain/Memory.slot:fly>
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "corpus.loco.main"
+            rel brain:initial = </Corpus/Brain/Main/Stand>
+
+            def BrainState "Stand"
+            {
+                uniform string brain:id = "corpus.loco.stand"
+
+                def BrainTransition "ToWalk"
+                {
+                    uniform string brain:id = "corpus.loco.stand.toWalk"
+                    rel brain:to = </Corpus/Brain/Main/Walk>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:walk>
+                    uniform double brain:blendTime = 0.2
+                }
+                def BrainTransition "ToRoll"
+                {
+                    uniform string brain:id = "corpus.loco.stand.toRoll"
+                    rel brain:to = </Corpus/Brain/Main/Roll>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:roll>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "Walk"
+            {
+                uniform string brain:id = "corpus.loco.walk"
+                rel brain:onEnter = </Corpus/Brain/Capsule>
+
+                def BrainTransition "ToStand"
+                {
+                    uniform string brain:id = "corpus.loco.walk.toStand"
+                    rel brain:to = </Corpus/Brain/Main/Stand>
+                    rel brain:guard = </Corpus/Brain/NotWalk.outputs:result>
+                    uniform double brain:blendTime = 0.1
+                }
+            }
+
+            def BrainState "Roll"
+            {
+                uniform string brain:id = "corpus.loco.roll"
+                rel brain:onUpdate = </Corpus/Brain/Rolling>
+
+                def BrainTransition "ToStand"
+                {
+                    uniform string brain:id = "corpus.loco.roll.toStand"
+                    rel brain:to = </Corpus/Brain/Main/Stand>
+                    rel brain:guard = </Corpus/Brain/NotRoll.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+        }
+    }
+}

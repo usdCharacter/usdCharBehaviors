@@ -1,0 +1,12 @@
+{
+  "ticks": 60,
+  "steps": [
+    {"from": 2, "to": 2, "channels": {"Jump": true}},
+    {"from": 5, "to": 12, "channels": {"Moving": true}},
+    {"from": 9, "to": 9, "channels": {"Jump": true}},
+    {"from": 13, "to": 13, "channels": {"Jump": true}},
+    {"from": 30, "to": 40, "channels": {"Moving": true}},
+    {"from": 33, "to": 33, "channels": {"Jump": true}},
+    {"from": 41, "to": 41, "channels": {"Jump": true}}
+  ]
+}

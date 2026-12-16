@@ -1,0 +1,14 @@
+; The Godot project the Godot translator's conformance test runs in
+; (translators/tests/godotConformance.py). The test copies it to a scratch
+; directory, puts a translation under res://gen/, merges the translation's
+; [input] fragment into this file and runs runner.gd headless.
+
+config_version=5
+
+[application]
+
+config/name="usdBrain translator conformance"
+
+[physics]
+
+common/physics_ticks_per_second=60

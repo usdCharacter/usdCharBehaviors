@@ -1,0 +1,315 @@
+#usda 1.0
+(
+    """
+    Corpus: LogicNode as transition conditions. Every comparison (one
+    with the constant on the left), and, or, xor, not, an event slot, nodes
+    feeding nodes; two transitions to one state with another between them
+    in check order (engines that keep one transition per pair of states
+    must not let the later one jump the queue), and a self transition that
+    blocks the transitions after it.
+    """
+    defaultPrim = "Corpus"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Corpus"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Layers"
+        {
+            def "Upper"
+            {
+            }
+
+            def "Lower"
+            {
+            }
+
+            def "Face"
+            {
+            }
+        }
+
+        def "Ctrl"
+        {
+            def "Hand_ctrl"
+            {
+            }
+
+            def "FootIk_ctrl"
+            {
+            }
+
+            def "Root_ctrl"
+            {
+            }
+        }
+
+        def "Movers"
+        {
+            def "Gait"
+            {
+                custom double inputs:speed = 0
+                custom double inputs:lean = 0
+            }
+        }
+
+        def "Sensors"
+        {
+            def "Contact"
+            {
+                custom bool outputs:contact
+                custom float outputs:height
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "corpus.logic"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </Corpus/Rig>
+        rel brain:entry = </Corpus/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "corpus.logic.player"
+        }
+
+        def BrainIntentChannel "X"
+        {
+            uniform string brain:id = "corpus.logic.x"
+            uniform token brain:valueType = "float"
+            rel brain:slot = </Corpus/Brain/Memory.slot:x>
+        }
+
+        def BrainIntentChannel "Y"
+        {
+            uniform string brain:id = "corpus.logic.y"
+            uniform token brain:valueType = "float"
+            rel brain:slot = </Corpus/Brain/Memory.slot:y>
+        }
+
+        def BrainIntentChannel "P"
+        {
+            uniform string brain:id = "corpus.logic.p"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:p>
+        }
+
+        def BrainIntentChannel "Q"
+        {
+            uniform string brain:id = "corpus.logic.q"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:q>
+        }
+
+        def BrainIntentChannel "E"
+        {
+            uniform string brain:id = "corpus.logic.e"
+            uniform token brain:valueType = "event"
+            rel brain:slot = </Corpus/Brain/Memory.slot:e>
+        }
+
+        def BrainIntentChannel "Hold"
+        {
+            uniform string brain:id = "corpus.logic.hold"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:hold>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "corpus.logic.memory"
+            float slot:x = 0
+            float slot:y = 0
+            bool slot:p = false
+            bool slot:q = false
+            bool slot:e = false
+            bool slot:hold = false
+        }
+
+        def BrainLogicNode "XLow"
+        {
+            uniform string brain:id = "corpus.logic.xLow"
+            uniform token brain:op = "compare.less"
+            float inputs:a.connect = </Corpus/Brain/Memory.slot:x>
+            float inputs:b = 0.3
+            bool outputs:result
+        }
+
+        def BrainLogicNode "YHigh"
+        {
+            uniform string brain:id = "corpus.logic.yHigh"
+            uniform token brain:op = "compare.greaterEqual"
+            float inputs:a.connect = </Corpus/Brain/Memory.slot:y>
+            float inputs:b = 0.5
+            bool outputs:result
+        }
+
+        def BrainLogicNode "B1Guard"
+        {
+            uniform string brain:id = "corpus.logic.b1"
+            uniform token brain:op = "bool.and"
+            bool inputs:a.connect = </Corpus/Brain/XLow.outputs:result>
+            bool inputs:b.connect = </Corpus/Brain/YHigh.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "PXorQ"
+        {
+            uniform string brain:id = "corpus.logic.pxorq"
+            uniform token brain:op = "bool.xor"
+            bool inputs:a.connect = </Corpus/Brain/Memory.slot:p>
+            bool inputs:b.connect = </Corpus/Brain/Memory.slot:q>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "YNonZero"
+        {
+            uniform string brain:id = "corpus.logic.yNonZero"
+            uniform token brain:op = "compare.notEqual"
+            float inputs:a.connect = </Corpus/Brain/Memory.slot:y>
+            float inputs:b = 0
+            bool outputs:result
+        }
+
+        def BrainLogicNode "B2Guard"
+        {
+            uniform string brain:id = "corpus.logic.b2"
+            uniform token brain:op = "bool.and"
+            bool inputs:a.connect = </Corpus/Brain/YNonZero.outputs:result>
+            bool inputs:b.connect = </Corpus/Brain/Memory.slot:p>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "XIsOne"
+        {
+            uniform string brain:id = "corpus.logic.xIsOne"
+            uniform token brain:op = "compare.equal"
+            float inputs:a.connect = </Corpus/Brain/Memory.slot:x>
+            float inputs:b = 1
+            bool outputs:result
+        }
+
+        def BrainLogicNode "YVeryLow"
+        {
+            uniform string brain:id = "corpus.logic.yVeryLow"
+            uniform token brain:op = "compare.lessEqual"
+            float inputs:a.connect = </Corpus/Brain/Memory.slot:y>
+            float inputs:b = -1
+            bool outputs:result
+        }
+
+        def BrainLogicNode "XBig"
+        {
+            uniform string brain:id = "corpus.logic.xBig"
+            uniform token brain:op = "compare.less"
+            float inputs:a = 2
+            float inputs:b.connect = </Corpus/Brain/Memory.slot:x>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "BackFromC"
+        {
+            uniform string brain:id = "corpus.logic.backFromC"
+            uniform token brain:op = "bool.or"
+            bool inputs:a.connect = </Corpus/Brain/YVeryLow.outputs:result>
+            bool inputs:b.connect = </Corpus/Brain/XBig.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "corpus.logic.main"
+            rel brain:initial = </Corpus/Brain/Main/A>
+
+            def BrainState "A"
+            {
+                uniform string brain:id = "corpus.logic.a"
+
+                def BrainTransition "Stay"
+                {
+                    uniform string brain:id = "corpus.logic.a.stay"
+                    rel brain:to = </Corpus/Brain/Main/A>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:hold>
+                    uniform double brain:blendTime = 0
+                    uniform int brain:priority = 9
+                }
+                def BrainTransition "ToB1"
+                {
+                    uniform string brain:id = "corpus.logic.a.toB1"
+                    rel brain:to = </Corpus/Brain/Main/B>
+                    rel brain:guard = </Corpus/Brain/B1Guard.outputs:result>
+                    uniform double brain:blendTime = 0
+                    uniform int brain:priority = 8
+                }
+                def BrainTransition "ToC"
+                {
+                    uniform string brain:id = "corpus.logic.a.toC"
+                    rel brain:to = </Corpus/Brain/Main/C>
+                    rel brain:guard = </Corpus/Brain/PXorQ.outputs:result>
+                    uniform double brain:blendTime = 0
+                    uniform int brain:priority = 7
+                }
+                def BrainTransition "ToB2"
+                {
+                    uniform string brain:id = "corpus.logic.a.toB2"
+                    rel brain:to = </Corpus/Brain/Main/B>
+                    rel brain:guard = </Corpus/Brain/B2Guard.outputs:result>
+                    uniform double brain:blendTime = 0
+                    uniform int brain:priority = 6
+                }
+                def BrainTransition "ToD"
+                {
+                    uniform string brain:id = "corpus.logic.a.toD"
+                    rel brain:to = </Corpus/Brain/Main/D>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:e>
+                    uniform double brain:blendTime = 0
+                    uniform int brain:priority = 5
+                }
+            }
+
+            def BrainState "B"
+            {
+                uniform string brain:id = "corpus.logic.b"
+
+                def BrainTransition "ToA"
+                {
+                    uniform string brain:id = "corpus.logic.b.toA"
+                    rel brain:to = </Corpus/Brain/Main/A>
+                    rel brain:guard = </Corpus/Brain/XIsOne.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "C"
+            {
+                uniform string brain:id = "corpus.logic.c"
+
+                def BrainTransition "ToA"
+                {
+                    uniform string brain:id = "corpus.logic.c.toA"
+                    rel brain:to = </Corpus/Brain/Main/A>
+                    rel brain:guard = </Corpus/Brain/BackFromC.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "D"
+            {
+                uniform string brain:id = "corpus.logic.d"
+                uniform double brain:minDuration = 0.05
+
+                def BrainTransition "ToA"
+                {
+                    uniform string brain:id = "corpus.logic.d.toA"
+                    rel brain:to = </Corpus/Brain/Main/A>
+                    uniform double brain:blendTime = 0
+                }
+            }
+        }
+    }
+}

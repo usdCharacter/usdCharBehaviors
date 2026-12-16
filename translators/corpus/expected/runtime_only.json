@@ -1,0 +1,333 @@
+{
+  "godot": {
+    "dropped": [
+      [
+        "Goal",
+        "Patrol"
+      ],
+      [
+        "InteractionPoint",
+        "/Corpus/Bench/Seat"
+      ],
+      [
+        "LogicNode",
+        "Awake"
+      ],
+      [
+        "LogicNode",
+        "Coin"
+      ],
+      [
+        "LogicNode",
+        "Fresh"
+      ],
+      [
+        "LogicNode",
+        "Tired"
+      ],
+      [
+        "LogicNode",
+        "Unused"
+      ],
+      [
+        "Sensor",
+        "Eyes"
+      ],
+      [
+        "SlotWrite",
+        "Memory.slot:tired"
+      ],
+      [
+        "StateMachine",
+        "Orphan"
+      ],
+      [
+        "TapBinding",
+        "Contact"
+      ],
+      [
+        "TapBinding",
+        "Height"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "AnimationTree parameters"
+      ],
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "StateMachine",
+        "Main",
+        "interrupting a cross-fade"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToCheck",
+        "condition is the external parameter 'guard_Patrol_ToCheck'"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToGamble",
+        "condition is the external parameter 'guard_Patrol_ToGamble'"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToRest",
+        "condition is the external parameter 'guard_Patrol_ToRest'"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 0
+  },
+  "omniverse": {
+    "dropped": [
+      [
+        "Goal",
+        "Patrol"
+      ],
+      [
+        "InteractionPoint",
+        "/Corpus/Bench/Seat"
+      ],
+      [
+        "LogicNode",
+        "Awake"
+      ],
+      [
+        "LogicNode",
+        "Coin"
+      ],
+      [
+        "LogicNode",
+        "Fresh"
+      ],
+      [
+        "LogicNode",
+        "Tired"
+      ],
+      [
+        "LogicNode",
+        "Unused"
+      ],
+      [
+        "Sensor",
+        "Eyes"
+      ],
+      [
+        "SlotWrite",
+        "Memory.slot:tired"
+      ],
+      [
+        "StateMachine",
+        "Orphan"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BrainRoot",
+        "/Corpus/Brain",
+        "execution"
+      ],
+      [
+        "BrainRoot",
+        "/Corpus/Brain",
+        "write timing"
+      ],
+      [
+        "TapBinding",
+        "Contact",
+        "carried: a usdBrain.TapRead node (extra data Kit keeps and ignores)"
+      ],
+      [
+        "TapBinding",
+        "Height",
+        "carried: a usdBrain.TapRead node (extra data Kit keeps and ignores)"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToCheck",
+        "condition is the external parameter 'guard_Patrol_ToCheck'"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToGamble",
+        "condition is the external parameter 'guard_Patrol_ToGamble'"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToRest",
+        "condition is the external parameter 'guard_Patrol_ToRest'"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 12
+  },
+  "unity": {
+    "dropped": [
+      [
+        "Goal",
+        "Patrol"
+      ],
+      [
+        "InteractionPoint",
+        "/Corpus/Bench/Seat"
+      ],
+      [
+        "LogicNode",
+        "Awake"
+      ],
+      [
+        "LogicNode",
+        "Coin"
+      ],
+      [
+        "LogicNode",
+        "Fresh"
+      ],
+      [
+        "LogicNode",
+        "Tired"
+      ],
+      [
+        "LogicNode",
+        "Unused"
+      ],
+      [
+        "Sensor",
+        "Eyes"
+      ],
+      [
+        "SlotWrite",
+        "Memory.slot:tired"
+      ],
+      [
+        "StateMachine",
+        "Orphan"
+      ],
+      [
+        "TapBinding",
+        "Contact"
+      ],
+      [
+        "TapBinding",
+        "Height"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToCheck",
+        "condition is the external parameter 'guard_Patrol_ToCheck'"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToGamble",
+        "condition is the external parameter 'guard_Patrol_ToGamble'"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToRest",
+        "condition is the external parameter 'guard_Patrol_ToRest'"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  },
+  "unreal": {
+    "dropped": [
+      [
+        "Goal",
+        "Patrol"
+      ],
+      [
+        "InteractionPoint",
+        "/Corpus/Bench/Seat"
+      ],
+      [
+        "LogicNode",
+        "Awake"
+      ],
+      [
+        "LogicNode",
+        "Coin"
+      ],
+      [
+        "LogicNode",
+        "Fresh"
+      ],
+      [
+        "LogicNode",
+        "Tired"
+      ],
+      [
+        "LogicNode",
+        "Unused"
+      ],
+      [
+        "Sensor",
+        "Eyes"
+      ],
+      [
+        "SlotWrite",
+        "Memory.slot:tired"
+      ],
+      [
+        "StateMachine",
+        "Orphan"
+      ],
+      [
+        "TapBinding",
+        "Contact"
+      ],
+      [
+        "TapBinding",
+        "Height"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "StateMachine",
+        "Main",
+        "states in two assets"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToCheck",
+        "condition is the external parameter 'guard_Patrol_ToCheck'"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToGamble",
+        "condition is the external parameter 'guard_Patrol_ToGamble'"
+      ],
+      [
+        "Transition",
+        "Main/Patrol/ToRest",
+        "condition is the external parameter 'guard_Patrol_ToRest'"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  }
+}

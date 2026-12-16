@@ -1,0 +1,13 @@
+{
+  "ticks": 120,
+  "steps": [
+    {"from": 1, "to": 120, "channels": {"UpperWeight": 0.5}},
+    {"from": 5, "to": 30, "channels": {"Aim": true}},
+    {"from": 12, "to": 18, "channels": {"Aim": true, "UpperWeight": 2.0}},
+    {"from": 25, "to": 45, "channels": {"Run": true}},
+    {"from": 60, "to": 62, "channels": {"Aim": true}},
+    {"from": 66, "to": 70, "channels": {"Run": true}},
+    {"from": 71, "to": 120, "channels": {"UpperWeight": -1.0}},
+    {"from": 80, "to": 100, "channels": {"Run": true}}
+  ]
+}

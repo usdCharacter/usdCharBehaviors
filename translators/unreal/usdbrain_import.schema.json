@@ -1,0 +1,837 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/usdCharacter/usdCharBehaviors/translators/unreal/usdbrain_import.schema.json",
+  "title": "usdBrain Unreal import description",
+  "description": "One JSON file the Unreal translator writes per asset, plus the index that lists them. translators/tests/unreal_model.py validates every file against this schema (with the subset of JSON Schema it implements: type, const, enum, required, properties, additionalProperties false, items, minItems, minimum, $ref to $defs, oneOf).",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/index"
+    },
+    {
+      "$ref": "#/$defs/enhancedInput"
+    },
+    {
+      "$ref": "#/$defs/blackboard"
+    },
+    {
+      "$ref": "#/$defs/stateTree"
+    },
+    {
+      "$ref": "#/$defs/animBlueprint"
+    }
+  ],
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "assetPath": {
+      "type": "string",
+      "pattern": "^/Game/"
+    },
+    "index": {
+      "type": "object",
+      "required": [
+        "usdbrainUnreal",
+        "kind",
+        "brain",
+        "brainId",
+        "assetPath",
+        "descriptions",
+        "conventions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "usdbrainUnreal": {
+          "const": 1
+        },
+        "kind": {
+          "const": "Index"
+        },
+        "brain": {
+          "type": "string"
+        },
+        "brainId": {
+          "type": "string"
+        },
+        "assetPath": {
+          "$ref": "#/$defs/assetPath"
+        },
+        "descriptions": {
+          "type": "array",
+          "minItems": 4,
+          "items": {
+            "type": "string"
+          }
+        },
+        "conventions": {
+          "type": "string"
+        }
+      }
+    },
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "enum": [
+            "and",
+            "or",
+            "xor",
+            "not",
+            "<",
+            "<=",
+            ">",
+            ">=",
+            "==",
+            "!=",
+            "always",
+            "never"
+          ]
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/condition"
+          }
+        },
+        "param": {
+          "$ref": "#/$defs/name"
+        },
+        "other": {
+          "$ref": "#/$defs/name"
+        },
+        "value": {
+          "type": "number"
+        },
+        "constantA": {
+          "type": "number"
+        }
+      }
+    },
+    "trigger": {
+      "type": "object",
+      "required": [
+        "class"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "enum": [
+            "Pressed",
+            "Released",
+            "Hold",
+            "Tap"
+          ]
+        },
+        "HoldTimeThreshold": {
+          "type": "number",
+          "minimum": 0
+        },
+        "TapReleaseTimeThreshold": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "modifier": {
+      "type": "object",
+      "required": [
+        "class"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "enum": [
+            "DeadZone",
+            "Negate",
+            "SwizzleAxis"
+          ]
+        },
+        "LowerThreshold": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "enhancedInput": {
+      "type": "object",
+      "required": [
+        "usdbrainUnreal",
+        "kind",
+        "brain",
+        "brainId",
+        "assetPath",
+        "actions",
+        "mappingContexts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "usdbrainUnreal": {
+          "const": 1
+        },
+        "kind": {
+          "const": "EnhancedInput"
+        },
+        "brain": {
+          "type": "string"
+        },
+        "brainId": {
+          "type": "string"
+        },
+        "assetPath": {
+          "$ref": "#/$defs/assetPath"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "id",
+              "label",
+              "valueType",
+              "parameter"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name"
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "valueType": {
+                "enum": [
+                  "Boolean",
+                  "Axis1D",
+                  "Axis2D",
+                  "Axis3D"
+                ]
+              },
+              "parameter": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "mappingContexts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "id",
+              "priority",
+              "active",
+              "activeWhen",
+              "mappings"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name"
+              },
+              "id": {
+                "type": "string"
+              },
+              "priority": {
+                "type": "integer"
+              },
+              "active": {
+                "type": "boolean"
+              },
+              "activeWhen": {
+                "type": "string"
+              },
+              "mappings": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "action",
+                    "binding",
+                    "key",
+                    "modifiers",
+                    "triggers"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "action": {
+                      "$ref": "#/$defs/name"
+                    },
+                    "binding": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "$ref": "#/$defs/name"
+                    },
+                    "modifiers": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/modifier"
+                      }
+                    },
+                    "triggers": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/trigger"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "blackboard": {
+      "type": "object",
+      "required": [
+        "usdbrainUnreal",
+        "kind",
+        "brain",
+        "brainId",
+        "assetPath",
+        "keys"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "usdbrainUnreal": {
+          "const": 1
+        },
+        "kind": {
+          "const": "BlackboardData"
+        },
+        "brain": {
+          "type": "string"
+        },
+        "brainId": {
+          "type": "string"
+        },
+        "assetPath": {
+          "$ref": "#/$defs/assetPath"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "id",
+              "label",
+              "keyType",
+              "brainType",
+              "writtenBy",
+              "feed"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name"
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "keyType": {
+                "enum": [
+                  "Bool",
+                  "Int",
+                  "Float",
+                  "Vector",
+                  "Rotator"
+                ]
+              },
+              "brainType": {
+                "enum": [
+                  "bool",
+                  "int",
+                  "float",
+                  "float2",
+                  "float3",
+                  "quatf",
+                  "event"
+                ]
+              },
+              "writtenBy": {
+                "enum": [
+                  "input",
+                  "gameCode",
+                  "none"
+                ]
+              },
+              "feed": {
+                "enum": [
+                  "none",
+                  "channel",
+                  "tap",
+                  "sensor",
+                  "logic",
+                  "held",
+                  "external"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "holders": {
+      "type": "object",
+      "required": [
+        "always",
+        "hold",
+        "onExit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "always": {
+          "type": "boolean"
+        },
+        "hold": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "onExit": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "stateTree": {
+      "type": "object",
+      "required": [
+        "usdbrainUnreal",
+        "kind",
+        "brain",
+        "brainId",
+        "assetPath",
+        "schema",
+        "blackboard",
+        "tickRate",
+        "states",
+        "initial",
+        "brainRules",
+        "tasks"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "usdbrainUnreal": {
+          "const": 1
+        },
+        "kind": {
+          "const": "StateTree"
+        },
+        "brain": {
+          "type": "string"
+        },
+        "brainId": {
+          "type": "string"
+        },
+        "assetPath": {
+          "$ref": "#/$defs/assetPath"
+        },
+        "schema": {
+          "const": "StateTreeComponentSchema"
+        },
+        "blackboard": {
+          "$ref": "#/$defs/assetPath"
+        },
+        "tickRate": {
+          "type": "number",
+          "minimum": 0
+        },
+        "initial": {
+          "type": "integer",
+          "minimum": -1
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "id",
+              "label",
+              "transitions"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name"
+              },
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "transitions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "id",
+                    "label",
+                    "to",
+                    "trigger",
+                    "priority",
+                    "condition",
+                    "minDuration",
+                    "blendTicks",
+                    "curve",
+                    "interruptible"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "$ref": "#/$defs/name"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "trigger": {
+                      "const": "OnTick"
+                    },
+                    "priority": {
+                      "enum": [
+                        "Low",
+                        "Normal",
+                        "Medium",
+                        "High",
+                        "Critical"
+                      ]
+                    },
+                    "condition": {
+                      "$ref": "#/$defs/condition"
+                    },
+                    "minDuration": {
+                      "type": "object",
+                      "required": [
+                        "state",
+                        "minTicks"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "state": {
+                          "type": "string"
+                        },
+                        "minTicks": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "blendTicks": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "curve": {
+                      "enum": [
+                        0,
+                        1,
+                        2,
+                        3
+                      ]
+                    },
+                    "interruptible": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "brainRules": {
+          "type": "object",
+          "required": [
+            "tickRate",
+            "states",
+            "initial",
+            "parameters",
+            "actions",
+            "layers",
+            "events",
+            "locomotion",
+            "axisMap"
+          ],
+          "properties": {
+            "layers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "label",
+                  "source",
+                  "value",
+                  "rangeMin",
+                  "rangeMax",
+                  "fadeTicks",
+                  "holders"
+                ],
+                "properties": {
+                  "holders": {
+                    "$ref": "#/$defs/holders"
+                  },
+                  "fadeTicks": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "label",
+                  "terms",
+                  "edge",
+                  "windowTicks",
+                  "holders"
+                ],
+                "properties": {
+                  "edge": {
+                    "enum": [
+                      "rising",
+                      "falling",
+                      "level"
+                    ]
+                  },
+                  "holders": {
+                    "$ref": "#/$defs/holders"
+                  }
+                }
+              }
+            },
+            "locomotion": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "label",
+                  "mode",
+                  "move",
+                  "maxSpeed",
+                  "maxAccel",
+                  "holders"
+                ],
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "capsule",
+                      "rootMotion"
+                    ]
+                  },
+                  "holders": {
+                    "$ref": "#/$defs/holders"
+                  }
+                }
+              }
+            },
+            "axisMap": {
+              "type": "object",
+              "required": [
+                "axis",
+                "sign",
+                "metreScale",
+                "positionScale"
+              ]
+            }
+          }
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "does"
+            ]
+          }
+        }
+      }
+    },
+    "animBlueprint": {
+      "type": "object",
+      "required": [
+        "usdbrainUnreal",
+        "kind",
+        "brain",
+        "brainId",
+        "assetPath",
+        "skeleton",
+        "stateMachine",
+        "layers",
+        "controlRig",
+        "variables"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "usdbrainUnreal": {
+          "const": 1
+        },
+        "kind": {
+          "const": "AnimBlueprint"
+        },
+        "brain": {
+          "type": "string"
+        },
+        "brainId": {
+          "type": "string"
+        },
+        "assetPath": {
+          "$ref": "#/$defs/assetPath"
+        },
+        "skeleton": {
+          "type": "string"
+        },
+        "stateMachine": {
+          "type": "object",
+          "required": [
+            "name",
+            "states",
+            "transitions"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/name"
+            },
+            "states": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/name"
+              }
+            },
+            "transitions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "from",
+                  "to",
+                  "rule",
+                  "crossfadeSeconds",
+                  "blendOption"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "from": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "to": {
+                    "$ref": "#/$defs/name"
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "crossfadeSeconds": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "blendOption": {
+                    "enum": [
+                      "Linear",
+                      "Cubic",
+                      "QuadraticInOut"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "node",
+              "weightVariable",
+              "rigInput"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name"
+              },
+              "node": {
+                "const": "LayeredBlendPerBone"
+              },
+              "weightVariable": {
+                "$ref": "#/$defs/name"
+              },
+              "rigInput": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "controlRig": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "label",
+              "maps",
+              "rigInput",
+              "source"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/name"
+              },
+              "label": {
+                "type": "string"
+              },
+              "maps": {
+                "type": "string"
+              },
+              "rigInput": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        }
+      }
+    }
+  }
+}

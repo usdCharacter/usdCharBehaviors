@@ -1,0 +1,232 @@
+#usda 1.0
+(
+    """
+    Corpus: StateMachine, State and Transition. Priorities (ToRun before
+    ToWalk), a fromAny transition, minimum durations, every blend curve,
+    a non-interruptible blend and interruptible ones that get cut.
+    """
+    defaultPrim = "Corpus"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Corpus"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Layers"
+        {
+            def "Upper"
+            {
+            }
+
+            def "Lower"
+            {
+            }
+
+            def "Face"
+            {
+            }
+        }
+
+        def "Ctrl"
+        {
+            def "Hand_ctrl"
+            {
+            }
+
+            def "FootIk_ctrl"
+            {
+            }
+
+            def "Root_ctrl"
+            {
+            }
+        }
+
+        def "Movers"
+        {
+            def "Gait"
+            {
+                custom double inputs:speed = 0
+                custom double inputs:lean = 0
+            }
+        }
+
+        def "Sensors"
+        {
+            def "Contact"
+            {
+                custom bool outputs:contact
+                custom float outputs:height
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "corpus.sm"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </Corpus/Rig>
+        rel brain:entry = </Corpus/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "corpus.sm.player"
+        }
+
+        def BrainIntentChannel "Go"
+        {
+            uniform string brain:id = "corpus.sm.go"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:go>
+        }
+
+        def BrainIntentChannel "Alt"
+        {
+            uniform string brain:id = "corpus.sm.alt"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:alt>
+        }
+
+        def BrainIntentChannel "Stop"
+        {
+            uniform string brain:id = "corpus.sm.stop"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:stop>
+        }
+
+        def BrainIntentChannel "Panic"
+        {
+            uniform string brain:id = "corpus.sm.panic"
+            uniform token brain:valueType = "event"
+            rel brain:slot = </Corpus/Brain/Memory.slot:panic>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "corpus.sm.memory"
+            bool slot:go = false
+            bool slot:alt = false
+            bool slot:stop = false
+            bool slot:panic = false
+        }
+
+        def BrainLogicNode "AltGo"
+        {
+            uniform string brain:id = "corpus.sm.altGo"
+            uniform token brain:op = "bool.and"
+            bool inputs:a.connect = </Corpus/Brain/Memory.slot:go>
+            bool inputs:b.connect = </Corpus/Brain/Memory.slot:alt>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "NoAlt"
+        {
+            uniform string brain:id = "corpus.sm.noAlt"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Corpus/Brain/Memory.slot:alt>
+            bool outputs:result
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "corpus.sm.main"
+            rel brain:initial = </Corpus/Brain/Main/Idle>
+
+            def BrainState "Idle"
+            {
+                uniform string brain:id = "corpus.sm.idle"
+
+                def BrainTransition "ToWalk"
+                {
+                    uniform string brain:id = "corpus.sm.idle.toWalk"
+                    rel brain:to = </Corpus/Brain/Main/Walk>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:go>
+                    uniform double brain:blendTime = 0.1
+                    uniform token brain:blendCurve = "linear"
+                }
+
+                # Checked before ToWalk: higher priority.
+                def BrainTransition "ToRun"
+                {
+                    uniform string brain:id = "corpus.sm.idle.toRun"
+                    rel brain:to = </Corpus/Brain/Main/Run>
+                    rel brain:guard = </Corpus/Brain/AltGo.outputs:result>
+                    uniform int brain:priority = 5
+                    uniform double brain:blendTime = 0.2
+                    uniform token brain:blendCurve = "easeIn"
+                }
+            }
+
+            def BrainState "Walk"
+            {
+                uniform string brain:id = "corpus.sm.walk"
+                uniform double brain:minDuration = 0.1
+
+                def BrainTransition "ToIdle"
+                {
+                    uniform string brain:id = "corpus.sm.walk.toIdle"
+                    rel brain:to = </Corpus/Brain/Main/Idle>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:stop>
+                    uniform double brain:blendTime = 0.15
+                    uniform bool brain:interruptible = false
+                }
+
+                def BrainTransition "ToRun"
+                {
+                    uniform string brain:id = "corpus.sm.walk.toRun"
+                    rel brain:to = </Corpus/Brain/Main/Run>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:alt>
+                    uniform double brain:blendTime = 0.3
+                    uniform token brain:blendCurve = "easeOut"
+                }
+            }
+
+            def BrainState "Run"
+            {
+                uniform string brain:id = "corpus.sm.run"
+
+                def BrainTransition "ToWalk"
+                {
+                    uniform string brain:id = "corpus.sm.run.toWalk"
+                    rel brain:to = </Corpus/Brain/Main/Walk>
+                    rel brain:guard = </Corpus/Brain/NoAlt.outputs:result>
+                }
+
+                def BrainTransition "ToIdle"
+                {
+                    uniform string brain:id = "corpus.sm.run.toIdle"
+                    rel brain:to = </Corpus/Brain/Main/Idle>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:stop>
+                    uniform int brain:priority = 1
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "Fall"
+            {
+                uniform string brain:id = "corpus.sm.fall"
+                uniform double brain:minDuration = 0.25
+
+                # From every other state of Main, before anything else.
+                def BrainTransition "FromAnyToFall"
+                {
+                    uniform string brain:id = "corpus.sm.toFall"
+                    rel brain:to = </Corpus/Brain/Main/Fall>
+                    uniform bool brain:fromAny = true
+                    rel brain:guard = </Corpus/Brain/Memory.slot:panic>
+                    uniform int brain:priority = 10
+                    uniform double brain:blendTime = 0.05
+                }
+
+                def BrainTransition "ToIdle"
+                {
+                    uniform string brain:id = "corpus.sm.fall.toIdle"
+                    rel brain:to = </Corpus/Brain/Main/Idle>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:stop>
+                }
+            }
+        }
+    }
+}

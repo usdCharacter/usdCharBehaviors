@@ -1,0 +1,245 @@
+{
+  "godot": {
+    "dropped": [
+      [
+        "Goal",
+        "Patrol"
+      ],
+      [
+        "Goal",
+        "Rest"
+      ],
+      [
+        "InteractionPoint",
+        "/Bench/Seat"
+      ],
+      [
+        "LogicNode",
+        "Awake"
+      ],
+      [
+        "LogicNode",
+        "PatrolSpeed"
+      ],
+      [
+        "LogicNode",
+        "RestScore"
+      ],
+      [
+        "LogicNode",
+        "Steer"
+      ],
+      [
+        "LogicNode",
+        "Tired"
+      ],
+      [
+        "Sensor",
+        "Eyes"
+      ],
+      [
+        "Sensor",
+        "SeatFinder"
+      ],
+      [
+        "SlotWrite",
+        "Memory.slot:move"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "AnimationTree parameters"
+      ],
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 0
+  },
+  "omniverse": {
+    "dropped": [
+      [
+        "Goal",
+        "Patrol"
+      ],
+      [
+        "Goal",
+        "Rest"
+      ],
+      [
+        "InteractionPoint",
+        "/Bench/Seat"
+      ],
+      [
+        "LogicNode",
+        "Awake"
+      ],
+      [
+        "LogicNode",
+        "PatrolSpeed"
+      ],
+      [
+        "LogicNode",
+        "RestScore"
+      ],
+      [
+        "LogicNode",
+        "Steer"
+      ],
+      [
+        "LogicNode",
+        "Tired"
+      ],
+      [
+        "Sensor",
+        "Eyes"
+      ],
+      [
+        "Sensor",
+        "SeatFinder"
+      ],
+      [
+        "SlotWrite",
+        "Memory.slot:move"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BrainRoot",
+        "/Guard/Mind",
+        "execution"
+      ],
+      [
+        "BrainRoot",
+        "/Guard/Mind",
+        "write timing"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 12
+  },
+  "unity": {
+    "dropped": [
+      [
+        "Goal",
+        "Patrol"
+      ],
+      [
+        "Goal",
+        "Rest"
+      ],
+      [
+        "InteractionPoint",
+        "/Bench/Seat"
+      ],
+      [
+        "LogicNode",
+        "Awake"
+      ],
+      [
+        "LogicNode",
+        "PatrolSpeed"
+      ],
+      [
+        "LogicNode",
+        "RestScore"
+      ],
+      [
+        "LogicNode",
+        "Steer"
+      ],
+      [
+        "LogicNode",
+        "Tired"
+      ],
+      [
+        "Sensor",
+        "Eyes"
+      ],
+      [
+        "Sensor",
+        "SeatFinder"
+      ],
+      [
+        "SlotWrite",
+        "Memory.slot:move"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  },
+  "unreal": {
+    "dropped": [
+      [
+        "Goal",
+        "Patrol"
+      ],
+      [
+        "Goal",
+        "Rest"
+      ],
+      [
+        "InteractionPoint",
+        "/Bench/Seat"
+      ],
+      [
+        "LogicNode",
+        "Awake"
+      ],
+      [
+        "LogicNode",
+        "PatrolSpeed"
+      ],
+      [
+        "LogicNode",
+        "RestScore"
+      ],
+      [
+        "LogicNode",
+        "Steer"
+      ],
+      [
+        "LogicNode",
+        "Tired"
+      ],
+      [
+        "Sensor",
+        "Eyes"
+      ],
+      [
+        "Sensor",
+        "SeatFinder"
+      ],
+      [
+        "SlotWrite",
+        "Memory.slot:move"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  }
+}

@@ -1,0 +1,210 @@
+#usda 1.0
+(
+    """
+    Corpus: Blackboard. Slots of every type (bool, int, float, float2,
+    float3, quatf), a merge rule (lossy: one writer wins in the engines),
+    and float comparisons at the edge of float precision: a guard that
+    compares a slot with 0.1 exactly and one with 0.25 inclusive.
+    """
+    defaultPrim = "Corpus"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Corpus"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Layers"
+        {
+            def "Upper"
+            {
+            }
+
+            def "Lower"
+            {
+            }
+
+            def "Face"
+            {
+            }
+        }
+
+        def "Ctrl"
+        {
+            def "Hand_ctrl"
+            {
+            }
+
+            def "FootIk_ctrl"
+            {
+            }
+
+            def "Root_ctrl"
+            {
+            }
+        }
+
+        def "Movers"
+        {
+            def "Gait"
+            {
+                custom double inputs:speed = 0
+                custom double inputs:lean = 0
+            }
+        }
+
+        def "Sensors"
+        {
+            def "Contact"
+            {
+                custom bool outputs:contact
+                custom float outputs:height
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "corpus.bb"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </Corpus/Rig>
+        rel brain:entry = </Corpus/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "corpus.bb.player"
+        }
+
+        def BrainIntentChannel "Level"
+        {
+            uniform string brain:id = "corpus.bb.level"
+            uniform token brain:valueType = "float"
+            rel brain:slot = </Corpus/Brain/Memory.slot:level>
+        }
+
+        def BrainIntentChannel "Count"
+        {
+            uniform string brain:id = "corpus.bb.count"
+            uniform token brain:valueType = "float"
+            rel brain:slot = </Corpus/Brain/Memory.slot:countIn>
+        }
+
+        def BrainIntentChannel "Flag"
+        {
+            uniform string brain:id = "corpus.bb.flag"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:flag>
+        }
+
+        def BrainIntentChannel "Stick"
+        {
+            uniform string brain:id = "corpus.bb.stick"
+            uniform token brain:valueType = "float2"
+            rel brain:slot = </Corpus/Brain/Memory.slot:stick>
+        }
+
+        def BrainIntentChannel "Point"
+        {
+            uniform string brain:id = "corpus.bb.point"
+            uniform token brain:valueType = "float3"
+            rel brain:slot = </Corpus/Brain/Memory.slot:point>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "corpus.bb.memory"
+            float slot:level = 0
+            float slot:countIn = 0
+            bool slot:flag = false
+            int slot:counter = 7
+            float2 slot:stick = (0, 0)
+            float3 slot:point = (1, 2, 3)
+            quatf slot:turn = (1, 0, 0, 0)
+            float slot:peak = 0 (
+                customData = {
+                    token merge = "max"
+                }
+            )
+        }
+
+        def BrainLogicNode "AtQuarter"
+        {
+            uniform string brain:id = "corpus.bb.atQuarter"
+            uniform token brain:op = "compare.greaterEqual"
+            float inputs:a.connect = </Corpus/Brain/Memory.slot:level>
+            float inputs:b = 0.25
+            bool outputs:result
+        }
+
+        def BrainLogicNode "IsTenth"
+        {
+            uniform string brain:id = "corpus.bb.isTenth"
+            uniform token brain:op = "compare.equal"
+            float inputs:a.connect = </Corpus/Brain/Memory.slot:level>
+            float inputs:b = 0.1
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Either"
+        {
+            uniform string brain:id = "corpus.bb.either"
+            uniform token brain:op = "bool.or"
+            bool inputs:a.connect = </Corpus/Brain/AtQuarter.outputs:result>
+            bool inputs:b.connect = </Corpus/Brain/Memory.slot:flag>
+            bool outputs:result
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "corpus.bb.main"
+            rel brain:initial = </Corpus/Brain/Main/Low>
+
+            def BrainState "Low"
+            {
+                uniform string brain:id = "corpus.bb.low"
+
+                def BrainTransition "ToTenth"
+                {
+                    uniform string brain:id = "corpus.bb.low.toTenth"
+                    rel brain:to = </Corpus/Brain/Main/Tenth>
+                    rel brain:guard = </Corpus/Brain/IsTenth.outputs:result>
+                    uniform double brain:blendTime = 0
+                    uniform int brain:priority = 1
+                }
+                def BrainTransition "ToHigh"
+                {
+                    uniform string brain:id = "corpus.bb.low.toHigh"
+                    rel brain:to = </Corpus/Brain/Main/High>
+                    rel brain:guard = </Corpus/Brain/Either.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "Tenth"
+            {
+                uniform string brain:id = "corpus.bb.tenth"
+
+                def BrainTransition "ToLow"
+                {
+                    uniform string brain:id = "corpus.bb.tenth.toLow"
+                    rel brain:to = </Corpus/Brain/Main/Low>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "High"
+            {
+                uniform string brain:id = "corpus.bb.high"
+                uniform double brain:minDuration = 0.1
+
+                def BrainTransition "ToLow"
+                {
+                    uniform string brain:id = "corpus.bb.high.toLow"
+                    rel brain:to = </Corpus/Brain/Main/Low>
+                    uniform double brain:blendTime = 0
+                }
+            }
+        }
+    }
+}

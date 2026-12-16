@@ -1,0 +1,186 @@
+#usda 1.0
+(
+    """
+    Corpus: a StateMachine nested in a State. The translators flatten it:
+    Ground/Feet/Stand and Ground/Feet/Step become states of the one engine
+    machine, the parent transition ToAir leaves both, and the minimum
+    duration of Ground counts from entering Ground, not its child state.
+    Ticks at 30 Hz.
+    """
+    defaultPrim = "Corpus"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Corpus"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Layers"
+        {
+            def "Upper"
+            {
+            }
+
+            def "Lower"
+            {
+            }
+
+            def "Face"
+            {
+            }
+        }
+
+        def "Ctrl"
+        {
+            def "Hand_ctrl"
+            {
+            }
+
+            def "FootIk_ctrl"
+            {
+            }
+
+            def "Root_ctrl"
+            {
+            }
+        }
+
+        def "Movers"
+        {
+            def "Gait"
+            {
+                custom double inputs:speed = 0
+                custom double inputs:lean = 0
+            }
+        }
+
+        def "Sensors"
+        {
+            def "Contact"
+            {
+                custom bool outputs:contact
+                custom float outputs:height
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "corpus.nested"
+        uniform double brain:tickRate = 30
+        rel brain:rig = </Corpus/Rig>
+        rel brain:entry = </Corpus/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "corpus.nested.player"
+        }
+
+        def BrainIntentChannel "Jump"
+        {
+            uniform string brain:id = "corpus.nested.jump"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:jump>
+        }
+
+        def BrainIntentChannel "Moving"
+        {
+            uniform string brain:id = "corpus.nested.moving"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:moving>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "corpus.nested.memory"
+            bool slot:jump = false
+            bool slot:moving = false
+            bool slot:landed = false
+        }
+
+        def BrainLogicNode "Still"
+        {
+            uniform string brain:id = "corpus.nested.still"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Corpus/Brain/Memory.slot:moving>
+            bool outputs:result
+        }
+
+        def BrainLayerDrive "GroundLayer"
+        {
+            uniform string brain:id = "corpus.nested.groundLayer"
+            rel brain:layer = </Corpus/Rig/Layers/Lower>
+            double brain:value = 1
+            uniform double brain:fadeTime = 0.1
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "corpus.nested.main"
+            rel brain:initial = </Corpus/Brain/Main/Ground>
+
+            def BrainState "Ground"
+            {
+                uniform string brain:id = "corpus.nested.ground"
+                uniform double brain:minDuration = 0.1
+                rel brain:onEnter = </Corpus/Brain/GroundLayer>
+
+                def BrainTransition "ToAir"
+                {
+                    uniform string brain:id = "corpus.nested.ground.toAir"
+                    rel brain:to = </Corpus/Brain/Main/Air>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:jump>
+                    uniform double brain:blendTime = 0
+                }
+
+                def BrainStateMachine "Feet"
+                {
+                    uniform string brain:id = "corpus.nested.feet"
+                    rel brain:initial = </Corpus/Brain/Main/Ground/Feet/Stand>
+
+                    def BrainState "Stand"
+                    {
+                        uniform string brain:id = "corpus.nested.stand"
+
+                        def BrainTransition "ToStep"
+                        {
+                            uniform string brain:id = "corpus.nested.stand.toStep"
+                            rel brain:to = </Corpus/Brain/Main/Ground/Feet/Step>
+                            rel brain:guard = </Corpus/Brain/Memory.slot:moving>
+                            uniform double brain:blendTime = 0
+                        }
+                    }
+
+                    def BrainState "Step"
+                    {
+                        uniform string brain:id = "corpus.nested.step"
+                        uniform double brain:minDuration = 0.2
+
+                        def BrainTransition "ToStand"
+                        {
+                            uniform string brain:id = "corpus.nested.step.toStand"
+                            rel brain:to = </Corpus/Brain/Main/Ground/Feet/Stand>
+                            rel brain:guard = </Corpus/Brain/Still.outputs:result>
+                            uniform double brain:blendTime = 0
+                        }
+                    }
+                }
+            }
+
+            def BrainState "Air"
+            {
+                uniform string brain:id = "corpus.nested.air"
+                uniform double brain:minDuration = 0.2
+
+                def BrainTransition "ToGround"
+                {
+                    uniform string brain:id = "corpus.nested.air.toGround"
+                    rel brain:to = </Corpus/Brain/Main/Ground>
+                    rel brain:guard = </Corpus/Brain/Still.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,48 @@
+#usda 1.0
+(
+    """
+    A hand-made Action Graph in OmniGraph's USD layout as the design spec
+    cites it (OmniGraph and USD, NVIDIA): an OmniGraph prim with
+    evaluator:type = "execution" and an int2 fileFormatVersion, OmniGraphNode
+    children with node:type and node:typeVersion, inputs: and outputs:
+    attributes and .connect connections. None of these node types is one
+    the Omniverse translator writes, so a re-export must keep them untouched
+    (translators/tests/omniRoundTrip.cpp grafts them into a translated
+    graph). Not saved from Kit.
+    """
+    defaultPrim = "Scene"
+)
+
+def Xform "Scene"
+{
+    def OmniGraph "ActionGraph"
+    {
+        token evaluationMode = "Automatic"
+        token evaluator:type = "execution"
+        token fabricCacheBacking = "Shared"
+        int2 fileFormatVersion = (1, 9)
+        token pipelineStage = "pipelineStageSimulation"
+
+        def OmniGraphNode "studio_const" (
+            customData = {
+                string note = "a studio's own node; the translator must not touch it"
+            }
+        )
+        {
+            custom double inputs:value = 2.5
+            token node:type = "omni.graph.nodes.ConstantDouble"
+            int node:typeVersion = 1
+            custom double outputs:value
+        }
+
+        def OmniGraphNode "studio_scale"
+        {
+            custom double inputs:a
+            prepend double inputs:a.connect = </Scene/ActionGraph/studio_const.outputs:value>
+            custom double inputs:b = 4
+            token node:type = "studio.nodes.Scale"
+            int node:typeVersion = 3
+            custom double outputs:result
+        }
+    }
+}

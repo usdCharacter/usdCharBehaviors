@@ -1,0 +1,185 @@
+#usda 1.0
+(
+    """
+    Corpus: BrainEvent. Rising, falling and level edges, a window that
+    opens and closes (and drops edges while open), an event in a state's
+    onExit, payloads, and an event whose state is entered through a
+    cross-fade (inactive on the transition's own tick).
+    """
+    defaultPrim = "Corpus"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Corpus"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Layers"
+        {
+            def "Upper"
+            {
+            }
+
+            def "Lower"
+            {
+            }
+
+            def "Face"
+            {
+            }
+        }
+
+        def "Ctrl"
+        {
+            def "Hand_ctrl"
+            {
+            }
+
+            def "FootIk_ctrl"
+            {
+            }
+
+            def "Root_ctrl"
+            {
+            }
+        }
+
+        def "Movers"
+        {
+            def "Gait"
+            {
+                custom double inputs:speed = 0
+                custom double inputs:lean = 0
+            }
+        }
+
+        def "Sensors"
+        {
+            def "Contact"
+            {
+                custom bool outputs:contact
+                custom float outputs:height
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "corpus.events"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </Corpus/Rig>
+        rel brain:entry = </Corpus/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "corpus.events.player"
+        }
+
+        def BrainIntentChannel "Step"
+        {
+            uniform string brain:id = "corpus.events.stepCh"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:step>
+        }
+
+        def BrainIntentChannel "Air"
+        {
+            uniform string brain:id = "corpus.events.airCh"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:airborne>
+        }
+
+        def BrainIntentChannel "Attack"
+        {
+            uniform string brain:id = "corpus.events.attackCh"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:attack>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "corpus.events.memory"
+            bool slot:step = false
+            bool slot:airborne = false
+            bool slot:attack = false
+            bool slot:always = true
+            float slot:damage = 12.5
+        }
+
+        def BrainLogicNode "NotAttack"
+        {
+            uniform string brain:id = "corpus.events.notAttack"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Corpus/Brain/Memory.slot:attack>
+            bool outputs:result
+        }
+
+        # Always active: fires on every rising edge of step.
+        def BrainEvent "Footstep"
+        {
+            uniform string brain:id = "corpus.events.footstep"
+            rel brain:trigger = </Corpus/Brain/Memory.slot:step>
+            rel brain:payload = </Corpus/Brain/Memory.slot:damage>
+        }
+
+        # Always active: fires when airborne goes false.
+        def BrainEvent "Land"
+        {
+            uniform string brain:id = "corpus.events.land"
+            rel brain:trigger = </Corpus/Brain/Memory.slot:airborne>
+            uniform token brain:edge = "falling"
+        }
+
+        # Held by Attack: a level event with a 0.1 s window (6 ticks).
+        def BrainEvent "HitWindow"
+        {
+            uniform string brain:id = "corpus.events.hitWindow"
+            rel brain:trigger = </Corpus/Brain/Memory.slot:attack>
+            uniform token brain:edge = "level"
+            uniform double brain:window = 0.1
+            rel brain:payload = </Corpus/Brain/Memory.slot:damage>
+        }
+
+        # In Attack's onExit: active for the one tick Attack exits.
+        def BrainEvent "Recover"
+        {
+            uniform string brain:id = "corpus.events.recover"
+            rel brain:trigger = </Corpus/Brain/Memory.slot:always>
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "corpus.events.main"
+            rel brain:initial = </Corpus/Brain/Main/Idle>
+
+            def BrainState "Idle"
+            {
+                uniform string brain:id = "corpus.events.idle"
+
+                def BrainTransition "ToAttack"
+                {
+                    uniform string brain:id = "corpus.events.idle.toAttack"
+                    rel brain:to = </Corpus/Brain/Main/Attack>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:attack>
+                    uniform double brain:blendTime = 0.05
+                }
+            }
+
+            def BrainState "Attack"
+            {
+                uniform string brain:id = "corpus.events.attackState"
+                rel brain:onEnter = </Corpus/Brain/HitWindow>
+                rel brain:onExit = </Corpus/Brain/Recover>
+
+                def BrainTransition "ToIdle"
+                {
+                    uniform string brain:id = "corpus.events.attack.toIdle"
+                    rel brain:to = </Corpus/Brain/Main/Idle>
+                    rel brain:guard = </Corpus/Brain/NotAttack.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+        }
+    }
+}

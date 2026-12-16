@@ -1,0 +1,157 @@
+{
+  "godot": {
+    "dropped": [
+      [
+        "HardwareBridge",
+        "Ros2"
+      ],
+      [
+        "RigBinding",
+        "AnkleTarget"
+      ],
+      [
+        "Safety",
+        "Safety"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "AnimationTree parameters"
+      ],
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "RigBinding",
+        "ArmTargets",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "LegTargets",
+        "value path"
+      ]
+    ],
+    "runPath": true,
+    "unverified": 0
+  },
+  "omniverse": {
+    "dropped": [
+      [
+        "HardwareBridge",
+        "Ros2"
+      ],
+      [
+        "RigBinding",
+        "AnkleTarget"
+      ],
+      [
+        "Safety",
+        "Safety"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BrainRoot",
+        "/G1/Brain",
+        "execution"
+      ],
+      [
+        "BrainRoot",
+        "/G1/Brain",
+        "write timing"
+      ],
+      [
+        "RigBinding",
+        "ArmTargets",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "LegTargets",
+        "value path"
+      ]
+    ],
+    "runPath": true,
+    "unverified": 12
+  },
+  "unity": {
+    "dropped": [
+      [
+        "HardwareBridge",
+        "Ros2"
+      ],
+      [
+        "RigBinding",
+        "AnkleTarget"
+      ],
+      [
+        "Safety",
+        "Safety"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "RigBinding",
+        "ArmTargets",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "LegTargets",
+        "value path"
+      ]
+    ],
+    "runPath": true,
+    "unverified": 3
+  },
+  "unreal": {
+    "dropped": [
+      [
+        "HardwareBridge",
+        "Ros2"
+      ],
+      [
+        "RigBinding",
+        "AnkleTarget"
+      ],
+      [
+        "Safety",
+        "Safety"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "RigBinding",
+        "ArmTargets",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "LegTargets",
+        "value path"
+      ]
+    ],
+    "runPath": true,
+    "unverified": 3
+  }
+}

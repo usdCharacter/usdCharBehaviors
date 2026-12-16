@@ -1,0 +1,383 @@
+// Unit tests of the translators' shared core on hand-built descriptions:
+// JSON, conditions to DNF, names, conventions, the rig capability tables
+// with engine hints, the portable-subset analysis, stable ids across a
+// re-export, strict mode and the registry.
+
+#include "translators/core/conventions.h"
+#include "translators/core/portable.h"
+#include "translators/core/rigLimit.h"
+#include "translators/core/targets.h"
+#include "translators/core/translator.h"
+
+#include "brainBinary/hostKinds.h"
+
+#include <cstdio>
+#include <string>
+
+using namespace brainXlate;
+
+namespace {
+
+int failures = 0;
+
+#define CHECK(cond)                                                            \
+    do {                                                                       \
+        if (!(cond)) {                                                         \
+            std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__,        \
+                         __LINE__, #cond);                                     \
+            ++failures;                                                        \
+        }                                                                      \
+    } while (0)
+
+bool
+Has(const std::vector<ReportEntry> &list, ElementKind kind,
+    const std::string &label, const std::string &whatPart = {})
+{
+    for (const ReportEntry &e : list)
+        if (e.kind == kind && e.label == label &&
+            e.what.find(whatPart) != std::string::npos)
+            return true;
+    return false;
+}
+
+void
+TestJson()
+{
+    Json json;
+    std::string error;
+    CHECK(ParseJson("{\"a\": [1, 2.5, true, null, \"x\\n\\u0041\"], \"b\": {}}",
+                    &json, &error));
+    CHECK(json.Get("a").Size() == 5);
+    CHECK(json.Get("a")[1].AsNumber() == 2.5);
+    CHECK(json.Get("a")[4].AsString() == "x\nA");
+    CHECK(json.Write(false) == "{\"a\": [1, 2.5, true, null, \"x\\nA\"], \"b\": {}}");
+    CHECK(!ParseJson("{\"a\": 1,}", &json, &error));
+    CHECK(!ParseJson("[1] 2", &json, &error));
+    // A float reads back as the same float, and as the double it widens to.
+    CHECK(FormatFloat(0.1f) == "0.10000000149011612");
+    CHECK(FormatFloat(0.25f) == "0.25");
+    CHECK(FormatNumber(3) == "3");
+    CHECK(FormatNumber(-0.5) == "-0.5");
+}
+
+void
+TestDnf()
+{
+    // not (a xor (x < 0.5)) with a a bool parameter 0 and x a float 1.
+    Expr e = Expr::Unary(Expr::Kind::Not,
+                         Expr::Binary(Expr::Kind::Xor, Expr::Parameter(0),
+                                      Expr::Compare(CmpOp::Less, Expr::Parameter(1),
+                                                    Expr::Float(0.5f))));
+    std::vector<std::vector<Literal>> dnf;
+    CHECK(ToDnf(e, 16, &dnf));
+    // (a and x < 0.5) or (not a and x >= 0.5)
+    CHECK(dnf.size() == 2);
+    if (dnf.size() == 2) {
+        CHECK(dnf[0].size() == 2 && dnf[1].size() == 2);
+        CHECK(dnf[0][0].kind == Literal::Kind::BoolParam && dnf[0][0].value);
+        CHECK(dnf[0][1].op == CmpOp::Less);
+        CHECK(dnf[1][0].kind == Literal::Kind::BoolParam && !dnf[1][0].value);
+        CHECK(dnf[1][1].op == CmpOp::GreaterEqual);
+    }
+    // A constant on the left is mirrored: 2 < x is x > 2.
+    CHECK(ToDnf(Expr::Compare(CmpOp::Less, Expr::Float(2), Expr::Parameter(1)), 4,
+                &dnf));
+    CHECK(dnf.size() == 1 && dnf[0][0].op == CmpOp::Greater &&
+          dnf[0][0].number == 2.0f);
+    // always and never.
+    CHECK(ToDnf(Expr::Constant(true), 4, &dnf) && dnf.size() == 1 && dnf[0].empty());
+    CHECK(ToDnf(Expr::Constant(false), 4, &dnf) && dnf.empty());
+    // Too many terms.
+    Expr wide = Expr::Binary(
+        Expr::Kind::And,
+        Expr::Binary(Expr::Kind::Or, Expr::Parameter(0), Expr::Parameter(2)),
+        Expr::Binary(Expr::Kind::Or, Expr::Parameter(3), Expr::Parameter(4)));
+    CHECK(!ToDnf(wide, 3, &dnf));
+    CHECK(ToDnf(wide, 4, &dnf) && dnf.size() == 4);
+}
+
+void
+TestNames()
+{
+    CHECK(Identifier("Memory.slot:footL:contact") == "Memory_slot_footL_contact");
+    CHECK(Identifier("3d") == "_3d");
+    CHECK(Identifier("") == "_");
+    CHECK(LabelTail("Main/Ground/ToJump", 2) == "Ground/ToJump");
+    CHECK(LabelTail("Main/Ground/ToJump", 1) == "ToJump");
+    CHECK(LabelTail("Main", 3) == "Main");
+}
+
+void
+TestConventions()
+{
+    const double p[3] = {1, 2, 3};
+    double out[3];
+    MapPosition(AxisMapFor("godot", "Y", 1), p, out);
+    CHECK(out[0] == 1 && out[1] == 2 && out[2] == 3);
+    MapPosition(AxisMapFor("godot", "Z", 0.01), p, out);
+    CHECK(out[0] == 0.01 && out[1] == 0.03 && out[2] == -0.02);
+    MapPosition(AxisMapFor("unity", "Y", 1), p, out);
+    CHECK(out[0] == 1 && out[1] == 2 && out[2] == -3);
+    MapPosition(AxisMapFor("unity", "Z", 1), p, out);
+    CHECK(out[0] == 1 && out[1] == 3 && out[2] == 2);
+    MapPosition(AxisMapFor("unreal", "Y", 1), p, out);
+    CHECK(out[0] == 100 && out[1] == 300 && out[2] == 200);
+    MapPosition(AxisMapFor("unreal", "Z", 0.01), p, out);
+    CHECK(out[0] == 1 && out[1] == -2 && out[2] == 3);
+    MapVelocity(AxisMapFor("unreal", "Z", 0.01), p, out);
+    CHECK(out[0] == 100 && out[1] == -200 && out[2] == 300);
+    CHECK(AxisMapFor("unity", "Y", 1).leftHanded);
+    CHECK(!AxisMapFor("godot", "Y", 1).leftHanded);
+}
+
+void
+TestRigLimit()
+{
+    std::string object, why;
+    const std::map<std::string, std::string> none;
+    CHECK(CheckRigTarget(GodotRigCapabilities(), brain::OutputKind::RigBinding,
+                         brain::TargetKind::Control, brain::kHostKindMatrix4d,
+                         none, &object, &why));
+    CHECK(!CheckRigTarget(UnrealRigCapabilities(), brain::OutputKind::RigBinding,
+                          brain::TargetKind::MoverInput, brain::kHostKindDouble,
+                          none, &object, &why));
+    CHECK(why.find("mover op input") != std::string::npos);
+    // An engine hint maps what the table does not.
+    std::map<std::string, std::string> hints = {{"godot:rigTarget", "LeanModifier"}};
+    CHECK(CheckRigTarget(GodotRigCapabilities(), brain::OutputKind::RigBinding,
+                         brain::TargetKind::MoverInput, brain::kHostKindDouble,
+                         hints, &object, &why));
+    CHECK(object.find("LeanModifier") != std::string::npos);
+    CHECK(!CheckRigTarget(UnityRigCapabilities(), brain::OutputKind::RigBinding,
+                          brain::TargetKind::MoverInput, brain::kHostKindDouble,
+                          hints, &object, &why));
+    hints = {{"unity:bake", "true"}};
+    CHECK(CheckRigTarget(UnityRigCapabilities(), brain::OutputKind::RigBinding,
+                         brain::TargetKind::MoverInput, brain::kHostKindDouble,
+                         hints, &object, &why));
+    CHECK(object.find("baked") != std::string::npos);
+}
+
+/// Idle -> Walk (guard: go), Walk -> Idle (guard: timer, not portable),
+/// a fromAny -> Fall of higher priority, a layer, an unmapped mover input.
+brain::BrainDesc
+SmallBrain()
+{
+    using brain::DescRef;
+    brain::BrainDesc d;
+    d.label = "/B/Brain";
+    d.tickRate = 60;
+    d.slots = {{"Memory.slot:go", brain::ValueType::Bool, brain::Value::Bool(false), {}},
+               {"Memory.slot:panic", brain::ValueType::Bool, brain::Value::Bool(false), {}},
+               {"Memory.slot:speed", brain::ValueType::Float, brain::Value::Float(0), {}}};
+    brain::NodeDesc timer;
+    timer.label = "Timer";
+    timer.op = "timer.elapsed";
+    timer.inputs = {DescRef::Const(brain::Value::Bool(true))};
+    brain::NodeDesc late;
+    late.label = "Late";
+    late.op = "compare.greater";
+    late.inputs = {DescRef::Node(0), DescRef::Const(brain::Value::Float(1))};
+    d.nodes = {timer, late};
+    d.machines.push_back({"Main", 0, brain::kNone, 1});
+    d.entryMachine = 0;
+    brain::StateDesc idle, walk, fall;
+    idle.label = "Main/Idle";
+    idle.machine = 0;
+    walk.label = "Main/Walk";
+    walk.machine = 0;
+    walk.minDuration = 0.1;
+    walk.onEnter = {0};
+    fall.label = "Main/Fall";
+    fall.machine = 0;
+    d.states = {idle, walk, fall};
+    brain::TransitionDesc toWalk, toIdle, toFall;
+    toWalk.label = "Main/Idle/ToWalk";
+    toWalk.from = 0;
+    toWalk.to = 1;
+    toWalk.guard = DescRef::Slot(0);
+    toIdle.label = "Main/Walk/ToIdle";
+    toIdle.from = 1;
+    toIdle.to = 0;
+    toIdle.guard = DescRef::Node(1);
+    toFall.label = "Main/Fall/FromAny";
+    toFall.from = 2;
+    toFall.to = 2;
+    toFall.fromAny = true;
+    toFall.priority = 5;
+    toFall.guard = DescRef::Slot(1);
+    d.transitions = {toWalk, toIdle, toFall};
+    brain::OutputDesc layer;
+    layer.label = "Upper";
+    layer.kind = brain::OutputKind::LayerDrive;
+    layer.rigInput = 0;
+    layer.hostKind = brain::kHostKindFloat;
+    layer.value = 0.5;
+    brain::OutputDesc gait;
+    gait.label = "Gait";
+    gait.kind = brain::OutputKind::RigBinding;
+    gait.targetKind = brain::TargetKind::MoverInput;
+    gait.rigInput = 1;
+    gait.hostKind = brain::kHostKindDouble;
+    gait.source = DescRef::Slot(2);
+    d.outputs = {layer, gait};
+    d.rigInputCount = 2;
+    return d;
+}
+
+void
+TestPortable()
+{
+    const brain::BrainDesc d = SmallBrain();
+    TranslateContext c;
+    c.rigInputNames = {"/B/Rig/Upper.rigExec:influence", "/B/Rig/Gait.inputs:speed"};
+    TargetTraits traits;
+    traits.engine = "godot";
+    traits.rig = &GodotRigCapabilities();
+    PortableBrain b;
+    TranslateReport r;
+    CHECK(BuildPortable(d, c, traits, &b, &r));
+    CHECK(b.machine.present && b.machine.states.size() == 3);
+    // Check order of Idle: the fromAny (priority 5) first, then ToWalk.
+    const auto &idle = b.machine.checkOrder[0];
+    CHECK(idle.size() == 2);
+    if (idle.size() == 2) {
+        CHECK(b.machine.transitions[idle[0]].label == "Main/Fall/FromAny");
+        CHECK(b.machine.transitions[idle[0]].id == "label:Main/Fall/FromAny@Main/Idle");
+        CHECK(b.machine.transitions[idle[1]].label == "Main/Idle/ToWalk");
+    }
+    // The fromAny is not checked from Fall itself.
+    CHECK(b.machine.checkOrder[2].empty());
+    // Walk's minimum duration in ticks.
+    for (const FlatTransition &t : b.machine.transitions)
+        if (t.label == "Main/Walk/ToIdle") {
+            CHECK(t.minTicks == 6);
+            CHECK(t.externalGuard);
+        }
+    CHECK(Has(r.dropped, ElementKind::Node, "Timer"));
+    CHECK(Has(r.translated, ElementKind::Node, "Late") == false);
+    CHECK(Has(r.dropped, ElementKind::Node, "Late"));
+    CHECK(Has(r.lossy, ElementKind::Transition, "Main/Walk/ToIdle", "external parameter"));
+    CHECK(Has(r.lossy, ElementKind::State, "Main/Idle", "no brain:id"));
+    CHECK(Has(r.dropped, ElementKind::RigBinding, "Gait"));
+    CHECK(r.runPathRequired.size() == 1 &&
+          r.runPathRequired[0].find("/B/Rig/Gait.inputs:speed") != std::string::npos);
+    CHECK(Has(r.translated, ElementKind::LayerDrive, "Upper"));
+    CHECK(b.layers.size() == 1 && b.layers[0].holders.hold.size() == 1);
+
+    // The hint maps the mover input.
+    c.outputs.resize(2);
+    c.outputs[1].hints["godot:rigTarget"] = "GaitModifier";
+    PortableBrain b2;
+    TranslateReport r2;
+    CHECK(BuildPortable(d, c, traits, &b2, &r2));
+    CHECK(r2.runPathRequired.empty());
+    CHECK(Has(r2.translated, ElementKind::RigBinding, "Gait", "GaitModifier"));
+
+    // A description with a bad index is refused, not crashed on.
+    brain::BrainDesc bad = d;
+    bad.transitions[0].to = 99;
+    PortableBrain b3;
+    TranslateReport r3;
+    CHECK(!BuildPortable(bad, c, traits, &b3, &r3));
+    CHECK(!r3.errors.empty());
+}
+
+void
+TestReexportAndStrict()
+{
+    const BrainTranslator *godot = FindTranslator("godot");
+    CHECK(godot != nullptr);
+    if (!godot)
+        return;
+    brain::BrainDesc d = SmallBrain();
+    TranslateContext c;
+    c.root.id = "b.brain";
+    c.states = {{"b.idle", "", {}}, {"b.walk", "", {}}, {"b.fall", "", {}}};
+    c.rigInputNames = {"/B/Rig/Upper.rigExec:influence", "/B/Rig/Gait.inputs:speed"};
+    TranslateResult first;
+    CHECK(godot->Translate(d, c, &first));
+    CHECK(!first.assets.empty());
+    const ManifestEntry *walk = first.manifest.Find("b.walk");
+    CHECK(walk && walk->object == "Walk");
+
+    // The manifest survives a write and a parse.
+    ExportManifest parsed;
+    std::string error;
+    CHECK(ParseManifest(WriteManifest(first.manifest), &parsed, &error));
+    CHECK(parsed.entries.size() == first.manifest.entries.size());
+
+    // Rename Walk to Stroll (same id), drop Fall's id: the engine keeps
+    // the name Walk; the rename and the removal are reported.
+    d.states[1].label = "Main/Stroll";
+    d.transitions[0].label = "Main/Idle/ToStroll";
+    c.states[2].id.clear();
+    c.hasPrevious = true;
+    c.previous = parsed;
+    TranslateResult second;
+    CHECK(godot->Translate(d, c, &second));
+    walk = second.manifest.Find("b.walk");
+    CHECK(walk && walk->object == "Walk" && walk->label == "Main/Stroll");
+    bool renamed = false, removed = false, added = false;
+    for (const ExportChange &change : second.report.changes) {
+        renamed = renamed || (change.kind == ExportChange::Kind::Renamed &&
+                              change.id == "b.walk" && change.before == "Main/Walk");
+        removed = removed || (change.kind == ExportChange::Kind::Removed &&
+                              change.id == "b.fall");
+        added = added || (change.kind == ExportChange::Kind::Added &&
+                          change.id == "label:Main/Fall");
+    }
+    CHECK(renamed && removed && added);
+
+    // Strict: something is dropped (the timer node, the mover input).
+    c.options.strict = true;
+    TranslateResult strict;
+    CHECK(!godot->Translate(d, c, &strict));
+    CHECK(strict.report.strictFailed && strict.assets.empty());
+    CHECK(WriteReportText(strict.report).find("FAILED") != std::string::npos);
+    CHECK(ReportToJson(strict.report).Get("strictFailed").AsBool());
+}
+
+void
+TestRegistry()
+{
+    std::vector<std::string> targets;
+    for (const BrainTranslator *t : GetTranslators())
+        targets.push_back(t->Target());
+    CHECK((targets == std::vector<std::string>{"omniverse", "godot", "unity", "unreal"}));
+    for (const BrainTranslator *t : GetTranslators())
+        CHECK(!t->SupportedKinds().empty());
+    class Again : public BrainTranslator {
+    public:
+        const char *Target() const override { return "godot"; }
+        std::vector<ElementKind> SupportedKinds() const override { return {}; }
+        bool Translate(const brain::BrainDesc &, const TranslateContext &,
+                       TranslateResult *) const override
+        {
+            return false;
+        }
+    };
+    CHECK(!RegisterTranslator(std::make_unique<Again>()));
+    CHECK(FindTranslator("nonesuch") == nullptr);
+}
+
+} // namespace
+
+int
+main()
+{
+    TestJson();
+    TestDnf();
+    TestNames();
+    TestConventions();
+    TestRigLimit();
+    TestPortable();
+    TestReexportAndStrict();
+    TestRegistry();
+    if (failures) {
+        std::fprintf(stderr, "%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("ok: translators core\n");
+    return 0;
+}

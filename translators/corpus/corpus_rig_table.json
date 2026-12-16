@@ -1,0 +1,66 @@
+{
+  "rigTable": 1,
+  "comment": "The stand-in rig every translator corpus brain binds to: /Corpus/Rig in each corpus stage is typeless prims at these paths, not a rig that can be baked. Host inputs are named as a bake names them: an attribute by its path; a control transform both by its prim path (the scene walk's older rule) and as <prim>.posed:space (the current one), so the table resolves under either.",
+  "rigexecFormatVersion": 77,
+  "registryAbiVersion": 16,
+  "inputs": [
+    {
+      "name": "/Corpus/Rig/Layers/Upper.rigExec:influence",
+      "kind": "float"
+    },
+    {
+      "name": "/Corpus/Rig/Layers/Lower.rigExec:influence",
+      "kind": "float"
+    },
+    {
+      "name": "/Corpus/Rig/Layers/Face.rigExec:influence",
+      "kind": "double"
+    },
+    {
+      "name": "/Corpus/Rig/Ctrl/Hand_ctrl",
+      "kind": "matrix4d"
+    },
+    {
+      "name": "/Corpus/Rig/Ctrl/FootIk_ctrl",
+      "kind": "matrix4d"
+    },
+    {
+      "name": "/Corpus/Rig/Ctrl/Root_ctrl",
+      "kind": "matrix4d"
+    },
+    {
+      "name": "/Corpus/Rig/Movers/Gait.inputs:speed",
+      "kind": "double"
+    },
+    {
+      "name": "/Corpus/Rig/Movers/Gait.inputs:lean",
+      "kind": "double"
+    },
+    {
+      "name": "/Corpus/Rig/Ctrl/Hand_ctrl.posed:space",
+      "kind": "matrix4d"
+    },
+    {
+      "name": "/Corpus/Rig/Ctrl/FootIk_ctrl.posed:space",
+      "kind": "matrix4d"
+    },
+    {
+      "name": "/Corpus/Rig/Ctrl/Root_ctrl.posed:space",
+      "kind": "matrix4d"
+    }
+  ],
+  "opOutputs": [
+    {
+      "name": "/Corpus/Rig/Sensors/Contact.outputs:contact",
+      "types": [
+        "bool"
+      ]
+    },
+    {
+      "name": "/Corpus/Rig/Sensors/Contact.outputs:height",
+      "types": [
+        "float"
+      ]
+    }
+  ]
+}

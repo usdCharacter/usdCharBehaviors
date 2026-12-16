@@ -1,0 +1,18 @@
+{
+  "ticks": 120,
+  "steps": [
+    {"from": 1, "to": 40, "channels": {"Move": [0.5, 0.0]}},
+    {"from": 11, "to": 11, "channels": {"Jump": true}},
+    {"from": 12, "to": 30, "slots": {"Memory.slot:verticalSpeed": 2.0}},
+    {"from": 15, "to": 15, "slots": {"Memory.slot:footL:contact": false}},
+    {"from": 24, "to": 24, "slots": {"Memory.slot:footL:contact": true}},
+    {"from": 31, "to": 60, "slots": {"Memory.slot:verticalSpeed": -1.0}},
+    {"from": 45, "to": 45, "channels": {"Jump": true}},
+    {"from": 46, "to": 46, "channels": {"Jump": true}},
+    {"from": 50, "to": 80, "channels": {"Move": [-1.0, 1.0]}},
+    {"from": 70, "to": 70, "channels": {"Jump": true}},
+    {"from": 71, "to": 120, "slots": {"Memory.slot:verticalSpeed": 0.0}},
+    {"from": 90, "to": 90, "slots": {"Memory.slot:verticalSpeed": -0.5}},
+    {"from": 100, "to": 100, "channels": {"Jump": true}}
+  ]
+}

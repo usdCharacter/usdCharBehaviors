@@ -1,0 +1,274 @@
+{
+  "godot": {
+    "dropped": [
+      [
+        "BrainRoot",
+        "/BallAsset/Brain"
+      ],
+      [
+        "LogicNode",
+        "Moving"
+      ],
+      [
+        "LogicNode",
+        "Speed"
+      ],
+      [
+        "LogicNode",
+        "Split"
+      ],
+      [
+        "LogicNode",
+        "Still"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "AnimationTree parameters"
+      ],
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "Event",
+        "StartedRolling",
+        "trigger is the external parameter 'trigger_StartedRolling'"
+      ],
+      [
+        "RigBinding",
+        "MoveTx",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "MoveTy",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "MoveTz",
+        "value path"
+      ],
+      [
+        "Transition",
+        "Main/Idle/Start",
+        "condition is the external parameter 'guard_Idle_Start'"
+      ],
+      [
+        "Transition",
+        "Main/Rolling/Stop",
+        "condition is the external parameter 'guard_Rolling_Stop'"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 0
+  },
+  "omniverse": {
+    "dropped": [
+      [
+        "BrainRoot",
+        "/BallAsset/Brain"
+      ],
+      [
+        "LogicNode",
+        "Moving"
+      ],
+      [
+        "LogicNode",
+        "Speed"
+      ],
+      [
+        "LogicNode",
+        "Split"
+      ],
+      [
+        "LogicNode",
+        "Still"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BrainRoot",
+        "/BallAsset/Brain",
+        "execution"
+      ],
+      [
+        "BrainRoot",
+        "/BallAsset/Brain",
+        "write timing"
+      ],
+      [
+        "Event",
+        "StartedRolling",
+        "trigger is the external parameter 'trigger_StartedRolling'"
+      ],
+      [
+        "RigBinding",
+        "MoveTx",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "MoveTy",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "MoveTz",
+        "value path"
+      ],
+      [
+        "Transition",
+        "Main/Idle/Start",
+        "condition is the external parameter 'guard_Idle_Start'"
+      ],
+      [
+        "Transition",
+        "Main/Rolling/Stop",
+        "condition is the external parameter 'guard_Rolling_Stop'"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 12
+  },
+  "unity": {
+    "dropped": [
+      [
+        "BrainRoot",
+        "/BallAsset/Brain"
+      ],
+      [
+        "LogicNode",
+        "Moving"
+      ],
+      [
+        "LogicNode",
+        "Speed"
+      ],
+      [
+        "LogicNode",
+        "Split"
+      ],
+      [
+        "LogicNode",
+        "Still"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "Event",
+        "StartedRolling",
+        "trigger is the external parameter 'trigger_StartedRolling'"
+      ],
+      [
+        "RigBinding",
+        "MoveTx",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "MoveTy",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "MoveTz",
+        "value path"
+      ],
+      [
+        "Transition",
+        "Main/Idle/Start",
+        "condition is the external parameter 'guard_Idle_Start'"
+      ],
+      [
+        "Transition",
+        "Main/Rolling/Stop",
+        "condition is the external parameter 'guard_Rolling_Stop'"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  },
+  "unreal": {
+    "dropped": [
+      [
+        "BrainRoot",
+        "/BallAsset/Brain"
+      ],
+      [
+        "LogicNode",
+        "Moving"
+      ],
+      [
+        "LogicNode",
+        "Speed"
+      ],
+      [
+        "LogicNode",
+        "Split"
+      ],
+      [
+        "LogicNode",
+        "Still"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "Event",
+        "StartedRolling",
+        "trigger is the external parameter 'trigger_StartedRolling'"
+      ],
+      [
+        "RigBinding",
+        "MoveTx",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "MoveTy",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "MoveTz",
+        "value path"
+      ],
+      [
+        "StateMachine",
+        "Main",
+        "states in two assets"
+      ],
+      [
+        "Transition",
+        "Main/Idle/Start",
+        "condition is the external parameter 'guard_Idle_Start'"
+      ],
+      [
+        "Transition",
+        "Main/Rolling/Stop",
+        "condition is the external parameter 'guard_Rolling_Stop'"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  }
+}

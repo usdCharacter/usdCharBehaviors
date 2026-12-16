@@ -1,0 +1,95 @@
+{
+  "godot": {
+    "dropped": [],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "AnimationTree parameters"
+      ],
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BlackboardSlot",
+        "Memory.slot:peak",
+        "merge rule"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 0
+  },
+  "omniverse": {
+    "dropped": [],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BlackboardSlot",
+        "Memory.slot:peak",
+        "merge rule"
+      ],
+      [
+        "BrainRoot",
+        "/Corpus/Brain",
+        "execution"
+      ],
+      [
+        "BrainRoot",
+        "/Corpus/Brain",
+        "write timing"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 12
+  },
+  "unity": {
+    "dropped": [],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BlackboardSlot",
+        "Memory.slot:peak",
+        "merge rule"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  },
+  "unreal": {
+    "dropped": [],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BlackboardSlot",
+        "Memory.slot:peak",
+        "merge rule"
+      ],
+      [
+        "BlackboardSlot",
+        "Memory.slot:turn",
+        "quatf key"
+      ],
+      [
+        "StateMachine",
+        "Main",
+        "states in two assets"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  }
+}

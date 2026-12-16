@@ -1,0 +1,20 @@
+{
+  "ticks": 110,
+  "steps": [
+    {"from": 5, "to": 5, "channels": {"Go": true}},
+    {"from": 8, "to": 14, "channels": {"Alt": true}},
+    {"from": 15, "to": 15, "channels": {"Stop": true}},
+    {"from": 20, "to": 22, "channels": {"Go": true, "Alt": true}},
+    {"from": 30, "to": 30, "channels": {"Panic": true}},
+    {"from": 35, "to": 50, "channels": {"Stop": true}},
+    {"from": 55, "to": 55, "channels": {"Go": true}},
+    {"from": 58, "to": 61, "channels": {"Stop": true}},
+    {"from": 62, "to": 75, "channels": {"Go": true}},
+    {"from": 80, "to": 84, "channels": {"Alt": true}},
+    {"from": 85, "to": 86, "channels": {"Stop": true}},
+    {"from": 90, "to": 90, "channels": {"Go": true}},
+    {"from": 92, "to": 92, "channels": {"Panic": true}},
+    {"from": 93, "to": 93, "channels": {"Panic": true}},
+    {"from": 100, "to": 110, "channels": {"Stop": true, "Go": true}}
+  ]
+}

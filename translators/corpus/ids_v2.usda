@@ -1,0 +1,121 @@
+#usda 1.0
+(
+    """
+    Corpus: stable ids, version 2. ids_v2.usda is this brain with Idle
+    and Walk renamed (Rest, Stroll: their ids kept), Sit removed and Wave
+    added; exporting v2 onto v1's output must keep the engine names of the
+    renamed states and report the rename, the removal and the addition.
+    """
+    defaultPrim = "Corpus"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Corpus"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Layers"
+        {
+            def "Upper"
+            {
+            }
+
+            def "Lower"
+            {
+            }
+
+            def "Face"
+            {
+            }
+        }
+
+        def "Ctrl"
+        {
+            def "Hand_ctrl"
+            {
+            }
+
+            def "FootIk_ctrl"
+            {
+            }
+
+            def "Root_ctrl"
+            {
+            }
+        }
+
+        def "Movers"
+        {
+            def "Gait"
+            {
+                custom double inputs:speed = 0
+                custom double inputs:lean = 0
+            }
+        }
+
+        def "Sensors"
+        {
+            def "Contact"
+            {
+                custom bool outputs:contact
+                custom float outputs:height
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "corpus.ids"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </Corpus/Rig>
+        rel brain:entry = </Corpus/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "corpus.ids.player"
+        }
+
+        def BrainIntentChannel "Go"
+        {
+            uniform string brain:id = "corpus.ids.go"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:go>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "corpus.ids.memory"
+            bool slot:go = false
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "corpus.ids.main"
+            rel brain:initial = </Corpus/Brain/Main/Rest>
+
+            def BrainState "Rest"
+            {
+                uniform string brain:id = "corpus.ids.idle"
+
+                def BrainTransition "ToStroll"
+                {
+                    uniform string brain:id = "corpus.ids.idle.toWalk"
+                    rel brain:to = </Corpus/Brain/Main/Stroll>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:go>
+                    uniform double brain:blendTime = 0.1
+                }
+            }
+
+            def BrainState "Stroll"
+            {
+                uniform string brain:id = "corpus.ids.walk"
+            }
+
+            def BrainState "Wave"
+            {
+                uniform string brain:id = "corpus.ids.wave"
+            }
+        }
+    }
+}

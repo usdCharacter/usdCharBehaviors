@@ -1,0 +1,230 @@
+{
+  "godot": {
+    "dropped": [
+      [
+        "TapBinding",
+        "FootContactL"
+      ],
+      [
+        "TapBinding",
+        "FootContactPosL"
+      ],
+      [
+        "TapBinding",
+        "FootContactR"
+      ],
+      [
+        "TapBinding",
+        "VerticalSpeed"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "AnimationTree parameters"
+      ],
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "InputContext",
+        "OnFoot",
+        "contexts as a script"
+      ],
+      [
+        "IntentSource",
+        "Player",
+        "arbitration"
+      ],
+      [
+        "RigBinding",
+        "PlantFootL",
+        "value path"
+      ],
+      [
+        "StateMachine",
+        "Main",
+        "interrupting a cross-fade"
+      ],
+      [
+        "Transition",
+        "Main/Ground/ToJump",
+        "inertialize blend"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 0
+  },
+  "omniverse": {
+    "dropped": [
+      [
+        "InputContext",
+        "OnFoot"
+      ],
+      [
+        "InputMap",
+        "PadMap"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BrainRoot",
+        "/Hero/Brain",
+        "execution"
+      ],
+      [
+        "BrainRoot",
+        "/Hero/Brain",
+        "write timing"
+      ],
+      [
+        "IntentSource",
+        "Player",
+        "arbitration"
+      ],
+      [
+        "RigBinding",
+        "PlantFootL",
+        "value path"
+      ],
+      [
+        "TapBinding",
+        "FootContactL",
+        "carried: a usdBrain.TapRead node (extra data Kit keeps and ignores)"
+      ],
+      [
+        "TapBinding",
+        "FootContactPosL",
+        "carried: a usdBrain.TapRead node (extra data Kit keeps and ignores)"
+      ],
+      [
+        "TapBinding",
+        "FootContactR",
+        "carried: a usdBrain.TapRead node (extra data Kit keeps and ignores)"
+      ],
+      [
+        "TapBinding",
+        "VerticalSpeed",
+        "carried: a usdBrain.TapRead node (extra data Kit keeps and ignores)"
+      ],
+      [
+        "Transition",
+        "Main/Ground/ToJump",
+        "inertialize blend"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 12
+  },
+  "unity": {
+    "dropped": [
+      [
+        "TapBinding",
+        "FootContactL"
+      ],
+      [
+        "TapBinding",
+        "FootContactPosL"
+      ],
+      [
+        "TapBinding",
+        "FootContactR"
+      ],
+      [
+        "TapBinding",
+        "VerticalSpeed"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "InputContext",
+        "OnFoot",
+        "contexts as action maps"
+      ],
+      [
+        "IntentSource",
+        "Player",
+        "arbitration"
+      ],
+      [
+        "RigBinding",
+        "PlantFootL",
+        "value path"
+      ],
+      [
+        "Transition",
+        "Main/Ground/ToJump",
+        "inertialize blend"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  },
+  "unreal": {
+    "dropped": [
+      [
+        "TapBinding",
+        "FootContactL"
+      ],
+      [
+        "TapBinding",
+        "FootContactPosL"
+      ],
+      [
+        "TapBinding",
+        "FootContactR"
+      ],
+      [
+        "TapBinding",
+        "VerticalSpeed"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "InputContext",
+        "OnFoot",
+        "consumes"
+      ],
+      [
+        "IntentSource",
+        "Player",
+        "arbitration"
+      ],
+      [
+        "RigBinding",
+        "PlantFootL",
+        "value path"
+      ],
+      [
+        "StateMachine",
+        "Main",
+        "states in two assets"
+      ],
+      [
+        "Transition",
+        "Main/Ground/ToJump",
+        "inertialize blend"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  }
+}

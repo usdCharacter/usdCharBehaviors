@@ -1,0 +1,144 @@
+{
+  "godot": {
+    "dropped": [
+      [
+        "InputBinding",
+        "Aim:gyro"
+      ],
+      [
+        "IntentChannel",
+        "Facing"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "AnimationTree parameters"
+      ],
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "InputContext",
+        "OnFoot",
+        "contexts as a script"
+      ],
+      [
+        "StateMachine",
+        "Main",
+        "interrupting a cross-fade"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 0
+  },
+  "omniverse": {
+    "dropped": [
+      [
+        "InputContext",
+        "Menu"
+      ],
+      [
+        "InputContext",
+        "OnFoot"
+      ],
+      [
+        "InputMap",
+        "Pad"
+      ],
+      [
+        "IntentChannel",
+        "Facing"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BrainRoot",
+        "/Corpus/Brain",
+        "execution"
+      ],
+      [
+        "BrainRoot",
+        "/Corpus/Brain",
+        "write timing"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 12
+  },
+  "unity": {
+    "dropped": [
+      [
+        "InputBinding",
+        "Aim:gyro"
+      ],
+      [
+        "IntentChannel",
+        "Facing"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "InputContext",
+        "OnFoot",
+        "contexts as action maps"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  },
+  "unreal": {
+    "dropped": [
+      [
+        "InputBinding",
+        "Aim:gyro"
+      ],
+      [
+        "IntentChannel",
+        "Facing"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BlackboardSlot",
+        "Memory.slot:facing",
+        "quatf key"
+      ],
+      [
+        "InputBinding",
+        "Move:keys",
+        "modifier normalize"
+      ],
+      [
+        "InputContext",
+        "OnFoot",
+        "consumes"
+      ],
+      [
+        "StateMachine",
+        "Main",
+        "states in two assets"
+      ]
+    ],
+    "runPath": false,
+    "unverified": 3
+  }
+}

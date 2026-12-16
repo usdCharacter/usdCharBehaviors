@@ -1,0 +1,20 @@
+{
+  "comment": "The translators' conformance corpus: one small brain per portable prim type, brains of prims that do not translate, and the design's examples. Each entry runs through every target (translators/tests/xlate_corpus.py); an entry with an input also runs the conformance comparison against brainRuntime. Paths are relative to the repository root.",
+  "entries": [
+    {"name": "sm_priorities", "stage": "translators/corpus/sm_priorities.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/sm_priorities.json"},
+    {"name": "sm_nested", "stage": "translators/corpus/sm_nested.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/sm_nested.json"},
+    {"name": "intents", "stage": "translators/corpus/intents.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/intents.json"},
+    {"name": "layers", "stage": "translators/corpus/layers.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/layers.json"},
+    {"name": "blackboard", "stage": "translators/corpus/blackboard.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/blackboard.json"},
+    {"name": "events", "stage": "translators/corpus/events.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/events.json"},
+    {"name": "locomotion", "stage": "translators/corpus/locomotion.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/locomotion.json"},
+    {"name": "logic_guards", "stage": "translators/corpus/logic_guards.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/logic_guards.json"},
+    {"name": "runtime_only", "stage": "translators/corpus/runtime_only.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json"},
+    {"name": "rig_limit", "stage": "translators/corpus/rig_limit.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json"},
+    {"name": "hero", "stage": "examples/hero/hero_dcc.usda", "brain": "/Hero/Brain", "rigTable": "examples/hero/hero_rig_table.json", "input": "translators/corpus/inputs/hero.json"},
+    {"name": "guard_body", "stage": "examples/guard/guard.usda", "brain": "/Guard/Brain", "rigTable": "examples/guard/guard_rig_table.json"},
+    {"name": "guard_mind", "stage": "examples/guard/guard.usda", "brain": "/Guard/Mind", "rigTable": "examples/guard/guard_rig_table.json"},
+    {"name": "ball", "stage": "examples/ball/ball_brain.usda", "brain": "/BallAsset/Brain", "rigexec": "libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec"},
+    {"name": "robot", "stage": "examples/robot/g1_safety.usda", "brain": "/G1/Brain", "rigTable": "examples/robot/g1_rig_table.json"}
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "ticks": 90,
+  "steps": [
+    {"from": 3, "to": 5, "channels": {"Step": true}},
+    {"from": 7, "to": 7, "channels": {"Step": true}},
+    {"from": 10, "to": 20, "channels": {"Air": true}},
+    {"from": 25, "to": 45, "channels": {"Attack": true}},
+    {"from": 50, "to": 51, "channels": {"Attack": true}},
+    {"from": 53, "to": 53, "channels": {"Attack": true, "Step": true}},
+    {"from": 60, "to": 75, "channels": {"Attack": true, "Air": true}}
+  ]
+}

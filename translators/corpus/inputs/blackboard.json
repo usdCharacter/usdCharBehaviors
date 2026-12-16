@@ -1,0 +1,12 @@
+{
+  "ticks": 60,
+  "steps": [
+    {"from": 1, "to": 60, "channels": {"Stick": [0.5, 0.5], "Point": [1.0, -2.0, 3.0]}},
+    {"from": 3, "to": 3, "channels": {"Level": 0.1}},
+    {"from": 6, "to": 6, "channels": {"Level": 0.10000001}},
+    {"from": 9, "to": 9, "channels": {"Level": 0.2499999}},
+    {"from": 12, "to": 12, "channels": {"Level": 0.25}},
+    {"from": 30, "to": 30, "channels": {"Flag": true}},
+    {"from": 45, "to": 45, "channels": {"Level": 0.1}}
+  ]
+}

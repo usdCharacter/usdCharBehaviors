@@ -1,0 +1,10 @@
+{
+  "ticks": 100,
+  "steps": [
+    {"from": 1, "to": 100, "channels": {"Move": [0.6, 0.8]}},
+    {"from": 5, "to": 40, "channels": {"Walk": true}},
+    {"from": 20, "to": 40, "channels": {"Move": [-1.0, 1.0], "Walk": true}},
+    {"from": 50, "to": 60, "channels": {"Roll": true, "Fly": [1.0, 0.0, 0.0]}},
+    {"from": 70, "to": 100, "channels": {"Walk": true, "Move": [0.1, 0.0]}}
+  ]
+}

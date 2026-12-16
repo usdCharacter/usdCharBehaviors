@@ -1,0 +1,219 @@
+#usda 1.0
+(
+    """
+    Corpus: LayerDrive. A drive that follows a slot through a range and a
+    fade, a constant one held in one state and pulsed by another state's
+    onExit, an always-active one, and cross-fades that scale them.
+    """
+    defaultPrim = "Corpus"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Corpus"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Layers"
+        {
+            def "Upper"
+            {
+            }
+
+            def "Lower"
+            {
+            }
+
+            def "Face"
+            {
+            }
+        }
+
+        def "Ctrl"
+        {
+            def "Hand_ctrl"
+            {
+            }
+
+            def "FootIk_ctrl"
+            {
+            }
+
+            def "Root_ctrl"
+            {
+            }
+        }
+
+        def "Movers"
+        {
+            def "Gait"
+            {
+                custom double inputs:speed = 0
+                custom double inputs:lean = 0
+            }
+        }
+
+        def "Sensors"
+        {
+            def "Contact"
+            {
+                custom bool outputs:contact
+                custom float outputs:height
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "corpus.layers"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </Corpus/Rig>
+        rel brain:entry = </Corpus/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "corpus.layers.player"
+        }
+
+        def BrainIntentChannel "Aim"
+        {
+            uniform string brain:id = "corpus.layers.aim"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:aim>
+        }
+
+        def BrainIntentChannel "Run"
+        {
+            uniform string brain:id = "corpus.layers.run"
+            uniform token brain:valueType = "bool"
+            rel brain:slot = </Corpus/Brain/Memory.slot:run>
+        }
+
+        def BrainIntentChannel "UpperWeight"
+        {
+            uniform string brain:id = "corpus.layers.upperWeight"
+            uniform token brain:valueType = "float"
+            rel brain:slot = </Corpus/Brain/Memory.slot:upperWeight>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "corpus.layers.memory"
+            bool slot:aim = false
+            bool slot:run = false
+            float slot:upperWeight = 0
+        }
+
+        def BrainLogicNode "NotAim"
+        {
+            uniform string brain:id = "corpus.layers.notAim"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Corpus/Brain/Memory.slot:aim>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "NotRun"
+        {
+            uniform string brain:id = "corpus.layers.notRun"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Corpus/Brain/Memory.slot:run>
+            bool outputs:result
+        }
+
+        # Follows a slot, clamped to (0, 0.8), fading over 6 ticks.
+        def BrainLayerDrive "Upper"
+        {
+            uniform string brain:id = "corpus.layers.upper"
+            rel brain:layer = </Corpus/Rig/Layers/Upper>
+            rel brain:source = </Corpus/Brain/Memory.slot:upperWeight>
+            uniform double2 brain:range = (0, 0.8)
+            uniform double brain:fadeTime = 0.1
+        }
+
+        # A constant with no fade, held by Run and pulsed when Idle exits.
+        def BrainLayerDrive "Lower"
+        {
+            uniform string brain:id = "corpus.layers.lower"
+            rel brain:layer = </Corpus/Rig/Layers/Lower>
+            double brain:value = 0.6
+            uniform double brain:fadeTime = 0
+        }
+
+        # No state names it: always active, on a double influence.
+        def BrainLayerDrive "Face"
+        {
+            uniform string brain:id = "corpus.layers.face"
+            rel brain:layer = </Corpus/Rig/Layers/Face>
+            double brain:value = 0.3
+            uniform double brain:fadeTime = 0.05
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "corpus.layers.main"
+            rel brain:initial = </Corpus/Brain/Main/Idle>
+
+            def BrainState "Idle"
+            {
+                uniform string brain:id = "corpus.layers.idle"
+                rel brain:onExit = </Corpus/Brain/Lower>
+
+                def BrainTransition "ToAim"
+                {
+                    uniform string brain:id = "corpus.layers.idle.toAim"
+                    rel brain:to = </Corpus/Brain/Main/Aim>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:aim>
+                    uniform double brain:blendTime = 0.2
+                    uniform token brain:blendCurve = "linear"
+                }
+                def BrainTransition "ToRun"
+                {
+                    uniform string brain:id = "corpus.layers.idle.toRun"
+                    rel brain:to = </Corpus/Brain/Main/Run>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:run>
+                    uniform double brain:blendTime = 0.1
+                }
+            }
+
+            def BrainState "Aim"
+            {
+                uniform string brain:id = "corpus.layers.aimState"
+                rel brain:onEnter = </Corpus/Brain/Upper>
+
+                def BrainTransition "ToIdle"
+                {
+                    uniform string brain:id = "corpus.layers.aim.toIdle"
+                    rel brain:to = </Corpus/Brain/Main/Idle>
+                    rel brain:guard = </Corpus/Brain/NotAim.outputs:result>
+                    uniform double brain:blendTime = 0.15
+                    uniform token brain:blendCurve = "easeOut"
+                }
+                def BrainTransition "ToRun"
+                {
+                    uniform string brain:id = "corpus.layers.aim.toRun"
+                    rel brain:to = </Corpus/Brain/Main/Run>
+                    rel brain:guard = </Corpus/Brain/Memory.slot:run>
+                    uniform double brain:blendTime = 0.25
+                    uniform token brain:blendCurve = "easeIn"
+                }
+            }
+
+            def BrainState "Run"
+            {
+                uniform string brain:id = "corpus.layers.runState"
+                rel brain:onUpdate = [
+                    </Corpus/Brain/Lower>,
+                    </Corpus/Brain/Upper>,
+                ]
+
+                def BrainTransition "ToIdle"
+                {
+                    uniform string brain:id = "corpus.layers.run.toIdle"
+                    rel brain:to = </Corpus/Brain/Main/Idle>
+                    rel brain:guard = </Corpus/Brain/NotRun.outputs:result>
+                    uniform double brain:blendTime = 0.2
+                }
+            }
+        }
+    }
+}

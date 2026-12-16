@@ -1,0 +1,157 @@
+{
+  "godot": {
+    "dropped": [
+      [
+        "Locomotion",
+        "Gait"
+      ],
+      [
+        "RigBinding",
+        "GaitLean"
+      ],
+      [
+        "RigBinding",
+        "GaitSpeed"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "AnimationTree parameters"
+      ],
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "RigBinding",
+        "FootIk",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "Hand",
+        "value path"
+      ]
+    ],
+    "runPath": true,
+    "unverified": 0
+  },
+  "omniverse": {
+    "dropped": [
+      [
+        "Locomotion",
+        "Gait"
+      ],
+      [
+        "RigBinding",
+        "GaitLean"
+      ],
+      [
+        "RigBinding",
+        "GaitSpeed"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "BrainRoot",
+        "/Corpus/Brain",
+        "execution"
+      ],
+      [
+        "BrainRoot",
+        "/Corpus/Brain",
+        "write timing"
+      ],
+      [
+        "RigBinding",
+        "FootIk",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "Hand",
+        "value path"
+      ]
+    ],
+    "runPath": true,
+    "unverified": 12
+  },
+  "unity": {
+    "dropped": [
+      [
+        "Locomotion",
+        "Gait"
+      ],
+      [
+        "RigBinding",
+        "GaitLean"
+      ],
+      [
+        "RigBinding",
+        "GaitSpeed"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "RigBinding",
+        "FootIk",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "Hand",
+        "value path"
+      ]
+    ],
+    "runPath": true,
+    "unverified": 3
+  },
+  "unreal": {
+    "dropped": [
+      [
+        "Locomotion",
+        "Gait"
+      ],
+      [
+        "RigBinding",
+        "GaitLean"
+      ],
+      [
+        "RigBinding",
+        "GaitSpeed"
+      ]
+    ],
+    "lossy": [
+      [
+        "BlackboardSlot",
+        "(every slot)",
+        "slot metadata"
+      ],
+      [
+        "RigBinding",
+        "FootIk",
+        "value path"
+      ],
+      [
+        "RigBinding",
+        "Hand",
+        "value path"
+      ]
+    ],
+    "runPath": true,
+    "unverified": 3
+  }
+}
