@@ -5,6 +5,7 @@
 #include "translators/core/rigLimit.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <map>
 #include <set>
@@ -349,6 +350,71 @@ using brain::BrainDesc;
 using brain::DescRef;
 using brain::ValueType;
 
+/// A comparison with the same result as the runtime's for every float the
+/// parameter can hold, written with finite constants only: no engine
+/// expression or condition format can hold an infinity or a NaN (they
+/// printed as `null`). Two constants fold; NaN folds (only != holds); an
+/// infinite constant becomes a comparison against +-FLT_MAX.
+Expr
+ExactCompare(CmpOp op, Expr a, Expr b)
+{
+    using K = Expr::Kind;
+    if (a.kind == K::Number && b.kind == K::Number) {
+        const float x = a.number, y = b.number;
+        switch (op) {
+        case CmpOp::Less: return Expr::Constant(x < y);
+        case CmpOp::LessEqual: return Expr::Constant(x <= y);
+        case CmpOp::Greater: return Expr::Constant(x > y);
+        case CmpOp::GreaterEqual: return Expr::Constant(x >= y);
+        case CmpOp::Equal: return Expr::Constant(x == y);
+        case CmpOp::NotEqual: return Expr::Constant(x != y);
+        }
+    }
+    if (a.kind == K::Number && b.kind != K::Number) {
+        // c op p == p mirror(op) c
+        CmpOp mirrored = op;
+        switch (op) {
+        case CmpOp::Less: mirrored = CmpOp::Greater; break;
+        case CmpOp::LessEqual: mirrored = CmpOp::GreaterEqual; break;
+        case CmpOp::Greater: mirrored = CmpOp::Less; break;
+        case CmpOp::GreaterEqual: mirrored = CmpOp::LessEqual; break;
+        default: break;
+        }
+        if (!std::isfinite(a.number))
+            return ExactCompare(mirrored, std::move(b), std::move(a));
+        return Expr::Compare(op, std::move(a), std::move(b));
+    }
+    if (b.kind != K::Number || std::isfinite(b.number))
+        return Expr::Compare(op, std::move(a), std::move(b));
+    const float c = b.number;
+    if (std::isnan(c))
+        return Expr::Constant(op == CmpOp::NotEqual);
+    const Expr &p = a;
+    if (c > 0) {
+        const Expr above = Expr::Compare(CmpOp::Greater, p, Expr::Float(FLT_MAX));
+        const Expr finiteOrLow = Expr::Compare(CmpOp::LessEqual, p, Expr::Float(FLT_MAX));
+        switch (op) {
+        case CmpOp::Less: return finiteOrLow;
+        case CmpOp::LessEqual: return Expr::Binary(K::Or, finiteOrLow, above);
+        case CmpOp::Greater: return Expr::Constant(false);
+        case CmpOp::GreaterEqual:
+        case CmpOp::Equal: return above;
+        case CmpOp::NotEqual: return Expr::Unary(K::Not, above);
+        }
+    }
+    const Expr below = Expr::Compare(CmpOp::Less, p, Expr::Float(-FLT_MAX));
+    const Expr finiteOrHigh = Expr::Compare(CmpOp::GreaterEqual, p, Expr::Float(-FLT_MAX));
+    switch (op) {
+    case CmpOp::Greater: return finiteOrHigh;
+    case CmpOp::GreaterEqual: return Expr::Binary(K::Or, finiteOrHigh, below);
+    case CmpOp::Less: return Expr::Constant(false);
+    case CmpOp::LessEqual:
+    case CmpOp::Equal: return below;
+    case CmpOp::NotEqual: return Expr::Unary(K::Not, below);
+    }
+    return Expr::Constant(false);
+}
+
 uint32_t
 Ticks(double seconds, double tickRate)
 {
@@ -683,7 +749,7 @@ Builder::Extract(const DescRef &ref, bool wantBool, Expr *out,
     } else if (compares.count(node.op)) {
         ok = input(0, false, &a) && input(1, false, &e2);
         if (ok)
-            *out = Expr::Compare(compares.at(node.op), a, e2);
+            *out = ExactCompare(compares.at(node.op), a, e2);
     } else if (logic.count(node.op)) {
         ok = input(0, true, &a) && input(1, true, &e2);
         if (ok)

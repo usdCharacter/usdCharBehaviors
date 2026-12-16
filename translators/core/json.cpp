@@ -1,8 +1,10 @@
 #include "translators/core/json.h"
 
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace brainXlate {
 
@@ -134,7 +136,16 @@ FormatNumber(double value)
         if (std::strtod(buffer, nullptr) == value)
             break;
     }
-    return buffer;
+    // snprintf and strtod follow LC_NUMERIC: a host that set a locale
+    // (a DCC's UI toolkit does) would get "0,5". The text is always C's.
+    std::string text = buffer;
+    const char *point = std::localeconv()->decimal_point;
+    if (point && point[0] && std::string(point) != ".") {
+        const size_t at = text.find(point);
+        if (at != std::string::npos)
+            text.replace(at, std::strlen(point), ".");
+    }
+    return text;
 }
 
 std::string
@@ -413,7 +424,14 @@ private:
                    (std::string("+-.eE0123456789").find(_text[_at]) !=
                     std::string::npos))
                 ++_at;
-            const std::string number = _text.substr(start, _at - start);
+            std::string number = _text.substr(start, _at - start);
+            // strtod reads the locale's decimal point; JSON's is '.'.
+            const char *point = std::localeconv()->decimal_point;
+            if (point && point[0] && std::string(point) != ".") {
+                const size_t dot = number.find('.');
+                if (dot != std::string::npos)
+                    number.replace(dot, 1, point);
+            }
             char *end = nullptr;
             const double value = std::strtod(number.c_str(), &end);
             if (!end || *end) {

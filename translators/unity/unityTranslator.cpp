@@ -9,6 +9,7 @@
 #include "translators/core/templates.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -220,6 +221,27 @@ UnityTranslator::Translate(const brain::BrainDesc &desc,
     };
     std::vector<UnityParam> params;
     std::map<uint32_t, std::vector<std::string>> paramNames; // per brain param
+    // Scalar slots keep their names (conditions use them); every name made
+    // here (vector components, usdbrain_*) takes a suffix if a slot or an
+    // earlier made name has it already: Unity keeps one value per name.
+    std::set<std::string> scalarNames;
+    for (const Param &p : brain.params)
+        if (brain::ValueTypeFloatCount(p.type) <= 1)
+            scalarNames.insert(p.name);
+    const auto uniqueName = [&](const std::string &base) {
+        const auto taken = [&](const std::string &n) {
+            if (scalarNames.count(n))
+                return true;
+            for (const UnityParam &q : params)
+                if (q.name == n)
+                    return true;
+            return false;
+        };
+        std::string name = base;
+        for (int k = 2; taken(name); ++k)
+            name = base + "_" + std::to_string(k);
+        return name;
+    };
     for (uint32_t i = 0; i < brain.params.size(); ++i) {
         const Param &p = brain.params[i];
         const int n = brain::ValueTypeFloatCount(p.type);
@@ -235,21 +257,23 @@ UnityTranslator::Translate(const brain::BrainDesc &desc,
         static const char *const comps[4] = {"_x", "_y", "_z", "_w"};
         for (int k = 0; k < n; ++k) {
             UnityParam up;
-            up.name = p.name + comps[k];
+            up.name = uniqueName(p.name + comps[k]);
             up.type = kFloat;
             up.initial = p.initial.f[k];
             params.push_back(up);
             paramNames[i].push_back(up.name);
         }
     }
-    const std::string kTrue = "usdbrain_true";
+    const std::string kTrue = uniqueName("usdbrain_true");
     params.push_back({kTrue, kBool, 1});
     // Ticks since each gating state was entered, written by the glue.
     std::map<uint32_t, std::string> tickParams;
     for (const FlatTransition &ft : fm.transitions)
         if (ft.minTicks > 0 && !tickParams.count(ft.gate)) {
-            const std::string name =
-                "usdbrain_ticks_" + Identifier(desc.states[ft.gate].label);
+            // Identifier() folds '/' to '_', so two state paths can give
+            // one name (Main/A_B and Main/A/B); a parameter is per state.
+            const std::string name = uniqueName(
+                "usdbrain_ticks_" + Identifier(desc.states[ft.gate].label));
             tickParams[ft.gate] = name;
             params.push_back({name, kInt, 0});
         }
@@ -259,6 +283,7 @@ UnityTranslator::Translate(const brain::BrainDesc &desc,
     // bool parameters the glue computes.
     Json glueConditions = Json::Array();
     std::map<std::string, std::string> computed;
+    bool clampedThreshold = false;
     const auto literalConditions = [&](const Literal &l,
                                        std::vector<std::vector<Condition>> *alts) {
         alts->clear();
@@ -277,8 +302,17 @@ UnityTranslator::Translate(const brain::BrainDesc &desc,
         case Literal::Kind::CmpConst: {
             const std::string &p = brain.params[l.param].name;
             const float x = l.number;
-            const float below = std::nextafter(x, -INFINITY);
-            const float above = std::nextafter(x, INFINITY);
+            // A threshold is a finite float: next to +-FLT_MAX the strict
+            // stand-in would be an infinity, which the YAML cannot hold;
+            // it is clamped (lossy at the one value +-FLT_MAX).
+            const auto finite = [&](float t) {
+                if (std::isfinite(t))
+                    return t;
+                clampedThreshold = true;
+                return std::copysign(FLT_MAX, t);
+            };
+            const float below = finite(std::nextafter(x, -INFINITY));
+            const float above = finite(std::nextafter(x, INFINITY));
             switch (l.op) {
             case CmpOp::Greater: alts->push_back({{kGreater, p, x}}); break;
             case CmpOp::Less: alts->push_back({{kLess, p, x}}); break;
@@ -300,7 +334,7 @@ UnityTranslator::Translate(const brain::BrainDesc &desc,
                                      brain.params[l.param2].name;
             if (!computed.count(text)) {
                 const std::string name =
-                    "usdbrain_cond_" + std::to_string(computed.size());
+                    uniqueName("usdbrain_cond_" + std::to_string(computed.size()));
                 computed[text] = name;
                 params.push_back({name, kBool, 0});
                 Json item = Json::Object();
@@ -373,6 +407,13 @@ UnityTranslator::Translate(const brain::BrainDesc &desc,
                  PortableRule::Target});
     if (fm.present && desc.machines[fm.desc].maxTransitionsPerTick > 1)
         report.notes.push_back("the Animator takes one transition per update");
+    if (clampedThreshold)
+        report.lossy.push_back(
+            {ElementKind::Node, 0, "(conditions)", "", "threshold at FLT_MAX",
+             "a <=, >= or == comparison needs a strict threshold beyond "
+             "+-FLT_MAX, which is an infinity; it is FLT_MAX, so the "
+             "condition differs when the parameter is exactly +-FLT_MAX",
+             PortableRule::Target});
 
     // --- the controller -------------------------------------------------------
     const int64_t controllerId = 9100000;

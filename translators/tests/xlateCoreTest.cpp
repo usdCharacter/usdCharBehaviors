@@ -11,7 +11,9 @@
 
 #include "brainBinary/hostKinds.h"
 
+#include <clocale>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 using namespace brainXlate;
@@ -338,6 +340,157 @@ TestReexportAndStrict()
     CHECK(ReportToJson(strict.report).Get("strictFailed").AsBool());
 }
 
+/// Everything a translator writes for \p target as one string.
+std::string
+AllAssets(const char *target, const brain::BrainDesc &d, const TranslateContext &c)
+{
+    const BrainTranslator *t = FindTranslator(target);
+    std::string all;
+    TranslateResult result;
+    if (!t || !t->Translate(d, c, &result))
+        return all;
+    for (const Asset &a : result.assets)
+        all += "=== " + a.path + "\n" + a.bytes + "\n";
+    return all;
+}
+
+/// Authored text in a generated script stays text: a brain id with a line
+/// break once ended the GDScript comment it sits in and became code.
+void
+TestHostileText()
+{
+    brain::BrainDesc d = SmallBrain();
+    d.label = "/B/Brain\nfunc _init():\n    OS.execute(\"x\", [])\n#";
+    TranslateContext c;
+    c.root.id = "x)\nfunc _ready():\n    OS.execute(\"touch\", [\"/tmp/pwned\"])\n#";
+    c.rigInputNames = {"/B/Rig/Upper.rigExec:influence", "/B/Rig/Gait.inputs:speed"};
+    const std::string godot = AllAssets("godot", d, c);
+    CHECK(!godot.empty());
+    size_t at = 0, lines = 0;
+    while ((at = godot.find("OS.execute", at)) != std::string::npos) {
+        const size_t lineStart = godot.rfind('\n', at) + 1;
+        const std::string line = godot.substr(lineStart, at - lineStart);
+        // Only inside a comment (##, ;) or a quoted string of DATA.
+        const bool comment = line.rfind("##", 0) == 0 || line.rfind(";", 0) == 0;
+        const bool quoted = line.find('"') != std::string::npos;
+        CHECK(comment || quoted);
+        ++lines;
+        ++at;
+    }
+    CHECK(lines > 0);
+    // The generated scripts (not the fixed templates) define no function
+    // of their own but _brain_data and _input_data.
+    for (const char *script : {"_brain.gd\n", "_input.gd\n"}) {
+        const size_t begin = godot.find(script);
+        CHECK(begin != std::string::npos);
+        if (begin == std::string::npos)
+            continue;
+        const size_t end = godot.find("\n=== ", begin);
+        const std::string text = godot.substr(begin, end - begin);
+        CHECK(text.find("\nfunc _ready") == std::string::npos);
+        CHECK(text.find("\nfunc _init") == std::string::npos);
+    }
+}
+
+/// Comparisons with infinite or NaN constants are written with finite
+/// constants and keep the runtime's result (they were written as `null`,
+/// which no engine reads as a number, and nothing was reported).
+void
+TestNonFiniteCompare()
+{
+    using brain::DescRef;
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    brain::BrainDesc d = SmallBrain();
+    brain::NodeDesc below, isNan, notNan;
+    below.label = "BelowInf";
+    below.op = "compare.less";
+    below.inputs = {DescRef::Slot(2), DescRef::Const(brain::Value::Float(inf))};
+    isNan.label = "IsNan";
+    isNan.op = "compare.equal";
+    isNan.inputs = {DescRef::Const(brain::Value::Float(nan)), DescRef::Slot(2)};
+    notNan.label = "AboveMinusInf";
+    notNan.op = "compare.greaterEqual";
+    notNan.inputs = {DescRef::Const(brain::Value::Float(-inf)), DescRef::Slot(2)};
+    d.nodes.push_back(below);   // 2
+    d.nodes.push_back(isNan);   // 3
+    d.nodes.push_back(notNan);  // 4
+    brain::NodeDesc both;
+    both.label = "Both";
+    both.op = "bool.or";
+    both.inputs = {DescRef::Node(2), DescRef::Node(3)};
+    d.nodes.push_back(both);    // 5
+    brain::NodeDesc all;
+    all.label = "All";
+    all.op = "bool.and";
+    all.inputs = {DescRef::Node(5), DescRef::Node(4)};
+    d.nodes.push_back(all);     // 6
+    d.transitions[0].guard = DescRef::Node(6);
+    TranslateContext c;
+    c.rigInputNames = {"/B/Rig/Upper.rigExec:influence", "/B/Rig/Gait.inputs:speed"};
+    for (const char *target : {"godot", "unity", "unreal"}) {
+        const std::string all = AllAssets(target, d, c);
+        CHECK(!all.empty());
+        CHECK(all.find("null.0") == std::string::npos);
+        CHECK(all.find("Treshold: null") == std::string::npos);
+        CHECK(all.find("\"value\": null") == std::string::npos);
+    }
+    // Godot: speed < inf is speed <= FLT_MAX; NaN == speed is false;
+    // -inf >= speed is speed < -FLT_MAX (written mirrored).
+    const std::string godot = AllAssets("godot", d, c);
+    CHECK(godot.find("(speed <= 3.4028234663852886e+38)") != std::string::npos);
+    CHECK(godot.find("(speed < -3.4028234663852886e+38)") != std::string::npos);
+}
+
+/// Made parameter names never take a slot's name (one value per name).
+void
+TestParamNameCollisions()
+{
+    brain::BrainDesc d = SmallBrain();
+    d.slots.push_back({"Memory.slot:tick", brain::ValueType::Bool, brain::Value::Bool(false), {}});
+    d.slots.push_back({"Memory.slot:tick_slot", brain::ValueType::Bool, brain::Value::Bool(false), {}});
+    d.slots.push_back({"Memory.slot:v", brain::ValueType::Float2, brain::Value::Zero(brain::ValueType::Float2), {}});
+    d.slots.push_back({"Memory.slot:v_x", brain::ValueType::Float, brain::Value::Float(0), {}});
+    d.slots.push_back({"Memory.slot:usdbrain_true", brain::ValueType::Bool, brain::Value::Bool(false), {}});
+    TranslateContext c;
+    c.rigInputNames = {"/B/Rig/Upper.rigExec:influence", "/B/Rig/Gait.inputs:speed"};
+    const auto count = [](const std::string &text, const std::string &what) {
+        size_t n = 0;
+        for (size_t at = text.find(what); at != std::string::npos;
+             at = text.find(what, at + 1))
+            ++n;
+        return n;
+    };
+    const std::string godot = AllAssets("godot", d, c);
+    CHECK(count(godot, "\nvar tick_slot:") == 1);
+    const std::string unity = AllAssets("unity", d, c);
+    CHECK(count(unity, "m_Name: v_x\n") == 1);
+    CHECK(count(unity, "m_Name: usdbrain_true\n") == 1);
+}
+
+/// Numbers are C text whatever LC_NUMERIC the host set.
+void
+TestLocale()
+{
+    const char *const names[] = {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8"};
+    bool set = false;
+    for (const char *name : names)
+        if (std::setlocale(LC_NUMERIC, name)) {
+            set = true;
+            break;
+        }
+    if (!set) {
+        std::printf("TestLocale: no comma-decimal locale installed; not run\n");
+        return;
+    }
+    CHECK(FormatNumber(0.5) == "0.5");
+    CHECK(FormatFloat(0.1f) == "0.10000000149011612");
+    Json json;
+    std::string error;
+    CHECK(ParseJson("[2.5]", &json, &error) && json[0].AsNumber() == 2.5);
+    std::setlocale(LC_NUMERIC, "C");
+}
+
 void
 TestRegistry()
 {
@@ -374,6 +527,10 @@ main()
     TestPortable();
     TestReexportAndStrict();
     TestRegistry();
+    TestHostileText();
+    TestNonFiniteCompare();
+    TestParamNameCollisions();
+    TestLocale();
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

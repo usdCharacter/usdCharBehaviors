@@ -143,8 +143,19 @@ Conditions keep the brain's float semantics: constants are written as the
 shortest decimal that reads back as the brain's float (`0.1` is
 `0.10000000149011612`), Unity's strict-only float conditions get
 `nextafter` thresholds for `>=`, `<=` and `==`, and channel values are
-rounded to float before they are compared. NaN comparisons are not
-preserved (a negated comparison is rewritten as its opposite).
+rounded to float before they are compared. A comparison with an infinite
+or NaN constant is rewritten exactly with finite constants (`x < inf` is
+`x <= FLT_MAX`, anything `== nan` is false), since no engine format holds
+an infinity; Unity's `nextafter` threshold next to ±FLT_MAX is clamped
+(lossy at that one value, reported). NaN parameter values are not
+preserved (a negated comparison is rewritten as its opposite). Numbers are
+written and read as C text whatever `LC_NUMERIC` the host process set.
+
+Authored text (labels, `brain:id`) reaches generated GDScript only as
+quoted strings in `DATA` or in one-line comments with control characters
+replaced, so a label cannot become code. Names the translators make (Unity's
+`usdbrain_*` and vector-component parameters, Godot's `_slot` suffix for a
+reserved slot name) never take a slot's name.
 
 ## The rig is the limit
 
@@ -316,7 +327,7 @@ ctest -R brainxlateCorpus_hero_godot -V    # one brain, one target
 
 | Test | Holds |
 |---|---|
-| `brainxlateCore` | JSON, conditions to DNF, names, conventions, the capability tables and hints, the analysis on hand-built descriptions, re-export by id, strict, the registry |
+| `brainxlateCore` | JSON, conditions to DNF, names, conventions, the capability tables and hints, the analysis on hand-built descriptions, re-export by id, strict, the registry, hostile text in generated scripts, non-finite constants, made-name collisions, a comma-decimal locale (run only when one is installed; `LOCPATH` works) |
 | `brainxlateCorpus_<brain>_<target>` | determinism, re-export in place, the report against `corpus/expected/<brain>.json`, strict, structure, and conformance where the brain has an input |
 | `brainxlateOmniRoundTrip` | the Omniverse layer of every corpus brain: structure, write-read-write, unknown nodes kept |
 | `brainxlateUnityGlueCompiles` | the Unity glue's C# type-checks against a stub of the UnityEngine API it calls (`unity/tests/UnityEngineStub.cs`), with the .NET SDK's own C# compiler, offline; skipped without .NET. Not Unity |

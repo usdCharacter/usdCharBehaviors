@@ -44,6 +44,19 @@ GdString(const std::string &text)
     return JsonQuote(text);
 }
 
+/// Text for a one-line comment of a generated script or resource. Labels
+/// and ids are authored strings: a line break in one would end the comment
+/// and make the rest code (a GDScript statement, a resource key), so every
+/// control character becomes '?'.
+std::string
+GdComment(const std::string &text)
+{
+    std::string out;
+    for (const char c : text)
+        out += (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) ? '?' : c;
+    return out;
+}
+
 std::string
 GdFloat(double value)
 {
@@ -285,9 +298,20 @@ GodotTranslator::Translate(const brain::BrainDesc &desc,
         return FinishTranslate(context, kEngine, {}, result);
 
     // Property names on the brain node may not shadow Godot's.
-    for (Param &p : brain.params)
-        if (Reserved().count(p.name))
-            p.name += "_slot";
+    // The suffixed name must not be another slot's (tick and tick_slot).
+    {
+        std::set<std::string> used;
+        for (const Param &p : brain.params)
+            used.insert(p.name);
+        for (Param &p : brain.params)
+            if (Reserved().count(p.name)) {
+                std::string name = p.name + "_slot";
+                for (int k = 2; used.count(name) || Reserved().count(name); ++k)
+                    name = p.name + "_slot_" + std::to_string(k);
+                used.insert(name);
+                p.name = name;
+            }
+    }
 
     const std::string stem = AssetStem(desc, context, kEngine);
     const size_t slash = stem.rfind('/');
@@ -394,7 +418,7 @@ GodotTranslator::Translate(const brain::BrainDesc &desc,
 
     // --- the AnimationTree (a blend tree around the state machine) ------
     std::string tree = "[gd_resource type=\"AnimationNodeBlendTree\" format=3]\n\n";
-    tree += "; usdBrain: brain '" + desc.label + "' -- written by brainxlate; "
+    tree += "; usdBrain: brain '" + GdComment(desc.label) + "' -- written by brainxlate; "
             "a re-export updates it in place by brain:id\n\n";
     std::set<brain::BlendCurve> curves;
     for (const GodotTransition &gt : gdTransitions)
@@ -647,7 +671,7 @@ GodotTranslator::Translate(const brain::BrainDesc &desc,
     data.Set("axis_map", axisMap);
 
     std::string script = "extends \"usdbrain_glue.gd\"\n";
-    script += "## Brain '" + desc.label + "' (" + brain.id +
+    script += "## Brain '" + GdComment(desc.label) + "' (" + GdComment(brain.id) +
               "), written by brainxlate. One property per blackboard slot; the\n"
               "## AnimationTree's advance expressions read them.\n\n";
     for (const Param &p : brain.params)
@@ -656,7 +680,7 @@ GodotTranslator::Translate(const brain::BrainDesc &desc,
     script += "func _brain_data() -> Dictionary:\n    return DATA\n";
 
     // --- input actions and the contexts script ------------------------------
-    std::string inputMap = "; usdBrain input actions of brain '" + desc.label +
+    std::string inputMap = "; usdBrain input actions of brain '" + GdComment(desc.label) +
                            "', written by brainxlate.\n; Merge the [input] "
                            "section into project.godot. One action per binding "
                            "(and per direction of a 2D control);\n; the "
@@ -748,7 +772,7 @@ GodotTranslator::Translate(const brain::BrainDesc &desc,
     }
     inputData.Set("actions", inputActions);
     std::string input = "extends \"usdbrain_input.gd\"\n";
-    input += "## Input contexts of brain '" + desc.label + "', written by brainxlate.\n\n";
+    input += "## Input contexts of brain '" + GdComment(desc.label) + "', written by brainxlate.\n\n";
     input += "const DATA = " + inputData.Write(true) + "\n\n";
     input += "func _input_data() -> Dictionary:\n    return DATA\n";
     if (!brain.contexts.empty())
