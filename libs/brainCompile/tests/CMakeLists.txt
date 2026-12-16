@@ -1,0 +1,6 @@
+foreach(_test Example Errors Order Machines HostKinds)
+    add_executable(brainCompileTest${_test} test${_test}.cpp)
+    brain_apply_flags(brainCompileTest${_test})
+    target_link_libraries(brainCompileTest${_test} PRIVATE brainCompile)
+    add_test(NAME brainCompile${_test} COMMAND brainCompileTest${_test})
+endforeach()

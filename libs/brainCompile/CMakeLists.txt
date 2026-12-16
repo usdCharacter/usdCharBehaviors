@@ -1,0 +1,6 @@
+add_library(brainCompile STATIC compile.cpp)
+brain_apply_flags(brainCompile)
+target_link_libraries(brainCompile PUBLIC brainBinary brainOps)
+if (USDBRAIN_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
+    add_subdirectory(tests)
+endif()
