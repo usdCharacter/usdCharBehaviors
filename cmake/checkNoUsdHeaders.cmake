@@ -9,7 +9,10 @@
 # this file's directory); BRAIN_SCAN_DIRS is a comma-separated list of
 # directories under it, scanned recursively (default: the band below). A
 # directory that does not exist is skipped, so a library joins the check
-# the moment it has sources.
+# the moment it has sources. BRAIN_SCAN_EXCLUDE is a comma-separated list
+# of directories under the root that are left out though a scanned
+# directory holds them (default: tools/brainc, the USD-bound compiler
+# front end, which lives beside the USD-free tools).
 #
 # A violation is, outside comments:
 #   - an #include of pxr/ in either form: <pxr/...> or "pxr/..."
@@ -34,9 +37,16 @@ endif()
 if (NOT DEFINED BRAIN_SCAN_DIRS)
     # The USD-free band. Keep in step with docs/architecture.md.
     set(BRAIN_SCAN_DIRS
-        "libs/brainBinary,libs/brainOps,libs/brainCompile,libs/brainRuntime,libs/brainRig,capi,tests,tools,cmake/consumerTest")
+        "libs/brainBinary,libs/brainOps,libs/brainCompile,libs/brainRuntime,libs/brainRig,libs/brainRigOps,libs/brainRobot,capi,tests,tools,cmake/consumerTest")
+    if (NOT DEFINED BRAIN_SCAN_EXCLUDE)
+        set(BRAIN_SCAN_EXCLUDE "tools/brainc")
+    endif()
+endif()
+if (NOT DEFINED BRAIN_SCAN_EXCLUDE)
+    set(BRAIN_SCAN_EXCLUDE "")
 endif()
 string(REPLACE "," ";" _dirs "${BRAIN_SCAN_DIRS}")
+string(REPLACE "," ";" _excluded "${BRAIN_SCAN_EXCLUDE}")
 
 set(_extensions h hh hpp hxx inl c cc cpp cxx)
 set(_identifiers "SdfPath|TfToken|VtValue|UsdStage|UsdPrim")
@@ -119,6 +129,16 @@ foreach (_dir IN LISTS _dirs)
     file(GLOB_RECURSE _files LIST_DIRECTORIES false ${_globs})
     list(SORT _files)
     foreach (_file IN LISTS _files)
+        set(_skip FALSE)
+        foreach (_exclude IN LISTS _excluded)
+            string(FIND "${_file}" "${BRAIN_SCAN_ROOT}/${_exclude}/" _at)
+            if (_at EQUAL 0)
+                set(_skip TRUE)
+            endif()
+        endforeach()
+        if (_skip)
+            continue()
+        endif()
         math(EXPR _fileCount "${_fileCount} + 1")
         file(READ "${_file}" _text)
         # Nothing to find in a file that never spells any of the words;
@@ -162,7 +182,7 @@ if (_violations)
     message(FATAL_ERROR
         "USD boundary: ${_count} violation(s) in the USD-free band\n  ${_report}\n"
         "The USD-free band (brainBinary, brainOps, brainCompile, brainRuntime, "
-        "brainRig, brain_c) includes no OpenUSD header and names no OpenUSD "
+        "brainRig, brainRigOps, brainRobot, brain_c) includes no OpenUSD header and names no OpenUSD "
         "type. Move the code to the USD-bound side (libs/usdBrain, "
         "libs/brainLoader) and hand the band plain ids, values and labels.")
 endif()
