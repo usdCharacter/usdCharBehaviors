@@ -1032,6 +1032,53 @@ main(int argc, char **argv)
         CHECK(compiled);
     }
 
+    // The engine hints the translators read, authored with their API
+    // schemas, are hints: no diagnostic at all (the runtime ignores them),
+    // and the compiled program is the base's.
+    {
+        std::string text = loaderTest::Replaced(
+            kBase, "def BrainRoot \"Brain\"\n    {",
+            "def BrainRoot \"Brain\" (\n"
+            "        prepend apiSchemas = [\"BrainUnrealAPI\", \"BrainOmniAPI\"]\n"
+            "    )\n    {\n"
+            "        uniform asset brain:unreal:assetPath = @/Game/C@\n"
+            "        uniform asset brain:unreal:skeleton = @/Game/C/SK_C@\n"
+            "        uniform asset brain:omni:assetPath = @c.usda@");
+        text = loaderTest::Replaced(
+            text, "def BrainRigBinding \"Bind\"\n        {",
+            "def BrainRigBinding \"Bind\" (\n"
+            "            prepend apiSchemas = [\"BrainGodotAPI\", \"BrainUnityAPI\", "
+            "\"BrainUnrealAPI\", \"BrainOmniAPI\"]\n"
+            "        )\n        {\n"
+            "            uniform string brain:godot:rigTarget = \"Mod\"\n"
+            "            uniform bool brain:unity:bake = true\n"
+            "            uniform string brain:unreal:rigTarget = \"CR.Ctl\"\n"
+            "            uniform bool brain:omni:bake = true");
+        text = loaderTest::Replaced(
+            text, "def BrainLayerDrive \"Drive\"\n        {",
+            "def BrainLayerDrive \"Drive\" (\n"
+            "            prepend apiSchemas = [\"BrainGodotAPI\"]\n"
+            "        )\n        {\n"
+            "            uniform bool brain:godot:bake = true");
+        const UsdStageRefPtr stage = loaderTest::StageFromText(text);
+        CHECK(stage);
+        bool compiled = false;
+        const std::vector<LoadDiagnostic> diags =
+            Diagnose(stage, root, &resolver, &compiled);
+        if (!diags.empty())
+            loaderTest::Print(diags);
+        CHECK(diags.empty());
+        CHECK(compiled);
+        // A hint without its API schema is still an unknown property.
+        const UsdStageRefPtr bare = loaderTest::StageFromText(
+            loaderTest::Replaced(kBase, "def BrainLayerDrive \"Drive\"\n        {",
+                                 "def BrainLayerDrive \"Drive\"\n        {\n"
+                                 "            uniform bool brain:godot:bake = true"));
+        CHECK(loaderTest::Has(Diagnose(bare, root, &resolver, &compiled),
+                              Severity::Error, "unknown-property",
+                              "/C/Brain/Drive.brain:godot:bake", ""));
+    }
+
     size_t codes = 0;
     std::vector<std::string> seen;
     for (const Case &c : Cases()) {

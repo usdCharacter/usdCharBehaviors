@@ -360,7 +360,8 @@ class NegativeTest(unittest.TestCase):
         if layer == PAD:
             # hero_dcc.usda only sublayers; edit the layers it composes.
             texts = {}
-            for name in ("hero_pad_profile.usda", "hero_brain.usda"):
+            for name in ("hero_engine_hints.usda", "hero_pad_profile.usda",
+                         "hero_brain.usda"):
                 with open(os.path.join(self.examples, "hero", name),
                           encoding="utf-8") as f:
                     texts[name] = f.read()
@@ -480,6 +481,37 @@ class NegativeTest(unittest.TestCase):
                          [(usdBrainValidate.WARNING, "missing-id")])
         self.assertEqual(usdBrainValidate.main(["-q", path]), 0)
         self.assertEqual(usdBrainValidate.main(["-q", "--strict", path]), 1)
+
+    def test_engine_hints(self):
+        """The translator hints validate where they are read and warn
+        where no translator reads them."""
+        layer = [('def BrainLocomotion "Locomotion"\n        {',
+                  'def BrainLocomotion "Locomotion" (\n'
+                  '            prepend apiSchemas = ["BrainUnrealAPI", "BrainGodotAPI"]\n'
+                  '        )\n        {\n'
+                  '            uniform string brain:unreal:rigTarget = "CR_Hero"\n'
+                  '            uniform bool brain:godot:bake = true')]
+        issues = usdBrainValidate.ValidateFile(self.Edited(HERO, layer))
+        self.assertEqual(sorted((i.severity, i.code, i.path) for i in issues),
+                         [(usdBrainValidate.WARNING, "hint-unused",
+                           "/Hero/Brain/Locomotion.brain:godot:bake"),
+                          (usdBrainValidate.WARNING, "hint-unused",
+                           "/Hero/Brain/Locomotion.brain:unreal:rigTarget")])
+        layer = [('def BrainLayerDrive "CrouchLayer"\n        {',
+                  'def BrainLayerDrive "CrouchLayer" (\n'
+                  '            prepend apiSchemas = ["BrainUnityAPI", "BrainOmniAPI"]\n'
+                  '        )\n        {\n'
+                  '            uniform string brain:unity:rigTarget = "Crouch"\n'
+                  '            uniform bool brain:omni:bake = true')]
+        self.assertEqual([str(i) for i in usdBrainValidate.ValidateFile(
+            self.Edited(HERO, layer))], [])
+        layer = [('def BrainLayerDrive "CrouchLayer"\n        {',
+                  'def BrainLayerDrive "CrouchLayer" (\n'
+                  '            prepend apiSchemas = ["BrainUnityAPI"]\n'
+                  '        )\n        {\n'
+                  '            uniform token brain:unity:bake = "yes"')]
+        self.assertIn("wrong-type", [e.code for e in self.Errors(
+            self.Edited(HERO, layer))])
 
     def test_spec_example_duplicate_sibling_does_not_parse(self):
         """The spec's hero example names both an IntentChannel and the

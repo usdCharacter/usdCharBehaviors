@@ -11,9 +11,11 @@
 
 #include "brainBinary/hostKinds.h"
 
+#include <cctype>
 #include <clocale>
 #include <cstdio>
 #include <limits>
+#include <set>
 #include <string>
 
 using namespace brainXlate;
@@ -158,6 +160,19 @@ TestRigLimit()
                          brain::TargetKind::MoverInput, brain::kHostKindDouble,
                          hints, &object, &why));
     CHECK(object.find("baked") != std::string::npos);
+    // The Omniverse target reads the BrainOmniAPI namespace, brain:omni:
+    // (its report name is "omniverse"; the schema's is "omni").
+    hints = {{"omni:rigTarget", "/World/Rig.lean"}};
+    CHECK(CheckRigTarget(OmniRigCapabilities(), brain::OutputKind::RigBinding,
+                         brain::TargetKind::MoverInput, brain::kHostKindDouble,
+                         hints, &object, &why));
+    CHECK(object == "/World/Rig.lean (brain:omni:rigTarget)");
+    hints = {{"omniverse:rigTarget", "/World/Rig.lean"}};
+    CHECK(!CheckRigTarget(OmniRigCapabilities(), brain::OutputKind::RigBinding,
+                          brain::TargetKind::MoverInput, brain::kHostKindDouble,
+                          hints, &object, &why));
+    CHECK(why.find("no omniverse equivalent") != std::string::npos);
+    CHECK(why.find("brain:omni:rigTarget") != std::string::npos);
 }
 
 /// Idle -> Walk (guard: go), Walk -> Idle (guard: timer, not portable),
@@ -392,6 +407,103 @@ TestHostileText()
     }
 }
 
+/// Two state paths that fold to one identifier (nested Main/Ground/Feet/Step
+/// and the sibling Main/Ground_Feet_Step), both gating a transition with a
+/// minimum duration: each gets its own usdbrain_ticks_ parameter (one was
+/// once shared, so leaving one state reset the other's count).
+void
+TestUnityTickParamClash()
+{
+    brain::BrainDesc d = SmallBrain();
+    d.states[0].label = "Main/Ground/Feet/Step";
+    d.states[0].minDuration = 0.2;
+    d.states[1].label = "Main/Ground_Feet_Step";
+    d.states[1].minDuration = 0.1;
+    TranslateContext c;
+    c.rigInputNames = {"/B/Rig/Upper.rigExec:influence", "/B/Rig/Gait.inputs:speed"};
+    const std::string unity = AllAssets("unity", d, c);
+    CHECK(!unity.empty());
+    std::set<std::string> names;
+    size_t at = 0;
+    while ((at = unity.find("usdbrain_ticks_", at)) != std::string::npos) {
+        size_t end = at;
+        while (end < unity.size() &&
+               (std::isalnum(static_cast<unsigned char>(unity[end])) ||
+                unity[end] == '_'))
+            ++end;
+        // "usdbrain_ticks_*" in the glue's comments names no parameter.
+        if (end > at + 15)
+            names.insert(unity.substr(at, end - at));
+        at = end;
+    }
+    CHECK(names.size() == 2u);
+    CHECK(names.count("usdbrain_ticks_Main_Ground_Feet_Step") == 1);
+}
+
+/// An event trigger that would expand past kEventDnfTerms conjunctions:
+/// (a0 | b0) & ... & (a6 | b6) is 2^7 = 128 terms. Unity and Unreal report
+/// the event dropped with the reason (its glue entry has no terms and
+/// would never fire; that was once silent); Godot writes the expression
+/// and keeps it. A trigger of 2^6 = 64 terms still translates.
+void
+TestOversizedEventTrigger()
+{
+    using brain::DescRef;
+    for (const int pairs : {7, 6}) {
+        brain::BrainDesc d = SmallBrain();
+        const uint32_t first = uint32_t(d.slots.size());
+        for (int i = 0; i < 2 * pairs; ++i)
+            d.slots.push_back({"Memory.slot:b" + std::to_string(i),
+                               brain::ValueType::Bool, brain::Value::Bool(false), {}});
+        DescRef all;
+        for (int i = 0; i < pairs; ++i) {
+            brain::NodeDesc either;
+            either.label = "Either" + std::to_string(i);
+            either.op = "bool.or";
+            either.inputs = {DescRef::Slot(first + 2 * i), DescRef::Slot(first + 2 * i + 1)};
+            d.nodes.push_back(either);
+            const DescRef ref = DescRef::Node(uint32_t(d.nodes.size() - 1));
+            if (i == 0) {
+                all = ref;
+                continue;
+            }
+            brain::NodeDesc both;
+            both.label = "Both" + std::to_string(i);
+            both.op = "bool.and";
+            both.inputs = {all, ref};
+            d.nodes.push_back(both);
+            all = DescRef::Node(uint32_t(d.nodes.size() - 1));
+        }
+        brain::OutputDesc event;
+        event.label = "Wide";
+        event.kind = brain::OutputKind::Event;
+        event.trigger = all;
+        d.outputs.push_back(event);
+        const uint32_t index = uint32_t(d.outputs.size() - 1);
+        TranslateContext c;
+        c.rigInputNames = {"/B/Rig/Upper.rigExec:influence", "/B/Rig/Gait.inputs:speed"};
+        for (const char *target : {"unity", "unreal", "godot"}) {
+            const BrainTranslator *t = FindTranslator(target);
+            TranslateResult result;
+            CHECK(t && t->Translate(d, c, &result));
+            bool dropped = false, translated = false;
+            for (const ReportEntry &e : result.report.dropped)
+                if (e.kind == ElementKind::Event && e.index == index &&
+                    e.why.find("disjunctive normal form") != std::string::npos)
+                    dropped = true;
+            for (const ReportEntry &e : result.report.translated)
+                if (e.kind == ElementKind::Event && e.index == index)
+                    translated = true;
+            const bool expectDrop = pairs == 7 && std::string(target) != "godot";
+            if (dropped != expectDrop || translated == expectDrop)
+                std::printf("  %s, %d pairs: dropped %d translated %d\n", target,
+                            pairs, int(dropped), int(translated));
+            CHECK(dropped == expectDrop);
+            CHECK(translated != expectDrop);
+        }
+    }
+}
+
 /// Comparisons with infinite or NaN constants are written with finite
 /// constants and keep the runtime's result (they were written as `null`,
 /// which no engine reads as a number, and nothing was reported).
@@ -528,6 +640,8 @@ main()
     TestReexportAndStrict();
     TestRegistry();
     TestHostileText();
+    TestUnityTickParamClash();
+    TestOversizedEventTrigger();
     TestNonFiniteCompare();
     TestParamNameCollisions();
     TestLocale();

@@ -237,6 +237,32 @@ ExprJson(const Expr &e, const PortableBrain &brain)
     return out;
 }
 
+void
+ReportOversizedEvents(const PortableBrain &brain, TranslateReport *report)
+{
+    for (const PEvent &e : brain.events) {
+        if (e.externalTrigger)
+            continue;
+        std::vector<std::vector<Literal>> dnf;
+        if (ToDnf(e.trigger, kEventDnfTerms, &dnf))
+            continue;
+        auto &translated = report->translated;
+        translated.erase(
+            std::remove_if(translated.begin(), translated.end(),
+                           [&](const ReportEntry &t) {
+                               return t.kind == ElementKind::Event &&
+                                      t.index == e.output;
+                           }),
+            translated.end());
+        report->dropped.push_back(
+            {ElementKind::Event, e.output, e.label, e.id, "not translated",
+             "its trigger needs more than " + std::to_string(kEventDnfTerms) +
+                 " terms in disjunctive normal form; the glue would never "
+                 "fire it",
+             PortableRule::Target});
+    }
+}
+
 Json
 GlueDataJson(const brain::BrainDesc &desc, const PortableBrain &brain,
              const std::string &engine)
@@ -330,7 +356,7 @@ GlueDataJson(const brain::BrainDesc &desc, const PortableBrain &brain,
         item.Set("id", Json::String(e.id));
         std::vector<std::vector<Literal>> dnf;
         Json terms = Json::Array();
-        if (ToDnf(e.trigger, 64, &dnf))
+        if (ToDnf(e.trigger, kEventDnfTerms, &dnf))
             for (const auto &term : dnf) {
                 Json literals = Json::Array();
                 for (const Literal &l : term) {

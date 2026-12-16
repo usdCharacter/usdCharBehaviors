@@ -39,6 +39,9 @@ struct RigCapabilityRow {
 
 struct RigCapabilityTable {
     const char *engine = "";
+    /// The hint namespace of the engine's API schema, brain:<hints>:...
+    /// ("omni" for the Omniverse target, else the engine name).
+    const char *hints = "";
     std::vector<RigCapabilityRow> rows;
 };
 

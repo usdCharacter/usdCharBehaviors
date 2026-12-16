@@ -165,6 +165,12 @@ if (USDBRAIN_BUILD_TESTS AND _usdBrain_have_pxr)
             "${_usdBrain_examples}/hero/hero_pad_profile.usda")
     set_tests_properties(usdBrainSchemaValidateCliProfile PROPERTIES
         ENVIRONMENT "${_usdBrain_test_env}" LABELS "usdBrainSchema")
+    add_test(NAME usdBrainSchemaValidateCliHints
+        COMMAND "${_usdBrain_python}" "${_usdBrain_dir}/python/usdBrainValidate.py"
+            --strict --base "${_usdBrain_examples}/hero/hero_brain.usda"
+            "${_usdBrain_examples}/hero/hero_engine_hints.usda")
+    set_tests_properties(usdBrainSchemaValidateCliHints PROPERTIES
+        ENVIRONMENT "${_usdBrain_test_env}" LABELS "usdBrainSchema")
 
     # The install rules: the component alone, into a scratch prefix.
     if (USDBRAIN_INSTALL)

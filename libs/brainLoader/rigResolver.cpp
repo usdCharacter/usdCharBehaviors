@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <set>
 #include <sstream>
 
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -389,22 +391,51 @@ ParseRigTable(const std::string &json, RigTableFile *out, std::string *error)
     };
     // OpenUSD's JSON reader recurses once per nesting level and a deeply
     // nested file overflows the stack; a rig table nests four levels.
+    // The same pass finds a key repeated in one object: the reader keeps
+    // one of the values silently, so a repeated key is an error. Keys are
+    // compared as written (escapes undecoded).
     {
         constexpr int kMaxDepth = 64;
         int depth = 0;
         bool inString = false, escaped = false;
         size_t line = 1;
+        // One entry per open container: an object's keys so far, or null
+        // for an array.
+        std::vector<std::unique_ptr<std::set<std::string>>> containers;
+        std::string text;     // the string being read
+        std::string lastText; // the last string closed
+        bool lastWasString = false;
         for (const char c : json) {
             if (c == '\n')
                 ++line;
             if (inString) {
-                if (escaped)
+                if (escaped) {
                     escaped = false;
-                else if (c == '\\')
+                    text += c;
+                } else if (c == '\\') {
                     escaped = true;
-                else if (c == '"')
+                    text += c;
+                } else if (c == '"') {
                     inString = false;
-            } else if (c == '"') {
+                    lastText = std::move(text);
+                    text.clear();
+                    lastWasString = true;
+                } else {
+                    text += c;
+                }
+                continue;
+            }
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+                continue;
+            if (c == ':' && lastWasString && !containers.empty() &&
+                containers.back() &&
+                !containers.back()->insert(lastText).second)
+                return fail("line " + std::to_string(line) + ": key \"" +
+                            lastText +
+                            "\" appears twice in one object; a reader would "
+                            "keep one of the values silently");
+            lastWasString = false;
+            if (c == '"') {
                 inString = true;
             } else if (c == '[' || c == '{') {
                 if (++depth > kMaxDepth)
@@ -412,8 +443,13 @@ ParseRigTable(const std::string &json, RigTableFile *out, std::string *error)
                                 ": nested deeper than " +
                                 std::to_string(kMaxDepth) +
                                 " levels; a rig table nests four");
+                containers.push_back(
+                    c == '{' ? std::make_unique<std::set<std::string>>()
+                             : nullptr);
             } else if (c == ']' || c == '}') {
                 --depth;
+                if (!containers.empty())
+                    containers.pop_back();
             }
         }
     }
@@ -470,6 +506,10 @@ ParseRigTable(const std::string &json, RigTableFile *out, std::string *error)
                     return fail(at + " has kind \"" + kind->second.GetString() +
                                 "\", which is not a host kind (double, float, "
                                 "bool, int, matrix4d, vec3d, vec3f, ...)");
+                for (const brain::RigTable::Input &earlier : file.table.inputs)
+                    if (earlier.name == row.name)
+                        return fail(at + " repeats input \"" + row.name +
+                                    "\": a rig input is named once");
                 file.table.inputs.push_back(std::move(row));
             }
         } else if (key == "opOutputs") {
@@ -511,6 +551,10 @@ ParseRigTable(const std::string &json, RigTableFile *out, std::string *error)
                                     "float2, float3, quatf");
                     accepted.push_back(valueType);
                 }
+                for (const std::string &earlier : file.table.opOutputs)
+                    if (earlier == name->second.GetString())
+                        return fail(at + " repeats op output \"" + earlier +
+                                    "\": an op output is named once");
                 file.table.opOutputs.push_back(name->second.GetString());
                 file.opOutputTypes.push_back(std::move(accepted));
             }

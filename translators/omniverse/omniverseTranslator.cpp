@@ -20,6 +20,7 @@
 #include <pxr/usd/sdf/relationshipSpec.h>
 #include <pxr/usd/sdf/schema.h>
 #include <pxr/usd/sdf/types.h>
+#include <pxr/usd/sdf/variantSetSpec.h>
 
 #include <algorithm>
 #include <map>
@@ -81,6 +82,19 @@ OmniNodeTypes()
 namespace {
 
 const char kEngine[] = "omniverse";
+// The hint namespace of BrainOmniAPI: brain:omni:assetPath.
+const char kHints[] = "omni";
+
+/// The omni: hints of an element, for the brain data of its prim.
+VtDictionary
+OmniHints(const std::map<std::string, std::string> &hints)
+{
+    VtDictionary out;
+    for (const auto &hint : hints)
+        if (hint.first.rfind(std::string(kHints) + ":", 0) == 0)
+            out[hint.first] = hint.second;
+    return out;
+}
 
 const OmniNodeType &
 NodeType(const char *role)
@@ -140,6 +154,15 @@ public:
     }
 
     std::string Write(const std::string &existing);
+
+private:
+    /// What a person authored in the previous layer on prims this writer
+    /// writes again, which the rewrite would lose: composition arcs and
+    /// variant sets of a prim (the graph prim, say), attribute metadata,
+    /// and connections from a kept unknown node into a written node.
+    void _KeepAuthored(const SdfLayerRefPtr &old, const std::vector<SdfPath> &kept);
+
+public:
 
 private:
     SdfPrimSpecHandle Prim(const SdfPrimSpecHandle &parent, const std::string &name,
@@ -407,6 +430,11 @@ Writer::Write(const std::string &existing)
     rd["upAxis"] = b.upAxis;
     rd["metersPerUnit"] = b.metersPerUnit;
     rd["metricsKnown"] = c.stageMetricsKnown;
+    // The root's own hints (brain:omni:assetPath names this layer), so a
+    // layer read back writes itself to the same path.
+    if (!c.root.hints.empty())
+        if (const VtDictionary hints = OmniHints(c.root.hints); !hints.empty())
+            rd["hints"] = hints;
     VtArray<std::string> sources, sourceIds;
     for (uint32_t s = 0; s < d.sources.size(); ++s) {
         const brain::SourceDesc &sd = d.sources[s];
@@ -599,6 +627,11 @@ Writer::Write(const std::string &existing)
             if (line.find("'" + out.label + "'") != std::string::npos)
                 maps = false;
         nd["runPathRequired"] = !maps;
+        // The output's hints decided the mapping: kept so a layer read back
+        // maps it the same way.
+        if (o < c.outputs.size())
+            if (const VtDictionary hints = OmniHints(c.outputs[o].hints); !hints.empty())
+                nd["hints"] = hints;
         if (out.kind == brain::OutputKind::RigBinding && out.targetKind == brain::TargetKind::IkGoal)
             nd["ikTarget"] = std::string("ControlRigAPI controlRig:IKTargets");
         Data(node, nd);
@@ -683,12 +716,97 @@ Writer::Write(const std::string &existing)
                                   " of the previous export untouched (node:type "
                                   "not written by this translator)");
             }
+            _KeepAuthored(old, keep);
         }
     }
 
     std::string text;
     _layer->ExportToString(&text);
     return text;
+}
+
+void
+Writer::_KeepAuthored(const SdfLayerRefPtr &old, const std::vector<SdfPath> &kept)
+{
+    const auto fromKept = [&](const SdfPath &target) {
+        for (const SdfPath &k : kept)
+            if (target.HasPrefix(k))
+                return true;
+        return false;
+    };
+    static const TfToken arcs[] = {
+        SdfFieldKeys->References, SdfFieldKeys->Payload,
+        SdfFieldKeys->InheritPaths, SdfFieldKeys->Specializes,
+        SdfFieldKeys->VariantSetNames, SdfFieldKeys->VariantSelection};
+    static const TfToken attrInfo[] = {
+        SdfFieldKeys->CustomData, SdfFieldKeys->Documentation,
+        SdfFieldKeys->DisplayName, SdfFieldKeys->DisplayGroup,
+        SdfFieldKeys->Hidden};
+    std::vector<SdfPrimSpecHandle> stack;
+    for (const SdfPrimSpecHandle &p : old->GetRootPrims())
+        stack.push_back(p);
+    while (!stack.empty()) {
+        const SdfPrimSpecHandle p = stack.back();
+        stack.pop_back();
+        for (const SdfPrimSpecHandle &child : p->GetNameChildren())
+            stack.push_back(child);
+        const SdfPath path = p->GetPath();
+        if (fromKept(path))
+            continue; // copied whole
+        const SdfPrimSpecHandle now = _layer->GetPrimAtPath(path);
+        if (!now)
+            continue;
+        for (const TfToken &field : arcs) {
+            VtValue value;
+            if (old->HasField(path, field, &value) && !_layer->HasField(path, field)) {
+                _layer->SetField(path, field, value);
+                r.notes.push_back("kept " + field.GetString() + " of " +
+                                  path.GetString() + " from the previous export");
+            }
+        }
+        for (const auto &entry : p->GetVariantSets()) {
+            const SdfPath setPath = path.AppendVariantSelection(entry.first, "");
+            if (!_layer->GetObjectAtPath(setPath))
+                SdfCopySpec(old, setPath, _layer, setPath);
+        }
+        for (const SdfAttributeSpecHandle &attr : p->GetAttributes()) {
+            const SdfPath attrPath = attr->GetPath();
+            SdfAttributeSpecHandle mine = _layer->GetAttributeAtPath(attrPath);
+            // A connection from a kept node into a written node.
+            std::vector<SdfPath> foreign;
+            for (const SdfPath &target : attr->GetConnectionPathList().GetAddedOrExplicitItems())
+                if (fromKept(target))
+                    foreign.push_back(target);
+            if (!mine) {
+                if (!foreign.empty()) {
+                    SdfCopySpec(old, attrPath, _layer, attrPath);
+                    r.notes.push_back("kept " + attrPath.GetString() +
+                                      " and its connection from a kept node");
+                }
+                continue;
+            }
+            for (const TfToken &field : attrInfo) {
+                VtValue value;
+                if (old->HasField(attrPath, field, &value) &&
+                    !_layer->HasField(attrPath, field))
+                    _layer->SetField(attrPath, field, value);
+            }
+            if (foreign.empty())
+                continue;
+            if (mine->GetConnectionPathList().HasKeys()) {
+                r.notes.push_back("replaced the connection of " +
+                                  attrPath.GetString() + " from " +
+                                  foreign.front().GetString() +
+                                  ": the brain writes that input");
+                continue;
+            }
+            mine->GetConnectionPathList().ClearEditsAndMakeExplicit();
+            for (const SdfPath &target : foreign)
+                mine->GetConnectionPathList().GetExplicitItems().push_back(target);
+            r.notes.push_back("kept the connection of " + attrPath.GetString() +
+                              " from the kept node " + foreign.front().GetString());
+        }
+    }
 }
 
 class OmniverseTranslator : public BrainTranslator {
@@ -751,7 +869,7 @@ public:
                  "Action Graph has no input mapping contexts",
                  PortableRule::Input});
 
-        const std::string stem = AssetStem(desc, context, kEngine);
+        const std::string stem = AssetStem(desc, context, kHints);
         const std::string path = stem + ".usda";
         const auto existing = context.existingAssets.find(path);
         Writer writer(desc, context, brain, report);

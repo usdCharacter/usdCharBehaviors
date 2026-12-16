@@ -100,7 +100,13 @@ Labels are debug text; nothing is looked up by them at run time.
 
 `BrainPaths` is the exact side table: one `SdfPath` per element of each
 `BrainDesc` array. `MapCompileDiagnostics` uses it to turn the compiler's
-`slot 'Memory.slot:jump'` into `/Hero/Brain/Memory.slot:jump`.
+`slot 'Memory.slot:jump'` into `/Hero/Brain/Memory.slot:jump`. Beside
+the compiled arrays it names the input profile's maps and contexts
+(`inputMaps`, `inputContexts`; not compiled) and holds every authored
+`brain:id` of the brain by prim path (`ids`, `IdOf()`), which the compiled
+description does not carry; the translators read both from it. Engine
+hints (`brain:<engine>:...` of the four hint API schemas, applied) are
+accepted and not compiled: the runtime ignores them.
 
 ## Several brains
 
@@ -176,7 +182,9 @@ things (`NamedRigResolver`):
   (`rigExec::RigExecRuntimeReader`). It asks `brainRig`'s `TapReader` whether
   an op output's registered type can become the tap slot's type.
 - `TableResolver` works over a rig table file. It is for tests and for brains
-  authored against a stand-in rig.
+  authored against a stand-in rig. A key repeated in one JSON object, and
+  an input or op output named twice, are errors (the JSON reader would keep
+  one of the values silently).
 
 `MapPrefix(stagePath, rigPath)` rewrites paths before the lookup, for a rig
 baked at another prim path than the stage has it at.

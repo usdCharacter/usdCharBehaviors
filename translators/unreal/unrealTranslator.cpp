@@ -135,6 +135,7 @@ UnrealTranslator::Translate(const brain::BrainDesc &desc,
     PortableBrain brain;
     if (!BuildPortable(desc, context, traits, &brain, &report))
         return FinishTranslate(context, kEngine, {}, result);
+    ReportOversizedEvents(brain, &report);
 
     const std::string stem = AssetStem(desc, context, kEngine);
     const size_t slash = stem.rfind('/');

@@ -2,6 +2,7 @@
   "comment": "The translators' conformance corpus: one small brain per portable prim type, brains of prims that do not translate, and the design's examples. Each entry runs through every target (translators/tests/xlate_corpus.py); an entry with an input also runs the conformance comparison against brainRuntime. Paths are relative to the repository root.",
   "entries": [
     {"name": "sm_priorities", "stage": "translators/corpus/sm_priorities.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/sm_priorities.json"},
+    {"name": "sm_equal", "stage": "translators/corpus/sm_equal.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/sm_equal.json"},
     {"name": "sm_nested", "stage": "translators/corpus/sm_nested.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/sm_nested.json"},
     {"name": "intents", "stage": "translators/corpus/intents.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/intents.json"},
     {"name": "layers", "stage": "translators/corpus/layers.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/layers.json"},
@@ -11,7 +12,13 @@
     {"name": "logic_guards", "stage": "translators/corpus/logic_guards.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "input": "translators/corpus/inputs/logic_guards.json"},
     {"name": "runtime_only", "stage": "translators/corpus/runtime_only.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json"},
     {"name": "rig_limit", "stage": "translators/corpus/rig_limit.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json"},
-    {"name": "hero", "stage": "examples/hero/hero_dcc.usda", "brain": "/Hero/Brain", "rigTable": "examples/hero/hero_rig_table.json", "input": "translators/corpus/inputs/hero.json"},
+    {"name": "hints", "stage": "translators/corpus/hints.usda", "brain": "/Corpus/Brain", "rigTable": "translators/corpus/corpus_rig_table.json", "expect": {
+      "godot": ["baked clips (brain:godot:bake)", "GaitLeanModifier (brain:godot:rigTarget)", "characters/hints.tscn"],
+      "unity": ["baked clips (brain:unity:bake)", "GaitLeanConstraint (brain:unity:rigTarget)", "Characters/Hints.controller"],
+      "unreal": ["baked clips (brain:unreal:bake)", "CR_Hints.GaitLean (brain:unreal:rigTarget)", "/Game/Characters/Hints/SK_Hints_Skeleton", "Characters/Hints_AnimBP.json"],
+      "omniverse": ["baked clips (brain:omni:bake)", "/World/Hints/Rig.gaitLean (brain:omni:rigTarget)", "characters/hints.usda"]}},
+    {"name": "hero", "stage": "examples/hero/hero_dcc.usda", "brain": "/Hero/Brain", "rigTable": "examples/hero/hero_rig_table.json", "input": "translators/corpus/inputs/hero.json", "expect": {
+      "unreal": ["/Game/Characters/Hero/SK_Hero_Skeleton", "CR_Hero.FootL_IK (brain:unreal:rigTarget)"]}},
     {"name": "guard_body", "stage": "examples/guard/guard.usda", "brain": "/Guard/Brain", "rigTable": "examples/guard/guard_rig_table.json"},
     {"name": "guard_mind", "stage": "examples/guard/guard.usda", "brain": "/Guard/Mind", "rigTable": "examples/guard/guard_rig_table.json"},
     {"name": "ball", "stage": "examples/ball/ball_brain.usda", "brain": "/BallAsset/Brain", "rigexec": "libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec"},

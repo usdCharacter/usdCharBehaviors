@@ -16,9 +16,14 @@
 
 #include <pxr/usd/sdf/copyUtils.h>
 #include <pxr/usd/sdf/layer.h>
+#include <pxr/usd/sdf/attributeSpec.h>
 #include <pxr/usd/sdf/primSpec.h>
+#include <pxr/usd/sdf/reference.h>
+#include <pxr/usd/sdf/variantSetSpec.h>
+#include <pxr/usd/sdf/variantSpec.h>
 #include <pxr/usd/usd/stage.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <memory>
@@ -147,6 +152,36 @@ RoundTrip(const std::string &kitLayer, const std::string &stagePath,
         if (scale)
         SetExplicit(scale->GetAttributes().get(TfToken("inputs:a"))->GetConnectionPathList(),
                     graph.AppendChild(TfToken("studio_const")).AppendProperty(TfToken("outputs:value")));
+    // What a person adds in Kit around the brain's own prims, which the
+    // rewrite once dropped: a connection from an unknown node INTO a
+    // brain-written node (on an input the brain does not write), metadata
+    // on a brain-written attribute, and a reference and a variant set on
+    // the graph prim.
+    SdfPath brainNode;
+    for (const SdfPrimSpecHandle &node : grafted->GetPrimAtPath(graph)->GetNameChildren())
+        if (std::find(moved.begin(), moved.end(), node->GetPath()) == moved.end() &&
+            node->GetAttributes().get(TfToken("node:type"))) {
+            brainNode = node->GetPath();
+            break;
+        }
+    const SdfPath studioOut =
+        graph.AppendChild(TfToken("studio_scale")).AppendProperty(TfToken("outputs:result"));
+    const SdfPath gainPath = brainNode.AppendProperty(TfToken("inputs:studioGain"));
+    const SdfPath typePath = brainNode.AppendProperty(TfToken("node:type"));
+    if (SdfPrimSpecHandle node = grafted->GetPrimAtPath(brainNode)) {
+        SdfAttributeSpecHandle gain = SdfAttributeSpec::New(
+            node, "inputs:studioGain", SdfValueTypeNames->Double);
+        SetExplicit(gain->GetConnectionPathList(), studioOut);
+        node->GetAttributes().get(TfToken("node:type"))->SetDocumentation("studio note");
+    }
+    CHECK(!brainNode.IsEmpty(), what + ": a brain-written node in the graph");
+    if (SdfPrimSpecHandle g = grafted->GetPrimAtPath(graph)) {
+        g->GetReferenceList().Prepend(SdfReference("studio_base.usda", SdfPath("/Base")));
+        SdfVariantSetSpecHandle lod = SdfVariantSetSpec::New(g, "lod");
+        SdfVariantSpecHandle high = SdfVariantSpec::New(lod, "high");
+        SdfPrimSpec::New(high->GetPrimSpec(), "studio_extra", SdfSpecifierDef, "Scope");
+        g->SetVariantSelection("lod", "high");
+    }
     std::string graftedText;
     grafted->ExportToString(&graftedText);
     for (const std::string &problem : CheckOmniLayer(graftedText))
@@ -162,6 +197,24 @@ RoundTrip(const std::string &kitLayer, const std::string &stagePath,
         CHECK(!PrimText(graftedText, path).empty() &&
                   PrimText(third.assets[0].bytes, path) == PrimText(graftedText, path),
               what + ": unknown node " + path.GetString() + " was not kept as it was");
+    {
+        SdfLayerRefPtr out = SdfLayer::CreateAnonymous(".usda");
+        CHECK(out->ImportFromString(third.assets[0].bytes), what);
+        SdfAttributeSpecHandle gain = out->GetAttributeAtPath(gainPath);
+        CHECK(gain && gain->GetConnectionPathList().GetAddedOrExplicitItems() ==
+                          SdfPathVector{studioOut},
+              what + ": the connection from an unknown node into a brain node was lost");
+        SdfAttributeSpecHandle type = out->GetAttributeAtPath(typePath);
+        CHECK(type && type->GetDocumentation() == "studio note",
+              what + ": metadata on a brain-written attribute was lost");
+        SdfPrimSpecHandle g = out->GetPrimAtPath(graph);
+        CHECK(g && g->GetReferenceList().GetPrependedItems().size() == 1,
+              what + ": the graph prim's reference was lost");
+        CHECK(g && g->GetVariantSelections().count("lod") &&
+                  out->GetPrimAtPath(graph.AppendVariantSelection("lod", "high")
+                                         .AppendChild(TfToken("studio_extra"))),
+              what + ": the graph prim's variant set was lost");
+    }
     unknown.clear();
     CHECK(ReadOmniLayer(third.assets[0].bytes, &read, &readContext, &unknown, &error), what);
     CHECK(unknown.size() == moved.size(), what + ": the reader lists the unknown nodes");

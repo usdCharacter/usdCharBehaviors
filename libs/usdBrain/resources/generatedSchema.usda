@@ -915,6 +915,21 @@ class "BrainUnrealAPI" (
             string userDocBrief = "The asset the translator writes this prim to."
         }
     )
+    uniform bool brain:unreal:bake = 0 (
+        customData = {
+            string userDocBrief = "On a BrainRigBinding or BrainLayerDrive: true when Unreal plays this target from baked clips, so the translator does not need an engine equivalent of the rig input."
+        }
+    )
+    uniform string brain:unreal:rigTarget (
+        customData = {
+            string userDocBrief = "On a BrainRigBinding or BrainLayerDrive: the Unreal object this target is (a Control Rig control, Animation Blueprint variable or the like), for a target the translator's rig capability table does not map."
+        }
+    )
+    uniform asset brain:unreal:skeleton (
+        customData = {
+            string userDocBrief = "On the BrainRoot: the Skeleton asset the generated Animation Blueprint targets (for example /Game/Characters/Hero/SK_Hero_Skeleton)."
+        }
+    )
 }
 
 class "BrainUnityAPI" (
@@ -926,6 +941,16 @@ class "BrainUnityAPI" (
     uniform asset brain:unity:assetPath (
         customData = {
             string userDocBrief = "The asset the translator writes this prim to."
+        }
+    )
+    uniform bool brain:unity:bake = 0 (
+        customData = {
+            string userDocBrief = "On a BrainRigBinding or BrainLayerDrive: true when Unity plays this target from baked clips, so the translator does not need an engine equivalent of the rig input."
+        }
+    )
+    uniform string brain:unity:rigTarget (
+        customData = {
+            string userDocBrief = "On a BrainRigBinding or BrainLayerDrive: the Unity object this target is (a Animation Rigging constraint, Animator parameter or the like), for a target the translator's rig capability table does not map."
         }
     )
 }
@@ -941,6 +966,16 @@ class "BrainGodotAPI" (
             string userDocBrief = "The resource the translator writes this prim to."
         }
     )
+    uniform bool brain:godot:bake = 0 (
+        customData = {
+            string userDocBrief = "On a BrainRigBinding or BrainLayerDrive: true when Godot plays this target from baked clips, so the translator does not need an engine equivalent of the rig input."
+        }
+    )
+    uniform string brain:godot:rigTarget (
+        customData = {
+            string userDocBrief = "On a BrainRigBinding or BrainLayerDrive: the Godot object this target is (a SkeletonModifier3D, AnimationTree parameter or the like), for a target the translator's rig capability table does not map."
+        }
+    )
 }
 
 class "BrainOmniAPI" (
@@ -952,6 +987,16 @@ class "BrainOmniAPI" (
     uniform asset brain:omni:assetPath (
         customData = {
             string userDocBrief = "The layer the translator writes this prim to."
+        }
+    )
+    uniform bool brain:omni:bake = 0 (
+        customData = {
+            string userDocBrief = "On a BrainRigBinding or BrainLayerDrive: true when Omniverse plays this target from baked clips, so the translator does not need an engine equivalent of the rig input."
+        }
+    )
+    uniform string brain:omni:rigTarget (
+        customData = {
+            string userDocBrief = "On a BrainRigBinding or BrainLayerDrive: the Omniverse object this target is (a prim attribute, Animation Graph variable or the like), for a target the translator's rig capability table does not map."
         }
     )
 }

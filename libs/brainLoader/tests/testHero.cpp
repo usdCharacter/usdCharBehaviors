@@ -332,6 +332,20 @@ main(int argc, char **argv)
                                &dccDesc, &dccDiags, &dccPaths));
         CHECK(loaderTest::Has(dccDiags, Severity::Info, "input-profile",
                               "/Hero/Brain"));
+        // The side table names the input profile's prims (not compiled)
+        // and carries every brain:id, the profile's too.
+        CHECK(dccPaths.inputMaps ==
+              std::vector<SdfPath>{SdfPath("/Hero/Brain/PadMap")});
+        CHECK(dccPaths.inputContexts ==
+              std::vector<SdfPath>{SdfPath("/Hero/Brain/OnFoot")});
+        CHECK(dccPaths.IdOf(SdfPath("/Hero/Brain/PadMap")) ==
+              "hero.input.padMap");
+        CHECK(dccPaths.IdOf(SdfPath("/Hero/Brain/Memory.slot:move")) ==
+              "hero.memory");
+        CHECK(dccPaths.IdOf(SdfPath("/Hero/Brain")) == "hero.brain");
+        CHECK(dccPaths.IdOf(SdfPath("/Hero/Rig")).empty());
+        CHECK(paths.inputMaps.empty() && paths.inputContexts.empty());
+        CHECK(paths.ids.size() + 2 == dccPaths.ids.size());
         Program dccProgram;
         CHECK(CompileBrain(dccDesc, dccPaths, &dccProgram, nullptr));
         std::vector<uint8_t> a, b;

@@ -220,13 +220,22 @@ APIS = {
     }, ["channel", "context"]),
     "BrainRigAPI": ("singleApplyAPI", {}, ["brain:brain"]),
     "BrainUnrealAPI": ("singleApplyAPI", {
-        "brain:unreal:assetPath": ("asset", U, NONE, None)}, []),
+        "brain:unreal:assetPath": ("asset", U, NONE, None),
+        "brain:unreal:rigTarget": ("string", U, NONE, None),
+        "brain:unreal:bake": ("bool", U, False, None),
+        "brain:unreal:skeleton": ("asset", U, NONE, None),}, []),
     "BrainUnityAPI": ("singleApplyAPI", {
-        "brain:unity:assetPath": ("asset", U, NONE, None)}, []),
+        "brain:unity:assetPath": ("asset", U, NONE, None),
+        "brain:unity:rigTarget": ("string", U, NONE, None),
+        "brain:unity:bake": ("bool", U, False, None),}, []),
     "BrainGodotAPI": ("singleApplyAPI", {
-        "brain:godot:assetPath": ("asset", U, NONE, None)}, []),
+        "brain:godot:assetPath": ("asset", U, NONE, None),
+        "brain:godot:rigTarget": ("string", U, NONE, None),
+        "brain:godot:bake": ("bool", U, False, None),}, []),
     "BrainOmniAPI": ("singleApplyAPI", {
-        "brain:omni:assetPath": ("asset", U, NONE, None)}, []),
+        "brain:omni:assetPath": ("asset", U, NONE, None),
+        "brain:omni:rigTarget": ("string", U, NONE, None),
+        "brain:omni:bake": ("bool", U, False, None),}, []),
 }
 
 # The "USD type" column of the spec's inventory.
@@ -440,6 +449,13 @@ class RegistryTest(unittest.TestCase):
             attr = event.GetAttribute("brain:%s:assetPath" % engine.lower())
             self.assertTrue(attr.IsDefined(), api)
             self.assertEqual(str(attr.GetTypeName()), "asset")
+            # The hints the translators read (translators/README.md).
+            target = event.GetAttribute("brain:%s:rigTarget" % engine.lower())
+            self.assertEqual(str(target.GetTypeName()), "string", api)
+            bake = event.GetAttribute("brain:%s:bake" % engine.lower())
+            self.assertEqual(bake.Get(), False, api)
+        self.assertEqual(str(event.GetAttribute(
+            "brain:unreal:skeleton").GetTypeName()), "asset")
 
     def test_fallbacks_on_a_stage(self):
         """A bare prim reads the spec's defaults."""

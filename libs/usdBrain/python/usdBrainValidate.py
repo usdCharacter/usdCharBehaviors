@@ -440,6 +440,7 @@ class _Validator(object):
                 annotation, declaredBy = self.schema.Annotation(prim, name)
                 if declaredBy is None:
                     continue  # a property of some other schema; not ours
+                self.CheckEngineHint(prim, prop)
                 self.CheckSchemaProperty(prim, prop, definition, annotation,
                                          declaredBy)
             elif not isBrain:
@@ -466,6 +467,30 @@ class _Validator(object):
                 if not _Targets(prim, name):
                     self.Error("missing-target", prim.GetPath().AppendProperty(name),
                                "a %s needs a %s target" % (api, name))
+
+    # Engine hints the translators read, and the prim types they read them
+    # on (translators/README.md); on any other prim a translator ignores the
+    # hint, which is worth a warning, not an error: the runtime ignores
+    # every hint.
+    HINT_PLACES = {
+        "rigTarget": ("BrainRigBinding", "BrainLayerDrive"),
+        "bake": ("BrainRigBinding", "BrainLayerDrive"),
+        "skeleton": ("BrainRoot",),
+    }
+
+    def CheckEngineHint(self, prim, prop):
+        parts = prop.GetName().split(":")
+        if len(parts) != 3 or parts[0] != "brain" or \
+                parts[1] not in ("unreal", "unity", "godot", "omni"):
+            return
+        places = self.HINT_PLACES.get(parts[2])
+        if places is None or not prop.IsAuthored():
+            return
+        if prim.GetTypeName() not in places:
+            self.Warn("hint-unused", prop.GetPath(),
+                      "%s is read only on a %s; no translator reads it on a "
+                      "%s" % (prop.GetName(), " or ".join(places),
+                              prim.GetTypeName() or "typeless prim"))
 
     def UnknownProperty(self, prim, prop, schemaNames):
         name = prop.GetName()

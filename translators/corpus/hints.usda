@@ -1,0 +1,165 @@
+#usda 1.0
+(
+    """
+    Corpus: authored engine hints carried end to end. The rig_limit brain
+    with hints on its two mover-input bindings: GaitSpeed is baked to clips
+    on every engine (brain:<engine>:bake) and GaitLean names the engine
+    object it is (brain:<engine>:rigTarget), so neither forces the run
+    path; the procedural gait still does. The BrainRoot carries an asset
+    path for every engine and the Unreal skeleton (brain:unreal:skeleton).
+    """
+    defaultPrim = "Corpus"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Corpus"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Layers"
+        {
+            def "Upper"
+            {
+            }
+
+            def "Lower"
+            {
+            }
+
+            def "Face"
+            {
+            }
+        }
+
+        def "Ctrl"
+        {
+            def "Hand_ctrl"
+            {
+            }
+
+            def "FootIk_ctrl"
+            {
+            }
+
+            def "Root_ctrl"
+            {
+            }
+        }
+
+        def "Movers"
+        {
+            def "Gait"
+            {
+                custom double inputs:speed = 0
+                custom double inputs:lean = 0
+            }
+        }
+
+        def "Sensors"
+        {
+            def "Contact"
+            {
+                custom bool outputs:contact
+                custom float outputs:height
+            }
+        }
+    }
+
+    def BrainRoot "Brain" (
+        prepend apiSchemas = ["BrainGodotAPI", "BrainUnityAPI", "BrainUnrealAPI", "BrainOmniAPI"]
+    )
+    {
+        uniform string brain:id = "corpus.hints"
+        uniform double brain:tickRate = 60
+        uniform asset brain:godot:assetPath = @res://characters/hints.tscn@
+        uniform asset brain:unity:assetPath = @Assets/Characters/Hints.controller@
+        uniform asset brain:unreal:assetPath = @/Game/Characters/Hints@
+        uniform asset brain:omni:assetPath = @characters/hints.usda@
+        uniform asset brain:unreal:skeleton = @/Game/Characters/Hints/SK_Hints_Skeleton@
+        rel brain:rig = </Corpus/Rig>
+        rel brain:entry = </Corpus/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "corpus.hints.player"
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "corpus.hints.memory"
+            float3 slot:hand = (0, 1, 0)
+            float3 slot:foot = (0, 0, 0)
+            float slot:speed = 0
+            float slot:lean = 0
+            float2 slot:move = (0, 0)
+        }
+
+        # Maps everywhere: a control transform.
+        def BrainRigBinding "Hand"
+        {
+            uniform string brain:id = "corpus.hints.hand"
+            rel brain:source = </Corpus/Brain/Memory.slot:hand>
+            rel brain:target = </Corpus/Rig/Ctrl/Hand_ctrl>
+        }
+
+        # Maps everywhere: an IK goal.
+        def BrainRigBinding "FootIk"
+        {
+            uniform string brain:id = "corpus.hints.footIk"
+            rel brain:source = </Corpus/Brain/Memory.slot:foot>
+            rel brain:target = </Corpus/Rig/Ctrl/FootIk_ctrl>
+            uniform token brain:targetKind = "ikGoal"
+        }
+
+        # A rigExec mover input with no engine equivalent, baked to clips.
+        def BrainRigBinding "GaitSpeed" (
+            prepend apiSchemas = ["BrainGodotAPI", "BrainUnityAPI", "BrainUnrealAPI", "BrainOmniAPI"]
+        )
+        {
+            uniform bool brain:godot:bake = true
+            uniform bool brain:unity:bake = true
+            uniform bool brain:unreal:bake = true
+            uniform bool brain:omni:bake = true
+            uniform string brain:id = "corpus.hints.gaitSpeed"
+            rel brain:source = </Corpus/Brain/Memory.slot:speed>
+            rel brain:target = </Corpus/Rig/Movers/Gait.inputs:speed>
+            uniform token brain:targetKind = "moverInput"
+        }
+
+        # The same kind of target, mapped by name to an engine object.
+        def BrainRigBinding "GaitLean" (
+            prepend apiSchemas = ["BrainGodotAPI", "BrainUnityAPI", "BrainUnrealAPI", "BrainOmniAPI"]
+        )
+        {
+            uniform string brain:godot:rigTarget = "GaitLeanModifier"
+            uniform string brain:unity:rigTarget = "GaitLeanConstraint"
+            uniform string brain:unreal:rigTarget = "CR_Hints.GaitLean"
+            uniform string brain:omni:rigTarget = "/World/Hints/Rig.gaitLean"
+            uniform string brain:id = "corpus.hints.gaitLean"
+            rel brain:source = </Corpus/Brain/Memory.slot:lean>
+            rel brain:target = </Corpus/Rig/Movers/Gait.inputs:lean>
+            uniform token brain:targetKind = "moverInput"
+        }
+
+        # A procedural gait runs as a rigExec op: the run path.
+        def BrainLocomotion "Gait"
+        {
+            uniform string brain:id = "corpus.hints.gait"
+            uniform token brain:mode = "procedural"
+            rel brain:move = </Corpus/Brain/Memory.slot:move>
+            rel brain:root = </Corpus/Rig/Ctrl/Root_ctrl>
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "corpus.hints.main"
+            rel brain:initial = </Corpus/Brain/Main/Pose>
+
+            def BrainState "Pose"
+            {
+                uniform string brain:id = "corpus.hints.pose"
+            }
+        }
+    }
+}

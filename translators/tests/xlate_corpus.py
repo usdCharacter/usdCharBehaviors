@@ -189,6 +189,22 @@ def main():
         if moved:
             failures.append(f"a re-export of the same brain reports changes: {moved}")
 
+    # 1b. Authored values that must reach the report or the emitted files
+    # (the entry's "expect", per target): the engine hints, end to end.
+    expected_texts = entry.get("expect", {}).get(args.target, [])
+    if expected_texts:
+        seen = [t.get("what", "") for t in report["translated"]]
+        for path in sorted(out1.rglob("*")):
+            if path.is_file():
+                # An asset path hint names the file written.
+                seen.append(path.relative_to(out1).as_posix())
+                seen.append(path.read_text(encoding="utf-8", errors="replace"))
+        seen.append(json.dumps(report))
+        for text in expected_texts:
+            if not any(text in s for s in seen):
+                failures.append(f"{text!r} is in neither the report nor the "
+                                "emitted files")
+
     # 2. The report against the golden.
     golden_path = root / "translators/corpus/expected" / f"{args.entry}.json"
     goldens = json.loads(golden_path.read_text(encoding="utf-8")) if golden_path.is_file() else {}

@@ -59,7 +59,10 @@ element's `brain:id`, its prim path, the engine hint values, the input
 profile (`BrainInputMap`, `BrainInputContext`, which the scene walk skips
 by design), the rig's host input names, the stage's `upAxis` and
 `metersPerUnit`, the options (`strict`, a base name), and the previous
-export's manifest and assets. It returns in-memory assets (relative path,
+export's manifest and assets. `brainxlate` hands a translator only a
+brain that loads and compiles: it runs the compiler's checks first, so a
+value the runtime refuses (a non-finite number, `bad-value`) never reaches
+a writer. It returns in-memory assets (relative path,
 bytes, role), a `TranslateReport` and the new manifest; it never touches
 the file system. `GetTranslators()`, `FindTranslator(target)` and
 `RegisterTranslator()` are the registry.
@@ -177,10 +180,15 @@ An engine hint maps what the table does not: `brain:<engine>:rigTarget`
 A target that maps to nothing is dropped, and the report's run-path list
 names the rig input (and so the op behind it): that character must ship
 with the engine plugin. A procedural or learned gait is the same.
-The hint API schemas declare only `assetPath` today and the scene walk
-refuses other `brain:` properties, so these two hints cannot be authored
-yet (see [upstream](#what-the-translators-need-upstream)); they are tested
-on hand-built contexts.
+Both are declared by the hint API schemas (with `assetPath`, and
+`brain:unreal:skeleton` on the root for the Animation Blueprint), so they
+are authored with the API applied: `corpus/hints.usda` carries them end
+to end through every target, and its corpus entry checks that each value
+reaches the report or the emitted files; the hero example carries an Unreal
+skeleton and rig target the same way (`examples/hero/hero_engine_hints.usda`,
+composed by `hero_dcc.usda`). The Omniverse target reads the
+`brain:omni:` namespace of `BrainOmniAPI` (its report name is
+`omniverse`).
 
 ## Per target
 
@@ -327,9 +335,10 @@ ctest -R brainxlateCorpus_hero_godot -V    # one brain, one target
 
 | Test | Holds |
 |---|---|
-| `brainxlateCore` | JSON, conditions to DNF, names, conventions, the capability tables and hints, the analysis on hand-built descriptions, re-export by id, strict, the registry, hostile text in generated scripts, non-finite constants, made-name collisions, a comma-decimal locale (run only when one is installed; `LOCPATH` works) |
+| `brainxlateCore` | JSON, conditions to DNF, names, conventions, the capability tables and hints, the analysis on hand-built descriptions, re-export by id, strict, the registry, hostile text in generated scripts, non-finite constants, made-name collisions (Unity's per-state tick parameters too), an event trigger past the DNF cap (reported dropped by Unity and Unreal, not written empty), the Omniverse hint namespace, a comma-decimal locale (run only when one is installed; `LOCPATH` works) |
 | `brainxlateCorpus_<brain>_<target>` | determinism, re-export in place, the report against `corpus/expected/<brain>.json`, strict, structure, and conformance where the brain has an input |
-| `brainxlateOmniRoundTrip` | the Omniverse layer of every corpus brain: structure, write-read-write, unknown nodes kept |
+| `brainxlateOmniRoundTrip` | the Omniverse layer of every corpus brain: structure, write-read-write (hints kept in the brain data), unknown nodes kept, and what a person adds around the brain's prims kept: a connection from an unknown node into a brain node, attribute metadata, a reference and a variant set on the graph prim |
+| `brainxlateNonFinite` | inf and nan layer values, fade and blend times, ranges, an event window and a speed: brainxlate runs the compiler's checks and refuses them (`bad-value`) on every target, writing nothing |
 | `brainxlateUnityGlueCompiles` | the Unity glue's C# type-checks against a stub of the UnityEngine API it calls (`unity/tests/UnityEngineStub.cs`), with the .NET SDK's own C# compiler, offline; skipped without .NET. Not Unity |
 | `brainxlateReexport_<target>` | `corpus/ids_v1.usda` then `ids_v2.usda` into one directory: renames, removal and addition reported by id, engine names kept |
 
@@ -340,27 +349,31 @@ change of what a translator reports, regenerate a golden with
 `tests/xlate_corpus.py ... --update-goldens` and review the diff.
 
 The corpus (`corpus/corpus.json`): one brain per portable prim type
-(`sm_priorities`, `sm_nested`, `intents`, `layers`, `blackboard`,
+(`sm_priorities`, `sm_equal` for tied priorities in authored order,
+`sm_nested`, `intents`, `layers`, `blackboard`,
 `events`, `locomotion`, `logic_guards`), two of prims that do not
-translate (`runtime_only`, `rig_limit`), and the design's examples (`hero`,
-`guard_body`, `guard_mind`, `ball`, `robot`). The corpus brains bind to the
-stand-in rig of `corpus/corpus_rig_table.json`.
+translate (`runtime_only`, `rig_limit`), `rig_limit` with authored engine
+hints (`hints`), and the design's examples (`hero`, `guard_body`,
+`guard_mind`, `ball`, `robot`). The corpus brains bind to the stand-in rig
+of `corpus/corpus_rig_table.json`. An entry's `expect` lists, per target,
+texts that must appear in the report or the emitted files.
 
 ## What the translators need upstream
 
 Added on this side for now, and worth moving:
 
-- **`brain:id` in the description.** `BrainDesc` carries labels, not ids,
-  so the context reader reads ids beside `LoadBrain` through
-  `BrainPaths`. `BrainPaths` has no entries for safeties, bridges and
-  inertializers; the reader finds those by type.
-- **Schema tokens.** `libs/brainLoader/schemaTokens.h` lists neither the
-  `BrainInputBindingAPI` properties nor the input context's or the hint
-  APIs' names; `usd/xlateTokens.h` holds them until it does.
-- **Hint API properties.** The four hint APIs declare only
-  `brain:<engine>:assetPath`. The translators read `rigTarget`, `bake` and
-  `skeleton` (Unreal) when present, but the scene walk refuses an
-  undeclared `brain:` property, so they need declaring.
+- **`brain:id` in the description.** `BrainDesc` carries labels, not ids;
+  `BrainPaths` (brainLoader's side table) now carries every `brain:id` the
+  walk read (`ids`, `IdOf()`) and the paths of safeties, bridges,
+  inertializers and the input profile's maps and contexts, so the context
+  reader no longer walks the stage for them. Ids in the compiled
+  description itself would still be the core's change.
+- **Schema tokens** (done): the `BrainInputBindingAPI` properties, the
+  input context's and the hint namespaces are in
+  `libs/brainLoader/schemaTokens.h`, checked against the schema.
+- **Hint API properties** (done): `rigTarget`, `bake` and Unreal's
+  `skeleton` are declared. Gameplay tags and avatar masks are still
+  reserved: no translator reads them yet.
 - **Stage metrics.** `BrainDesc` now carries `upAxis` and
   `metersPerUnit`; the context reader uses them when they differ from the
   stage's UsdGeom values (detected at compile time, so it builds against a

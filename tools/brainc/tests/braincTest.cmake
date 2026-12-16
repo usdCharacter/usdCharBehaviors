@@ -328,6 +328,32 @@ elseif (CASE STREQUAL "errors")
         message(FATAL_ERROR "errors: files were written: ${_left}")
     endif()
     file(REMOVE_RECURSE "${OUT}/collide" "${OUT}/inactive")
+    # A write that fails partway through a multi-brain run: the second
+    # brain's file is a directory. The first brain's file was once left
+    # behind; now nothing is written, not even a temporary.
+    file(WRITE "${OUT}/partial.usda" "#usda 1.0\ndef BrainRoot \"A\"\n{\n}\n"
+         "def BrainRoot \"B\"\n{\n}\n")
+    file(MAKE_DIRECTORY "${OUT}/partial/B.brainexec")
+    brainc("${OUT}/partial.usda" --no-rig --out-dir "${OUT}/partial")
+    expect_status(1)
+    expect_stderr("cannot write")
+    expect_stderr("nothing was written")
+    file(GLOB _left "${OUT}/partial/*")
+    if (NOT _left STREQUAL "${OUT}/partial/B.brainexec")
+        message(FATAL_ERROR "partial write: files were left: ${_left}")
+    endif()
+    # The same stage into a clean directory writes both and the manifest.
+    brainc("${OUT}/partial.usda" --no-rig --out-dir "${OUT}/partial2")
+    expect_status(0)
+    expect_file("${OUT}/partial2/A.brainexec")
+    expect_file("${OUT}/partial2/B.brainexec")
+    expect_file("${OUT}/partial2/brains.json")
+    file(GLOB _tmp "${OUT}/partial2/*.brainc-tmp")
+    if (_tmp)
+        message(FATAL_ERROR "temporaries were left: ${_tmp}")
+    endif()
+    file(REMOVE_RECURSE "${OUT}/partial" "${OUT}/partial2")
+    file(REMOVE "${OUT}/partial.usda")
     if (DEFINED CASES_DIR AND EXISTS "${CASES_DIR}/cases.tsv")
         brainc("${CASES_DIR}/unknownProperty.usda"
                --rig-table "${CASES_DIR}/rig_table.json")

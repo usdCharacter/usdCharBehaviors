@@ -101,6 +101,24 @@ if (Python3_Interpreter_FOUND)
     endforeach()
 endif()
 
+# Non-finite numbers are refused before any translator sees them.
+if (Python3_Interpreter_FOUND)
+    add_test(NAME brainxlateNonFinite
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/xlate_nonfinite.py"
+                --source-root "${PROJECT_SOURCE_DIR}"
+                --brainxlate "$<TARGET_FILE:brainxlate>"
+                --work "${CMAKE_CURRENT_BINARY_DIR}/work")
+    set_tests_properties(brainxlateNonFinite PROPERTIES
+        ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0" LABELS "translators")
+    add_test(NAME brainxlateStrictHints
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/xlate_strict_hints.py"
+                --source-root "${PROJECT_SOURCE_DIR}"
+                --brainxlate "$<TARGET_FILE:brainxlate>"
+                --work "${CMAKE_CURRENT_BINARY_DIR}/work")
+    set_tests_properties(brainxlateStrictHints PROPERTIES
+        ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0" LABELS "translators")
+endif()
+
 # The Unity glue's C# against a stub of UnityEngine (skipped without .NET).
 find_program(USDBRAIN_DOTNET dotnet)
 add_test(NAME brainxlateUnityGlueCompiles

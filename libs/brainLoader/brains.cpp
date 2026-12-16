@@ -41,11 +41,23 @@ TF_MAKE_STATIC_DATA(std::vector<SchemaTokenEntry>, _allSchemaTokens)
     {SchemaTokenKind::Convention, #identifier, text},
 #define BRAINLOADER_RIG(identifier, text)                                    \
     {SchemaTokenKind::Rig, #identifier, text},
+#define BRAINLOADER_API(identifier, text)                                    \
+    {SchemaTokenKind::ApiSchema, #identifier, text},
+#define BRAINLOADER_NAMESPACE(identifier, text)                              \
+    {SchemaTokenKind::Namespace, #identifier, text},
+#define BRAINLOADER_BINDING(identifier, text)                                \
+    {SchemaTokenKind::BindingProperty, #identifier, text},
         BRAINLOADER_PRIM_TYPE_TOKENS(BRAINLOADER_PRIM)
         BRAINLOADER_PROPERTY_TOKENS(BRAINLOADER_PROP)
         BRAINLOADER_VALUE_TOKENS(BRAINLOADER_VALUE)
         BRAINLOADER_CONVENTION_TOKENS(BRAINLOADER_CONV)
         BRAINLOADER_RIG_TOKENS(BRAINLOADER_RIG)
+        BRAINLOADER_API_SCHEMA_TOKENS(BRAINLOADER_API)
+        BRAINLOADER_NAMESPACE_TOKENS(BRAINLOADER_NAMESPACE)
+        BRAINLOADER_BINDING_TOKENS(BRAINLOADER_BINDING)
+#undef BRAINLOADER_API
+#undef BRAINLOADER_NAMESPACE
+#undef BRAINLOADER_BINDING
 #undef BRAINLOADER_PRIM
 #undef BRAINLOADER_PROP
 #undef BRAINLOADER_VALUE

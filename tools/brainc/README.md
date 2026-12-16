@@ -90,7 +90,11 @@ one-step bake is future work and plugs in through `RigResolver`.
   `--out-dir`. Two brains whose file names are equal, ignoring case
   (`/A/B` and `/A_B`, or `/Hero` and `/hero`), fail the run with
   `file-collision` and nothing is written. `--out-dir` defaults to the
-  current directory.
+  current directory. Every file (and `brains.json`) is written under a
+  temporary name (`<file>.brainc-tmp`) and renamed into place once all
+  were written: a write that fails partway removes this run's files and
+  temporaries, and the run fails with `cannot write <file>; nothing was
+  written`.
 - Without `--brain` and `-o`, `brains.json` is written beside the files and
   printed:
 

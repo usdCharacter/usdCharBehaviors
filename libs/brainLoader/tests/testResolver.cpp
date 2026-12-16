@@ -119,6 +119,26 @@ main(int argc, char **argv)
                   "joints[0] has no \"name\""));
     CHECK(Refused(R"({"rigTable": 1, "joints": [{"name": "/A"}, {"name": "/A"}]})",
                   "repeats joint"));
+    // A repeated key: the reader kept one value silently. At the top,
+    // inside an input, and not confused by a key-like string value or by
+    // the same key in two sibling objects.
+    CHECK(Refused(R"({"rigTable": 1, "inputs": [], "inputs": []})",
+                  "key \"inputs\" appears twice"));
+    CHECK(Refused(R"({"rigTable": 1, "inputs": [{"name": "/A.b", "kind": "double", "kind": "bool"}]})",
+                  "key \"kind\" appears twice"));
+    CHECK(Refused("{\"rigTable\": 1,\n\"comment\": \"a\",\n\"comment\" : \"b\"}",
+                  "line 3: key \"comment\""));
+    {
+        RigTableFile file;
+        CHECK(ParseRigTable(R"({"rigTable": 1, "comment": "rigTable", "inputs": [{"name": "/A.b", "kind": "double"}, {"name": "/A.c", "kind": "double"}]})",
+                            &file, &error));
+        CHECK_EQ(file.table.inputs.size(), 2u);
+    }
+    // A repeated input or op output name: two rows for one input.
+    CHECK(Refused(R"({"rigTable": 1, "inputs": [{"name": "/A.b", "kind": "double"}, {"name": "/A.b", "kind": "float"}]})",
+                  "inputs[1] repeats input \"/A.b\""));
+    CHECK(Refused(R"({"rigTable": 1, "opOutputs": [{"name": "/A.b", "type": "bool"}, {"name": "/A.b", "type": "float"}]})",
+                  "opOutputs[1] repeats op output"));
     CHECK(!TableResolver::Open("/no/such/table.json", &error));
     CHECK(error.find("cannot open") != std::string::npos);
 

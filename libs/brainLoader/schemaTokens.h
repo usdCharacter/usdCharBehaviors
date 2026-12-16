@@ -43,6 +43,9 @@ namespace brainLoader {
 /// Properties declared by a class of generatedSchema.usda.
 #define BRAINLOADER_PROPERTY_TOKENS(X)                                       \
     X(id, "brain:id")                                                        \
+    X(consumes, "brain:consumes")                                            \
+    X(active, "brain:active")                                                \
+    X(activeWhen, "brain:activeWhen")                                        \
     X(tickRate, "brain:tickRate")                                            \
     X(innerRate, "brain:innerRate")                                          \
     X(seed, "brain:seed")                                                    \
@@ -201,6 +204,40 @@ namespace brainLoader {
     X(zeroTorque, "zeroTorque")                                              \
     X(ros2Control, "ros2_control")
 
+/// Applied API schemas of generatedSchema.usda (typeless classes). The
+/// scene walk compiles none of them: the input profile is skipped and the
+/// engine hints are for the translators (the runtime ignores them).
+#define BRAINLOADER_API_SCHEMA_TOKENS(X)                                     \
+    X(BrainInputBindingAPI, "BrainInputBindingAPI")                          \
+    X(BrainRigAPI, "BrainRigAPI")                                            \
+    X(BrainUnrealAPI, "BrainUnrealAPI")                                      \
+    X(BrainUnityAPI, "BrainUnityAPI")                                        \
+    X(BrainGodotAPI, "BrainGodotAPI")                                        \
+    X(BrainOmniAPI, "BrainOmniAPI")
+
+/// Property namespaces of the API schemas: each prefixes at least one
+/// property of generatedSchema.usda. bindingPrefix + <instance> + ":" +
+/// a binding property name names a BrainInputBindingAPI property; the
+/// hint prefixes are the four engine hint namespaces.
+#define BRAINLOADER_NAMESPACE_TOKENS(X)                                      \
+    X(bindingPrefix, "brain:binding:")                                       \
+    X(hintUnreal, "brain:unreal:")                                           \
+    X(hintUnity, "brain:unity:")                                             \
+    X(hintGodot, "brain:godot:")                                             \
+    X(hintOmni, "brain:omni:")
+
+/// Base names of the multiple-apply BrainInputBindingAPI's properties:
+/// brain:binding:__INSTANCE_NAME__:<name> in generatedSchema.usda.
+#define BRAINLOADER_BINDING_TOKENS(X)                                        \
+    X(bindingDevice, "device")                                               \
+    X(bindingTrigger, "trigger")                                             \
+    X(bindingDeadzone, "deadzone")                                           \
+    X(bindingHoldTime, "holdTime")                                           \
+    X(bindingTapTime, "tapTime")                                             \
+    X(bindingModifiers, "modifiers")                                         \
+    X(bindingChannel, "channel")                                             \
+    X(bindingContext, "context")
+
 /// Conventions documented in libs/usdBrain/README.md ("Conventions that
 /// are not schema properties"); no schema declares them.
 ///   slotPrefix, inputsPrefix, outputsPrefix: the namespaces of Blackboard
@@ -269,13 +306,25 @@ struct SchemaTokensType {
     BRAINLOADER_VALUE_TOKENS(BRAINLOADER_TOKEN_MEMBER)
     BRAINLOADER_CONVENTION_TOKENS(BRAINLOADER_TOKEN_MEMBER)
     BRAINLOADER_RIG_TOKENS(BRAINLOADER_TOKEN_MEMBER)
+    BRAINLOADER_API_SCHEMA_TOKENS(BRAINLOADER_TOKEN_MEMBER)
+    BRAINLOADER_NAMESPACE_TOKENS(BRAINLOADER_TOKEN_MEMBER)
+    BRAINLOADER_BINDING_TOKENS(BRAINLOADER_TOKEN_MEMBER)
 #undef BRAINLOADER_TOKEN_MEMBER
 };
 
 /// The tokens. Thread-safe; lives for the life of the process.
 const SchemaTokensType &Tokens();
 
-enum class SchemaTokenKind { PrimType, Property, Value, Convention, Rig };
+enum class SchemaTokenKind {
+    PrimType,
+    Property,
+    Value,
+    Convention,
+    Rig,
+    ApiSchema,
+    Namespace,
+    BindingProperty
+};
 
 struct SchemaTokenEntry {
     SchemaTokenKind kind;

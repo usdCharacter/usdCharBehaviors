@@ -364,6 +364,9 @@ private:
                 _bridges.push_back(prim);
             } else if (type == t.BrainInputMap || type == t.BrainInputContext) {
                 ++_inputProfilePrims;
+                (type == t.BrainInputMap ? _paths.inputMaps
+                                         : _paths.inputContexts)
+                    .push_back(path);
             }
             _Collect(prim, below);
         }
@@ -635,6 +638,7 @@ private:
                 id.empty())
                 continue;
             ++authored;
+            _paths.ids[prim.GetPath()] = id;
             const auto inserted = seen.emplace(id, prim.GetPath());
             if (!inserted.second)
                 _Error("duplicate-id", attr.GetPath(),

@@ -30,6 +30,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -68,12 +69,28 @@ bool HasErrors(const std::vector<LoadDiagnostic> &diagnostics);
 /// source's brain:upstream names, or the empty path. An inertializer's
 /// path is the BrainRoot's brain:inertializers property, where it was
 /// named; \p inertializerOps is parallel to it: the rig op prim.
+///
+/// Beside the compiled elements: \p inputMaps and \p inputContexts, the
+/// input profile's prims in visit order (not compiled; the translators
+/// read them), and \p ids, the brain:id of every prim of the brain that
+/// authors a non-empty one (the BrainRoot included), by prim path. The
+/// compiled description carries labels, not ids; IdOf() looks one up.
 struct BrainPaths {
     pxr::SdfPath root;
     pxr::SdfPath rig;
     std::vector<pxr::SdfPath> slots, sources, upstream, channels, nodes,
         slotWrites, machines, states, transitions, outputs, taps, sensors,
         goals, inertializers, inertializerOps, safeties, bridges;
+    std::vector<pxr::SdfPath> inputMaps, inputContexts;
+    std::map<pxr::SdfPath, std::string> ids;
+
+    /// The brain:id of the prim of \p path (a property path names its
+    /// prim), or empty.
+    std::string IdOf(const pxr::SdfPath &path) const
+    {
+        const auto found = ids.find(path.GetPrimPath());
+        return found == ids.end() ? std::string() : found->second;
+    }
 };
 
 /// Walks the brain at \p brainRoot and fills \p desc.

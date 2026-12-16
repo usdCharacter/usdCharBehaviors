@@ -1,0 +1,29 @@
+#usda 1.0
+(
+    """
+    The hero's engine hints, layered over the brain as a DCC opens it
+    (hero_dcc.usda): what a translator needs and the neutral schemas cannot
+    say. The Unreal Animation Blueprint's skeleton, and the Unreal Control
+    Rig control that the foot plant binding is (the capability table would
+    otherwise pick the generic one). The runtime and the compiler ignore
+    every hint; an engine build composes hero_brain.usda alone.
+    """
+    defaultPrim = "Hero"
+)
+
+over "Hero"
+{
+    over "Brain" (
+        prepend apiSchemas = ["BrainUnrealAPI"]
+    )
+    {
+        uniform asset brain:unreal:skeleton = @/Game/Characters/Hero/SK_Hero_Skeleton@
+
+        over "PlantFootL" (
+            prepend apiSchemas = ["BrainUnrealAPI"]
+        )
+        {
+            uniform string brain:unreal:rigTarget = "CR_Hero.FootL_IK"
+        }
+    }
+}

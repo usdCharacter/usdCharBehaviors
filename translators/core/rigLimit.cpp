@@ -23,11 +23,12 @@ using OK = brain::OutputKind;
 using TK = brain::TargetKind;
 
 RigCapabilityTable
-MakeTable(const char *engine, const char *layer, const char *control,
-          const char *ik, const char *parameter)
+MakeTable(const char *engine, const char *hints, const char *layer,
+          const char *control, const char *ik, const char *parameter)
 {
     RigCapabilityTable table;
     table.engine = engine;
+    table.hints = hints;
     table.rows = {
         {OK::LayerDrive, TK::Control, kScalar, layer},
         {OK::RigBinding, TK::Control, kTransform, control},
@@ -43,7 +44,7 @@ const RigCapabilityTable &
 GodotRigCapabilities()
 {
     static const RigCapabilityTable table = MakeTable(
-        "godot", "AnimationTree blend amount",
+        "godot", "godot", "AnimationTree blend amount",
         "SkeletonModifier3D (bone pose override)",
         "SkeletonModifier3D (IK target)", "AnimationTree parameter");
     return table;
@@ -53,7 +54,7 @@ const RigCapabilityTable &
 UnityRigCapabilities()
 {
     static const RigCapabilityTable table = MakeTable(
-        "unity", "Animator layer weight",
+        "unity", "unity", "Animator layer weight",
         "Animation Rigging constraint (Override Transform)",
         "Animation Rigging constraint (Two Bone IK target)",
         "Animator parameter");
@@ -64,7 +65,7 @@ const RigCapabilityTable &
 UnrealRigCapabilities()
 {
     static const RigCapabilityTable table = MakeTable(
-        "unreal", "Animation Blueprint blend weight", "Control Rig control",
+        "unreal", "unreal", "Animation Blueprint blend weight", "Control Rig control",
         "Control Rig control (IK goal)", "Animation Blueprint variable");
     return table;
 }
@@ -73,7 +74,7 @@ const RigCapabilityTable &
 OmniRigCapabilities()
 {
     static const RigCapabilityTable table = MakeTable(
-        "omniverse", "Animation Graph variable (layer weight)",
+        "omniverse", "omni", "Animation Graph variable (layer weight)",
         "Write Prim Attribute (control transform)",
         "ControlRigAPI controlRig:IKTargets", "Write Prim Attribute");
     return table;
@@ -85,7 +86,9 @@ CheckRigTarget(const RigCapabilityTable &table, brain::OutputKind kind,
                const std::map<std::string, std::string> &hints,
                std::string *object, std::string *why)
 {
-    const std::string engine = table.engine;
+    // The hint names: brain:<namespace>:rigTarget, read as
+    // "<namespace>:rigTarget" (contextReader strips "brain:").
+    const std::string engine = table.hints;
     const auto hint = hints.find(engine + ":rigTarget");
     if (hint != hints.end() && !hint->second.empty()) {
         *object = hint->second + " (brain:" + engine + ":rigTarget)";
@@ -118,7 +121,7 @@ CheckRigTarget(const RigCapabilityTable &table, brain::OutputKind kind,
                                                         : "host input") +
                         " target";
     *why = kindName + " of host kind " + brain::HostKindName(hostKind) +
-           " has no " + engine +
+           " has no " + table.engine +
            " equivalent in the capability table; set brain:" + engine +
            ":rigTarget or brain:" + engine + ":bake to map it";
     return false;

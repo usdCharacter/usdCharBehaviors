@@ -145,6 +145,14 @@ class UnityModel:
                         continue
                     self._expect(t[2]["m_DstState"]["fileID"] in states,
                                  f"transition {ref['fileID']} leaves its layer")
+                    # What the model runs: fixed (seconds) durations and no
+                    # exit time. A normalized duration or an exit time
+                    # depends on clip lengths the model does not have, so
+                    # it refuses them instead of running them wrongly.
+                    self._expect(t[2].get("m_HasFixedDuration", 1) == 1,
+                                 f"transition {t[2].get('m_Name')}: normalized duration")
+                    self._expect(t[2].get("m_HasExitTime", 0) == 0,
+                                 f"transition {t[2].get('m_Name')}: exit time")
                     for cond in t[2]["m_Conditions"] or []:
                         p = self.params.get(cond["m_ConditionEvent"])
                         self._expect(p is not None, f"condition on unknown parameter {cond['m_ConditionEvent']}")
@@ -213,6 +221,10 @@ class UnityModel:
         state_index = {g["states"][i]["name"]: i for i in range(len(g["states"]))}
         transitions_of = {s: [docs[r["fileID"]][2] for r in docs[s][2]["m_Transitions"] or []]
                           for s in states}
+        # Unity checks Any State transitions before the current state's
+        # (fromAny is expanded per state today, so this list is empty, but
+        # a translator that wrote them would be run as Unity runs them).
+        any_state = [docs[r["fileID"]][2] for r in machine.get("m_AnyStateTransitions") or []]
         by_name = {t["name"]: t for t in g["transitions"]}
         animator = {}
         for p in self.params.values():
@@ -266,14 +278,18 @@ class UnityModel:
                 if transition[1] >= transition[2]:
                     current, transition = transition[0], None
             if transition is None:
-                candidates = transitions_of[current]
+                candidates = any_state + transitions_of[current]
             elif transition[3] == 2:
-                candidates = transitions_of[transition[0]]
+                candidates = any_state + transitions_of[transition[0]]
             else:
-                candidates = []
+                candidates = list(any_state)
             taken = None
             for tr in candidates:
                 if tr["m_Mute"] or not tr["m_Conditions"] and not tr["m_HasExitTime"]:
+                    continue
+                source = transition[0] if transition is not None else current
+                if tr in any_state and not tr.get("m_CanTransitionToSelf", 1) and \
+                        tr["m_DstState"]["fileID"] == source:
                     continue
                 if all(self._condition(c, animator) for c in tr["m_Conditions"]):
                     taken = tr

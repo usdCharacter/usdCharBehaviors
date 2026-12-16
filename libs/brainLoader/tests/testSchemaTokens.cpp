@@ -11,6 +11,9 @@
 #include <pxr/usd/sdf/primSpec.h>
 #include <pxr/usd/sdf/schema.h>
 
+#include <pxr/base/tf/stringUtils.h>
+
+#include <cstring>
 #include <set>
 
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -28,11 +31,14 @@ main(int argc, char **argv)
     if (!schema)
         return loaderTest::Finish("brainLoaderSchemaTokens");
 
-    std::set<std::string> types, properties, values;
+    std::set<std::string> types, apis, properties, values;
     for (const SdfPrimSpecHandle &prim : schema->GetRootPrims()) {
-        // A concrete type is a class with a type name.
+        // A concrete type is a class with a type name; an API schema is a
+        // typeless class whose name ends in "API".
         if (!prim->GetTypeName().IsEmpty())
             types.insert(prim->GetName());
+        else if (TfStringEndsWith(prim->GetName(), "API"))
+            apis.insert(prim->GetName());
         for (const SdfPropertySpecHandle &property : prim->GetProperties()) {
             properties.insert(property->GetName());
             VtTokenArray allowed;
@@ -57,6 +63,20 @@ main(int argc, char **argv)
             break;
         case SchemaTokenKind::Value:
             found = values.count(entry.text) != 0;
+            break;
+        case SchemaTokenKind::ApiSchema:
+            found = apis.count(entry.text) != 0;
+            break;
+        case SchemaTokenKind::Namespace:
+            found = false;
+            for (const std::string &property : properties)
+                found = found || (TfStringStartsWith(property, entry.text) &&
+                                  property.size() > std::strlen(entry.text));
+            break;
+        case SchemaTokenKind::BindingProperty:
+            found = properties.count(std::string("brain:binding:"
+                                                 "__INSTANCE_NAME__:") +
+                                     entry.text) != 0;
             break;
         case SchemaTokenKind::Convention:
         case SchemaTokenKind::Rig:
@@ -87,5 +107,20 @@ main(int argc, char **argv)
     CHECK(Tokens().manipHeldSlot == TfToken("brain:manip:heldSlot"));
     CHECK(Tokens().override_ == TfToken("override"));
     CHECK(Tokens().slotPrefix == TfToken("slot:"));
+    CHECK(Tokens().BrainInputBindingAPI == TfToken("BrainInputBindingAPI"));
+    CHECK(Tokens().hintUnreal == TfToken("brain:unreal:"));
+    CHECK(Tokens().bindingDevice == TfToken("device"));
+    // Every API schema of the schema is in the header too.
+    for (const std::string &api : apis) {
+        bool listed = false;
+        for (const SchemaTokenEntry &entry : AllSchemaTokens())
+            listed = listed || (entry.kind == SchemaTokenKind::ApiSchema &&
+                                api == entry.text);
+        if (!listed) {
+            ++loaderTest::failures;
+            std::printf("FAIL: API schema %s of the schema is not in "
+                        "schemaTokens.h\n", api.c_str());
+        }
+    }
     return loaderTest::Finish("brainLoaderSchemaTokens");
 }

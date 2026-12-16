@@ -2,9 +2,7 @@
 
 #include "brainLoader/schemaTokens.h"
 #include "translators/core/json.h"
-#include "translators/usd/xlateTokens.h"
 
-#include <pxr/base/tf/staticData.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/usd/sdf/assetPath.h>
 #include <pxr/usd/usd/attribute.h>
@@ -19,18 +17,6 @@
 PXR_NAMESPACE_USING_DIRECTIVE
 
 namespace brainXlate {
-
-namespace {
-
-TfStaticData<XlateTokensType> _xlateTokens;
-
-} // namespace
-
-const XlateTokensType &
-XlateTokens()
-{
-    return *_xlateTokens;
-}
 
 namespace {
 
@@ -94,17 +80,15 @@ ValueText(const VtValue &value)
 }
 
 ElementInfo
-InfoOf(const UsdPrim &prim)
+InfoOf(const UsdPrim &prim, const brainLoader::BrainPaths &paths)
 {
     ElementInfo info;
     if (!prim)
         return info;
     info.path = prim.GetPath().GetString();
-    std::string id;
-    if (UsdAttribute attr = prim.GetAttribute(brainLoader::Tokens().id))
-        if (attr.Get(&id))
-            info.id = id;
-    const XlateTokensType &x = XlateTokens();
+    // The scene walk read every brain:id of the brain (BrainPaths::ids).
+    info.id = paths.IdOf(prim.GetPath());
+    const brainLoader::SchemaTokensType &x = brainLoader::Tokens();
     for (const UsdAttribute &attr : prim.GetAuthoredAttributes()) {
         const std::string &name = attr.GetName().GetString();
         for (const TfToken *prefix :
@@ -122,12 +106,13 @@ InfoOf(const UsdPrim &prim)
 }
 
 std::vector<ElementInfo>
-Infos(const UsdStagePtr &stage, const std::vector<SdfPath> &paths)
+Infos(const UsdStagePtr &stage, const std::vector<SdfPath> &paths,
+      const brainLoader::BrainPaths &side)
 {
     std::vector<ElementInfo> out;
     out.reserve(paths.size());
     for (const SdfPath &path : paths)
-        out.push_back(InfoOf(stage->GetPrimAtPath(path.GetPrimPath())));
+        out.push_back(InfoOf(stage->GetPrimAtPath(path.GetPrimPath()), side));
     for (size_t i = 0; i < paths.size(); ++i)
         out[i].path = paths[i].GetString();
     return out;
@@ -150,25 +135,25 @@ ReadTranslateContext(const UsdStagePtr &stage, const brain::BrainDesc &desc,
                      std::vector<std::string> *warnings)
 {
     const brainLoader::SchemaTokensType &tokens = brainLoader::Tokens();
-    const XlateTokensType &x = XlateTokens();
+    const brainLoader::SchemaTokensType &x = tokens;
     TranslateContext &c = *context;
 
     const UsdPrim root = stage->GetPrimAtPath(paths.root);
-    c.root = InfoOf(root);
-    c.sources = Infos(stage, paths.sources);
-    c.channels = Infos(stage, paths.channels);
-    c.nodes = Infos(stage, paths.nodes);
-    c.machines = Infos(stage, paths.machines);
-    c.states = Infos(stage, paths.states);
-    c.transitions = Infos(stage, paths.transitions);
-    c.outputs = Infos(stage, paths.outputs);
-    c.taps = Infos(stage, paths.taps);
-    c.sensors = Infos(stage, paths.sensors);
-    c.goals = Infos(stage, paths.goals);
-    c.slotWrites = Infos(stage, paths.slotWrites);
+    c.root = InfoOf(root, paths);
+    c.sources = Infos(stage, paths.sources, paths);
+    c.channels = Infos(stage, paths.channels, paths);
+    c.nodes = Infos(stage, paths.nodes, paths);
+    c.machines = Infos(stage, paths.machines, paths);
+    c.states = Infos(stage, paths.states, paths);
+    c.transitions = Infos(stage, paths.transitions, paths);
+    c.outputs = Infos(stage, paths.outputs, paths);
+    c.taps = Infos(stage, paths.taps, paths);
+    c.sensors = Infos(stage, paths.sensors, paths);
+    c.goals = Infos(stage, paths.goals, paths);
+    c.slotWrites = Infos(stage, paths.slotWrites, paths);
     // A slot is an attribute: its id is the blackboard's id and the slot
     // name, "<blackboard id>.<slot:name>".
-    c.slots = Infos(stage, paths.slots);
+    c.slots = Infos(stage, paths.slots, paths);
     for (size_t i = 0; i < c.slots.size() && i < paths.slots.size(); ++i) {
         const std::string name = paths.slots[i].GetName();
         c.slots[i].id = c.slots[i].id.empty() ? std::string()
@@ -178,25 +163,18 @@ ReadTranslateContext(const UsdStagePtr &stage, const brain::BrainDesc &desc,
     for (ElementInfo &info : c.slotWrites)
         info.id = info.id.empty() ? std::string() : info.id + "#write";
 
-    // Prims the side table does not name, found by type in visit order.
-    c.safeties.clear();
-    c.bridges.clear();
+    // Safeties, bridges and the input profile (which the walk does not
+    // compile) from the side table, in visit order.
+    c.safeties = Infos(stage, paths.safeties, paths);
+    c.bridges = Infos(stage, paths.bridges, paths);
     c.inputMaps.clear();
     c.inputContexts.clear();
     if (root) {
         std::vector<UsdPrim> maps, contexts;
-        for (const UsdPrim &prim : UsdPrimRange(
-                 root, UsdTraverseInstanceProxies(UsdPrimDefaultPredicate))) {
-            const TfToken &type = prim.GetTypeName();
-            if (type == tokens.BrainSafety)
-                c.safeties.push_back(InfoOf(prim));
-            else if (type == tokens.BrainHardwareBridge)
-                c.bridges.push_back(InfoOf(prim));
-            else if (type == tokens.BrainInputMap)
-                maps.push_back(prim);
-            else if (type == tokens.BrainInputContext)
-                contexts.push_back(prim);
-        }
+        for (const SdfPath &path : paths.inputMaps)
+            maps.push_back(stage->GetPrimAtPath(path));
+        for (const SdfPath &path : paths.inputContexts)
+            contexts.push_back(stage->GetPrimAtPath(path));
         const auto channelIndex = [&](const SdfPath &path) {
             for (size_t i = 0; i < paths.channels.size(); ++i)
                 if (paths.channels[i] == path)
@@ -206,7 +184,7 @@ ReadTranslateContext(const UsdStagePtr &stage, const brain::BrainDesc &desc,
         for (const UsdPrim &prim : contexts) {
             InputContextInfo info;
             info.label = RelativeLabel(paths.root, prim.GetPath());
-            info.info = InfoOf(prim);
+            info.info = InfoOf(prim, paths);
             int priority = 0;
             if (UsdAttribute a = prim.GetAttribute(tokens.priority))
                 a.Get(&priority);
@@ -236,7 +214,7 @@ ReadTranslateContext(const UsdStagePtr &stage, const brain::BrainDesc &desc,
         for (const UsdPrim &prim : maps) {
             InputMapInfo map;
             map.label = RelativeLabel(paths.root, prim.GetPath());
-            map.info = InfoOf(prim);
+            map.info = InfoOf(prim, paths);
             const std::string apiPrefix = x.BrainInputBindingAPI.GetString() + ":";
             for (const TfToken &schema : prim.GetAppliedSchemas()) {
                 if (!TfStringStartsWith(schema.GetString(), apiPrefix))
@@ -249,23 +227,23 @@ ReadTranslateContext(const UsdStagePtr &stage, const brain::BrainDesc &desc,
                     return prim.GetAttribute(TfToken(base + name.GetString()));
                 };
                 TfToken token;
-                if (UsdAttribute a = attr(x.device); a && a.Get(&token))
+                if (UsdAttribute a = attr(x.bindingDevice); a && a.Get(&token))
                     binding.device = token.GetString();
-                if (UsdAttribute a = attr(x.trigger); a && a.Get(&token))
+                if (UsdAttribute a = attr(x.bindingTrigger); a && a.Get(&token))
                     binding.trigger = token.GetString();
-                if (UsdAttribute a = attr(x.deadzone))
+                if (UsdAttribute a = attr(x.bindingDeadzone))
                     a.Get(&binding.deadzone);
-                if (UsdAttribute a = attr(x.holdTime))
+                if (UsdAttribute a = attr(x.bindingHoldTime))
                     a.Get(&binding.holdTime);
-                if (UsdAttribute a = attr(x.tapTime))
+                if (UsdAttribute a = attr(x.bindingTapTime))
                     a.Get(&binding.tapTime);
                 VtTokenArray modifiers;
-                if (UsdAttribute a = attr(x.modifiers); a && a.Get(&modifiers))
+                if (UsdAttribute a = attr(x.bindingModifiers); a && a.Get(&modifiers))
                     for (const TfToken &m : modifiers)
                         binding.modifiers.push_back(m.GetString());
                 SdfPathVector targets;
                 if (UsdRelationship rel = prim.GetRelationship(
-                        TfToken(base + x.channel.GetString())))
+                        TfToken(base + x.bindingChannel.GetString())))
                     rel.GetTargets(&targets);
                 if (!targets.empty())
                     binding.channel = channelIndex(targets.front());
@@ -275,7 +253,7 @@ ReadTranslateContext(const UsdStagePtr &stage, const brain::BrainDesc &desc,
                                         "this brain");
                 targets.clear();
                 if (UsdRelationship rel = prim.GetRelationship(
-                        TfToken(base + x.context.GetString())))
+                        TfToken(base + x.bindingContext.GetString())))
                     rel.GetTargets(&targets);
                 if (!targets.empty())
                     binding.context = contextIndex(targets.front());

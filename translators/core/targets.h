@@ -38,6 +38,17 @@ bool FinishTranslate(const TranslateContext &context, const char *target,
                      std::vector<ManifestEntry> entries,
                      TranslateResult *result);
 
+/// The most conjunctions an event's trigger may expand to in disjunctive
+/// normal form for the targets that write it as terms (the Unity and
+/// Unreal glue data).
+constexpr size_t kEventDnfTerms = 64;
+
+/// Moves every event whose trigger needs more than kEventDnfTerms terms
+/// from the report's translated list to dropped, with the reason: its
+/// glue entry has no terms and never fires (it was once written that way
+/// silently).
+void ReportOversizedEvents(const PortableBrain &brain, TranslateReport *report);
+
 /// The brain-rule data a target's runtime glue follows, in the camelCase
 /// shape translators/tests/glue_model.py reads: states (name, label, chain
 /// of BrainDesc state labels), initial, transitions (name, label,

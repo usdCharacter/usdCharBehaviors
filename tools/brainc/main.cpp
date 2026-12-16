@@ -536,25 +536,55 @@ main(int argc, char **argv)
                          brain.root.GetText());
             return 1;
         }
-    for (const Compiled &brain : compiled) {
-        if (!WriteFile(brain.path, brain.bytes.data(), brain.bytes.size())) {
-            std::fprintf(stderr, "brainc: cannot write %s\n", brain.path.c_str());
+    // Every file goes to a temporary name first and is renamed into place
+    // only when all were written: a failed write partway through a
+    // multi-brain run once left the earlier brains' files behind.
+    struct Pending {
+        std::string path;
+        std::string temp;
+        const void *data;
+        size_t size;
+    };
+    std::vector<Pending> pending;
+    for (const Compiled &brain : compiled)
+        pending.push_back({brain.path, brain.path + ".brainc-tmp",
+                           brain.bytes.data(), brain.bytes.size()});
+    const std::string manifestText = manifest.str();
+    if (wantManifest)
+        pending.push_back({TfStringCatPaths(outDir, "brains.json"),
+                           TfStringCatPaths(outDir, "brains.json.brainc-tmp"),
+                           manifestText.data(), manifestText.size()});
+    const auto discard = [&](size_t renamed) {
+        // The files this run put in place, then every temporary.
+        for (size_t i = 0; i < renamed; ++i)
+            std::remove(pending[i].path.c_str());
+        for (const Pending &file : pending)
+            std::remove(file.temp.c_str());
+    };
+    for (const Pending &file : pending)
+        if (!WriteFile(file.temp, file.data, file.size)) {
+            std::fprintf(stderr, "brainc: cannot write %s; nothing was "
+                                 "written\n", file.path.c_str());
+            discard(0);
             return 1;
         }
-        if (!options.quiet)
+    for (size_t i = 0; i < pending.size(); ++i) {
+#ifdef _WIN32
+        std::remove(pending[i].path.c_str()); // rename does not replace
+#endif
+        if (std::rename(pending[i].temp.c_str(), pending[i].path.c_str()) != 0) {
+            std::fprintf(stderr, "brainc: cannot write %s; nothing was "
+                                 "written\n", pending[i].path.c_str());
+            discard(i);
+            return 1;
+        }
+    }
+    if (!options.quiet)
+        for (const Compiled &brain : compiled)
             std::fprintf(stderr, "brainc: wrote %s (%zu bytes) from <%s>\n",
                          brain.path.c_str(), brain.bytes.size(),
                          brain.root.GetText());
-    }
-    if (wantManifest) {
-        const std::string text = manifest.str();
-        const std::string path = TfStringCatPaths(outDir, "brains.json");
-        if (!WriteFile(path, text.data(), text.size())) {
-            std::fprintf(stderr, "brainc: cannot write %s\n", path.c_str());
-            return 1;
-        }
-        if (!options.printDesc && !options.printProgram)
-            std::fputs(text.c_str(), stdout);
-    }
+    if (wantManifest && !options.printDesc && !options.printProgram)
+        std::fputs(manifestText.c_str(), stdout);
     return 0;
 }

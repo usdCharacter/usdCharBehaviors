@@ -4,7 +4,7 @@
     Corpus, negative: "The rig is the limit". Rig bindings that map to
     an engine object (a control, an IK goal), mover inputs that map to
     nothing unless an engine hint (brain:<engine>:rigTarget or :bake) says
-    what they are (not authorable yet), and a procedural gait. The report names every target
+    what they are (hints.usda authors them), and a procedural gait. The report names every target
     that forces the run path. The BrainRoot carries an asset path hint
     for every engine.
     """
@@ -121,10 +121,8 @@ def Xform "Corpus"
         }
 
         # The same kind of target. An engine hint (brain:<engine>:rigTarget
-        # or :bake) would map it, but the hint schemas declare only
-        # assetPath today and the scene walk refuses other brain:
-        # properties, so the hint mapping is tested on a hand-built
-        # context (translators/tests/xlateCoreTest.cpp).
+        # or :bake) would map it; hints.usda is this brain with the hints
+        # authored.
         def BrainRigBinding "GaitLean"
         {
             uniform string brain:id = "corpus.rig.gaitLean"

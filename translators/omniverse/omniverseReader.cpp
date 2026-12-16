@@ -7,6 +7,7 @@
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec2i.h>
 #include <pxr/base/gf/vec3f.h>
+#include <pxr/base/tf/stl.h>
 #include <pxr/base/vt/dictionary.h>
 #include <pxr/usd/sdf/attributeSpec.h>
 #include <pxr/usd/sdf/layer.h>
@@ -54,6 +55,17 @@ GetStrings(const VtDictionary &d, const char *key)
     for (const std::string &s : Get<VtArray<std::string>>(d, key))
         out.push_back(s);
     return out;
+}
+
+/// The element hints the writer kept in a prim's brain data ("hints").
+void
+ReadHints(const VtDictionary &d, std::map<std::string, std::string> *hints)
+{
+    if (const VtValue *value = TfMapLookupPtr(d, "hints"))
+        if (value->IsHolding<VtDictionary>())
+            for (const auto &hint : value->UncheckedGet<VtDictionary>())
+                if (hint.second.IsHolding<std::string>())
+                    (*hints)[hint.first] = hint.second.UncheckedGet<std::string>();
 }
 
 std::string
@@ -353,6 +365,7 @@ Reader::Read(const std::string &text, std::vector<std::string> *unknown,
     c.upAxis = Get<std::string>(rd, "upAxis", "Y");
     c.metersPerUnit = Get<double>(rd, "metersPerUnit", 1);
     c.stageMetricsKnown = Get<bool>(rd, "metricsKnown");
+    ReadHints(rd, &c.root.hints);
     const std::vector<std::string> sourceIds = GetStrings(rd, "sourceIds");
     const std::vector<std::string> sources = GetStrings(rd, "sources");
     for (size_t s = 0; s < sources.size(); ++s) {
@@ -533,6 +546,7 @@ Reader::Read(const std::string &text, std::vector<std::string> *unknown,
             out.trigger = RefOfInput(node, "inputs:trigger", true);
         d.outputs.push_back(out);
         c.outputs.push_back({Id(Get<std::string>(nd, "id")), node->GetPath().GetString(), {}});
+        ReadHints(nd, &c.outputs.back().hints);
     }
     d.rigInputCount = uint32_t(c.rigInputNames.size());
 

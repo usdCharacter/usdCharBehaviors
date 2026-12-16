@@ -629,40 +629,49 @@ Optional. Applied to a RigExecRoot so tools can find the rig's brain. Applying i
 
 *Single-apply API schema.*
 
-Unreal hints for the phase 2 translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Only the asset path is defined; the rest of the brain:unreal: namespace (gameplay tags and the like) is reserved for phase 2.
+Unreal hints for the phase 2 translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Defined: the asset path, the skeleton of the root, and the rig target or baking of a rig binding or layer drive. The rest of the brain:unreal: namespace (gameplay tags and the like) is reserved; declare a hint here when a translator reads it.
 
 | Property | Type | Default | Allowed tokens / targets | Notes |
 |---|---|---|---|---|
 | `brain:unreal:assetPath` | uniform asset | none |  | The asset the translator writes this prim to. |
+| `brain:unreal:rigTarget` | uniform string | none |  | On a BrainRigBinding or BrainLayerDrive: the Unreal object this target is (a Control Rig control, Animation Blueprint variable or the like), for a target the translator's rig capability table does not map. The translator writes it as named and checks nothing about it. Empty: the table decides. |
+| `brain:unreal:bake` | uniform bool | `false` |  | On a BrainRigBinding or BrainLayerDrive: true when Unreal plays this target from baked clips, so the translator does not need an engine equivalent of the rig input. A brain:unreal:rigTarget wins over it. |
+| `brain:unreal:skeleton` | uniform asset | none |  | On the BrainRoot: the Skeleton asset the generated Animation Blueprint targets (for example /Game/Characters/Hero/SK_Hero_Skeleton). Empty: the importer leaves the skeleton to be set by hand. |
 
 #### BrainUnityAPI
 
 *Single-apply API schema.*
 
-Unity hints for the phase 2 translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Only the asset path is defined; the rest of the brain:unity: namespace (avatar masks and the like) is reserved for phase 2.
+Unity hints for the phase 2 translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Defined: the asset path and the rig target or baking of a rig binding or layer drive. The rest of the brain:unity: namespace (avatar masks and the like) is reserved; declare a hint here when a translator reads it.
 
 | Property | Type | Default | Allowed tokens / targets | Notes |
 |---|---|---|---|---|
 | `brain:unity:assetPath` | uniform asset | none |  | The asset the translator writes this prim to. |
+| `brain:unity:rigTarget` | uniform string | none |  | On a BrainRigBinding or BrainLayerDrive: the Unity object this target is (a Animation Rigging constraint, Animator parameter or the like), for a target the translator's rig capability table does not map. The translator writes it as named and checks nothing about it. Empty: the table decides. |
+| `brain:unity:bake` | uniform bool | `false` |  | On a BrainRigBinding or BrainLayerDrive: true when Unity plays this target from baked clips, so the translator does not need an engine equivalent of the rig input. A brain:unity:rigTarget wins over it. |
 
 #### BrainGodotAPI
 
 *Single-apply API schema.*
 
-Godot hints for the phase 2 translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Only the asset path is defined; the rest of the brain:godot: namespace is reserved for phase 2.
+Godot hints for the phase 2 translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Defined: the asset path and the rig target or baking of a rig binding or layer drive. The rest of the brain:godot: namespace is reserved; declare a hint here when a translator reads it.
 
 | Property | Type | Default | Allowed tokens / targets | Notes |
 |---|---|---|---|---|
 | `brain:godot:assetPath` | uniform asset | none |  | The resource the translator writes this prim to. |
+| `brain:godot:rigTarget` | uniform string | none |  | On a BrainRigBinding or BrainLayerDrive: the Godot object this target is (a SkeletonModifier3D, AnimationTree parameter or the like), for a target the translator's rig capability table does not map. The translator writes it as named and checks nothing about it. Empty: the table decides. |
+| `brain:godot:bake` | uniform bool | `false` |  | On a BrainRigBinding or BrainLayerDrive: true when Godot plays this target from baked clips, so the translator does not need an engine equivalent of the rig input. A brain:godot:rigTarget wins over it. |
 
 #### BrainOmniAPI
 
 *Single-apply API schema.*
 
-Omniverse hints for the phase 2 Action Graph and Animation Graph translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Only the asset path is defined; the rest of the brain:omni: namespace is reserved for phase 2.
+Omniverse hints for the phase 2 Action Graph and Animation Graph translator, applied to any brain prim. The core schemas never name an engine and the runtime ignores the hints. Defined: the asset path and the rig target or baking of a rig binding or layer drive. The rest of the brain:omni: namespace is reserved; declare a hint here when a translator reads it.
 
 | Property | Type | Default | Allowed tokens / targets | Notes |
 |---|---|---|---|---|
 | `brain:omni:assetPath` | uniform asset | none |  | The layer the translator writes this prim to. |
+| `brain:omni:rigTarget` | uniform string | none |  | On a BrainRigBinding or BrainLayerDrive: the Omniverse object this target is (a prim attribute, Animation Graph variable or the like), for a target the translator's rig capability table does not map. The translator writes it as named and checks nothing about it. Empty: the table decides. |
+| `brain:omni:bake` | uniform bool | `false` |  | On a BrainRigBinding or BrainLayerDrive: true when Omniverse plays this target from baked clips, so the translator does not need an engine equivalent of the rig input. A brain:omni:rigTarget wins over it. |
 
 <!-- END GENERATED SCHEMA REFERENCE -->

@@ -100,6 +100,26 @@ class ExamplesTest(unittest.TestCase):
             profile, base=[support.Example("hero", "hero_brain.usda")])
         self.assertEqual([str(i) for i in issues], [])
 
+    def test_engine_hints_validate_over_their_brain(self):
+        hints = support.Example("hero", "hero_engine_hints.usda")
+        # Alone, a layer of overs: no error.
+        issues = usdBrainValidate.ValidateFile(hints)
+        self.assertEqual([str(i) for i in issues
+                          if i.severity == usdBrainValidate.ERROR], [])
+        issues = usdBrainValidate.ValidateFile(
+            hints, base=[support.Example("hero", "hero_brain.usda")])
+        self.assertEqual([str(i) for i in issues], [])
+        # hero_dcc.usda composes them: the hints the translators read.
+        stage = self.Open(("hero", "hero_dcc.usda"))
+        brain = stage.GetPrimAtPath("/Hero/Brain")
+        self.assertTrue(brain.HasAPI("BrainUnrealAPI"))
+        self.assertEqual(
+            brain.GetAttribute("brain:unreal:skeleton").Get().path,
+            "/Game/Characters/Hero/SK_Hero_Skeleton")
+        self.assertEqual(stage.GetPrimAtPath("/Hero/Brain/PlantFootL")
+                         .GetAttribute("brain:unreal:rigTarget").Get(),
+                         "CR_Hero.FootL_IK")
+
     def test_compose_without_errors(self):
         for parts in EXAMPLES:
             stage = self.Open(parts)

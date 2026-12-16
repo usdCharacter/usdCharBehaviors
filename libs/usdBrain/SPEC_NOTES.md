@@ -51,8 +51,14 @@ does not have.
     one instance per binding (`brain:binding:<n>:device` and its siblings),
     applicable to `BrainInputMap` only.
 14. **Engine hint APIs** (`BrainUnrealAPI`, `BrainUnityAPI`,
-    `BrainGodotAPI`, `BrainOmniAPI`) define only `assetPath`; the rest of
-    each namespace is reserved.
+    `BrainGodotAPI`, `BrainOmniAPI`) define what the translators read:
+    `assetPath`, `rigTarget` (string) and `bake` (bool, false) on each,
+    and `skeleton` (asset) on Unreal's. The rest of each namespace
+    (gameplay tags, avatar masks) is reserved until a translator reads it.
+    The scene walk accepts them only with their API applied and compiles
+    none of them; the validator warns (`hint-unused`) when `rigTarget` or
+    `bake` sits on a prim other than a RigBinding or LayerDrive, or
+    `skeleton` on one other than the BrainRoot.
 15. **`BrainRigAPI`** applies only to `RigExecRoot` and names the brain
     (`brain:brain`); applying it needs no usdRig change.
 16. **"Lives under" is recorded** as class `customData` `brainLivesUnder`;

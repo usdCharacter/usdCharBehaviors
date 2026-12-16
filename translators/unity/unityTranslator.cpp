@@ -201,6 +201,7 @@ UnityTranslator::Translate(const brain::BrainDesc &desc,
     if (!BuildPortable(desc, context, traits, &brain, &report))
         return FinishTranslate(context, kEngine, {}, result);
 
+    ReportOversizedEvents(brain, &report);
     const std::string stem = AssetStem(desc, context, kEngine);
     const size_t slash = stem.rfind('/');
     const std::string dir = slash == std::string::npos ? "" : stem.substr(0, slash + 1);
@@ -659,7 +660,7 @@ UnityTranslator::Translate(const brain::BrainDesc &desc,
         item.Set("label", Json::String(e.label));
         std::vector<std::vector<Literal>> dnf;
         Json terms = Json::Array();
-        if (ToDnf(e.trigger, 64, &dnf)) {
+        if (ToDnf(e.trigger, kEventDnfTerms, &dnf)) {
             for (const auto &term : dnf) {
                 Json literals = Json::Array();
                 for (const Literal &l : term) {

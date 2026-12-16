@@ -281,6 +281,25 @@ main(int argc, char **argv)
         std::fprintf(stderr, "brainxlate: <%s> did not load\n", root.GetText());
         return 1;
     }
+    // The compiler's checks too: a brain the runtime would refuse (a
+    // non-finite layer value, fade or blend time, range, window or speed:
+    // "bad-value") never reaches a translator, whose writers would emit
+    // it as inf, nan or null. The program itself is not used.
+    {
+        brain::Program program;
+        std::vector<brainLoader::LoadDiagnostic> compileDiagnostics;
+        const bool compiled = brainLoader::CompileBrain(desc, paths, &program,
+                                                        &compileDiagnostics);
+        for (const auto &diagnostic : compileDiagnostics)
+            if (diagnostic.severity != brainLoader::Severity::Info)
+                std::fprintf(stderr, "%s\n",
+                             brainLoader::FormatDiagnostic(diagnostic).c_str());
+        if (!compiled || brainLoader::HasErrors(compileDiagnostics)) {
+            std::fprintf(stderr, "brainxlate: <%s> did not compile\n",
+                         root.GetText());
+            return 1;
+        }
+    }
 
     // --- the context ----------------------------------------------------------
     brainXlate::TranslateContext context;
