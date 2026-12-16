@@ -38,12 +38,18 @@ struct Diagnostic {
 ///    not a sibling state, a machine whose initial state is not
 ///    its child, parentState/childMachine links that disagree     "bad-index"
 ///  - tickRate not finite or not in (0, 1000]                    "tick-rate"
+///  - a negative or non-finite time or number, a required ref
+///    left unset, an unknown enum value                          "bad-value"
+///  - formatVersion other than kBrainFormatVersion               "format-version"
+///  - the compiled program failed ValidateProgram (a bug)        "internal"
+/// Warnings, which do not fail the compile: "unused-slot",
+/// "unreachable-state", "no-sources".
 ///
 /// Order: ops are sorted by dependency (Kahn), ties by authored node
 /// order, breaksCycle ops' outputs counting as available from the start.
 /// State transition lists are sorted priority high to low, then authored
-/// order; a fromAny transition joins every sibling state's list (not its
-/// own target's).
+/// order; a fromAny transition joins the list of every state of its
+/// machine but its own target.
 bool Compile(const BrainDesc &desc, Program *program,
              std::vector<Diagnostic> *diagnostics);
 

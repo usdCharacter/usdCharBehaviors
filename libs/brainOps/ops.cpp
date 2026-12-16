@@ -1,6 +1,7 @@
 #include "brainOps/ops.h"
 
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <string>
 #include <unordered_map>

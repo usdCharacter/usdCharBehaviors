@@ -102,7 +102,9 @@ struct StateDef {
     uint32_t childMachine = kNone;
     uint32_t minTicks = 0;
     bool resetOnEnter = true;
-    std::vector<uint32_t> onEnter, onUpdate, onExit; // output indices
+    /// Output indices. onEnter and onUpdate outputs are active while the
+    /// state is active; onExit outputs are active on the tick it exits.
+    std::vector<uint32_t> onEnter, onUpdate, onExit;
     /// Transitions leaving this state, already in check order: priority
     /// high to low, then authored order. fromAny transitions are expanded
     /// into every sibling's list by the compiler.
@@ -253,7 +255,9 @@ struct RigTable {
 };
 
 /// FNV-1a 64 over the table (names, kinds, counts, with separators).
-/// Never 0 for a non-empty table. Defined in brainBinary.
+/// Never 0, the empty table included, so a pin of 0 always means "compiled
+/// against no rig". Op output types are not hashed: a tap whose output
+/// changed type is caught when the taps are bound. Defined in brainBinary.
 uint64_t HashRigTable(const RigTable &table);
 
 } // namespace brain

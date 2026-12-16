@@ -49,7 +49,9 @@ namespace brain {
 /// Everything outside the brain. Calls arrive only inside Tick, on the
 /// ticking thread. `hostKind` is numbered as rigExec::RigExecHostValueKind
 /// and `data` points at one element of that kind (double, float, uint8_t
-/// bool, int32_t, double[3], float[3], or double[16] row-major).
+/// bool, int32_t, double[3], float[3], or double[16] row-major). The
+/// brain ignores the bool the rig calls return: a refused write is the
+/// host's to report (brainRig's RigHost counts them).
 class Host {
 public:
     virtual ~Host() = default;
@@ -81,7 +83,9 @@ struct SlotMeta {
 struct InputEvent {
     enum class Kind : uint8_t { Input, Drag, Tap, SensorAnswer };
     Kind kind = Kind::Input;
-    uint64_t tick = 0;   // the tick that consumed it
+    /// The tick that consumed it; for SensorAnswer the tick whose query
+    /// took the answer (it lands in the slot one tick later).
+    uint64_t tick = 0;
     uint32_t index = 0;  // channel, rig input, tap or sensor
     uint32_t source = 0; // Input: source; Drag: held (0 or 1)
     float confidence = 1;
@@ -128,8 +132,10 @@ public:
 
     /// Links upstream source \p source to \p mind: on each tick this
     /// brain's In channels take \p mind's Out channels of the same label
-    /// as pushes from \p source. Labels are matched here, once. The
-    /// caller ticks \p mind first and keeps it alive. Null unlinks.
+    /// and type as pushes from \p source. Labels are matched here, once;
+    /// false when the source is not marked upstream or no channel
+    /// matches. The caller ticks \p mind first and keeps it alive. Null
+    /// unlinks. Links are not part of a snapshot.
     bool SetUpstream(uint32_t source, const Brain *mind, std::string *error);
 
     /// Runs one fixed step of 1 / tickRate seconds.
@@ -149,7 +155,9 @@ public:
     /// Transitions taken during the last tick, in order.
     const std::vector<uint32_t> &GetFiredTransitions() const;
     /// The value last written to rig host input \p rigInput as a Value
-    /// (Float for scalars, Float3 for vectors), for tests and debuggers.
+    /// (Float, Bool, Int, Float3 or Quatf, as the brain held it before the
+    /// host-kind conversion), for tests and debuggers. False when the
+    /// input was never written or its last action was a reset.
     bool GetLastRigWrite(uint32_t rigInput, Value *value) const;
 
     /// The whole mutable state (tick, slots and meta, op state, machine
@@ -161,8 +169,11 @@ public:
     bool Restore(const uint8_t *in, size_t size);
 
     /// Input history: when recording, every input a tick consumes is
-    /// appended. Replay(events) pushes the events recorded for the next
-    /// tick; feed it before each Tick to reproduce a run.
+    /// appended. ReplayNextTick pushes the events recorded for the next
+    /// tick; call it before each Tick to reproduce a run. A recording
+    /// holds sensor answers but not "asked and got none", so replay with
+    /// a null host or one that answers the same way. Restore leaves the
+    /// recording alone: clear it, or filter by tick, after a rollback.
     void SetRecording(bool on);
     const std::vector<InputEvent> &GetRecording() const;
     void ClearRecording();
