@@ -10,8 +10,16 @@
 /// Determinism contract: the same Program, seed, and per-tick history of
 /// PushInput / PushDrag / FeedTap / sensor answers give bit-identical
 /// slots, states, rig writes and events. No wall clock, no allocation
-/// that depends on addresses, no unordered iteration. One Brain is used
-/// from one thread at a time; separate Brains share nothing mutable.
+/// that depends on addresses, no unordered iteration. A NaN the brain
+/// computes is stored and sent as the one quiet NaN 0x7fc00000 (as a
+/// double, 0x7ff8000000000000), whatever the CPU's own default NaN is.
+///
+/// Threads: one Brain is used from one thread at a time; separate Brains
+/// share nothing mutable and may be created, ticked and destroyed on
+/// different threads at once, the first Create of a process included
+/// (the op registry locks itself). A Brain linked to an upstream mind
+/// reads the mind inside its Tick: tick both on one thread, or keep the
+/// mind still while the body ticks.
 ///
 /// One Tick (spec "Runtime and tick model"):
 ///  1. Sample inputs: for each In channel, arbitrate what sources pushed
@@ -34,8 +42,9 @@
 ///  6. Write the rig: RigBindings, LayerDrives and Locomotion compute
 ///     their values (transition cross-fades, weights, smoothing, fades,
 ///     drag overrides and release blends) and go to Host::SetRigInput or
-///     ResetRigInput; CommitRigInputs is then called once, and only on a
-///     tick that set or reset at least one input. Events fire. Sensor
+///     ResetRigInput, with the resets a Restore left pending;
+///     CommitRigInputs is then called once, and only on a tick that set
+///     or reset at least one input. Events fire, open and close. Sensor
 ///     queries go out. Out channels publish their slots.
 /// The host then evaluates the rig and feeds taps for the next tick.
 ///
@@ -64,6 +73,12 @@
 
 namespace brain {
 
+/// What an EmitEvent call says about its event. An event without a
+/// window (OutputDef::windowTicks 0) only fires. An event with a window
+/// opens when it triggers and closes windowTicks ticks later. Numbered
+/// as the `phase` argument of brain_c's emit_event.
+enum class EventPhase : uint8_t { Fire = 0, Open = 1, Close = 2 };
+
 /// Everything outside the brain. Calls arrive only inside Tick, on the
 /// ticking thread. `hostKind` is numbered as rigExec::RigExecHostValueKind
 /// and `data` points at one element of that kind (double, float, uint8_t
@@ -87,9 +102,10 @@ public:
     /// component or confidence.
     virtual bool QuerySensor(uint32_t sensor, Value *result,
                              float *confidence) = 0;
-    /// Event output \p output fired, with its payload slots' values.
-    virtual void EmitEvent(uint32_t output, const Value *payload,
-                           size_t payloadCount) = 0;
+    /// Event output \p output fired, opened or closed, with its payload
+    /// slots' values as of this tick.
+    virtual void EmitEvent(uint32_t output, EventPhase phase,
+                           const Value *payload, size_t payloadCount) = 0;
     /// Capsule locomotion: desired velocity (character space, metres per
     /// second) for this tick of \p dt seconds.
     virtual void MoveCapsule(const float velocity[3], float dt) = 0;
@@ -103,13 +119,14 @@ struct SlotMeta {
 
 /// One recorded input, for replay, rollback and golden tests.
 struct InputEvent {
-    enum class Kind : uint8_t { Input, Drag, Tap, SensorAnswer };
+    enum class Kind : uint8_t { Input, Drag, Tap, SensorAnswer, SourceEnabled };
     Kind kind = Kind::Input;
     /// The tick that consumed it; for SensorAnswer the tick whose query
     /// took the answer (it lands in the slot one tick later).
     uint64_t tick = 0;
-    uint32_t index = 0;  // channel, rig input, tap or sensor
-    uint32_t source = 0; // Input: source; Drag: held (0 or 1)
+    uint32_t index = 0;  // channel, rig input, tap, sensor or source
+    /// Input: source; Drag: held (0 or 1); SourceEnabled: enabled (0 or 1)
+    uint32_t source = 0;
     float confidence = 1;
     Value value;
 };
@@ -125,9 +142,11 @@ public:
     /// states, whose onEnter and onUpdate outputs are active from the
     /// first tick).
     /// \p seed replaces Program::seed when \p useSeed. Null with the
-    /// reason when the program fails ValidateProgram or names an op the
-    /// registry lacks. \p host may be null: rig writes, events and
-    /// queries are then dropped.
+    /// reason when the program fails ValidateProgram, names an op the
+    /// registry lacks, does not fit the ops it names (arity, types,
+    /// opStateWords other than the sum of their state words), or needs
+    /// more memory than there is. \p host may be null: rig writes, events
+    /// and queries are then dropped.
     static std::unique_ptr<Brain> Create(std::shared_ptr<const Program> program,
                                          Host *host, std::string *error);
     static std::unique_ptr<Brain> Create(std::shared_ptr<const Program> program,
@@ -143,6 +162,16 @@ public:
     /// mismatch or a value with a NaN or infinite component.
     bool PushInput(uint32_t channel, uint32_t source, const Value &value);
 
+    /// Turns source \p source on or off (IntentSource brain:enabled); it
+    /// starts as SourceDef::enabled. The next tick samples with the new
+    /// setting: a disabled source takes no part in arbitration, its
+    /// upstream link is not read, PushInput from it returns false, and
+    /// what it pushed since the last tick is dropped. Part of a snapshot
+    /// and of a recording. False for a bad index.
+    bool SetSourceEnabled(uint32_t source, bool enabled);
+    /// False for a bad index.
+    bool GetSourceEnabled(uint32_t source) const;
+
     /// A direct-manipulation drag on rig host input \p rigInput. While
     /// \p held, the dragged value replaces the brain's own write to that
     /// input; on release it blends back to the brain's value over
@@ -152,6 +181,11 @@ public:
     /// cannot take or that has a NaN or infinite component, and for a
     /// release of an input with no drag behind it that no output targets.
     bool PushDrag(uint32_t rigInput, const Value &value, bool held);
+
+    /// The rig host inputs a drag is holding as of the last tick, in
+    /// ascending order: the ones behind the manip held flag. Returns
+    /// their number and writes at most \p cap of them to \p out.
+    size_t GetHeldRigInputs(uint32_t *out, size_t cap) const;
 
     /// Tap \p tap's value from the rig's last evaluation. Several feeds
     /// of one tap before a tick are reduced by the tap's rule (array taps).
@@ -163,8 +197,14 @@ public:
     /// brain's In channels take \p mind's Out channels of the same label
     /// and type as pushes from \p source. Labels are matched here, once;
     /// false when the source is not marked upstream or no channel
-    /// matches. The caller ticks \p mind first and keeps it alive. Null
-    /// unlinks. Links are not part of a snapshot.
+    /// matches. The caller ticks \p mind first. Null unlinks. Links are
+    /// not part of a snapshot.
+    ///
+    /// LIFETIME: this brain keeps a plain pointer to \p mind and reads it
+    /// on every Tick. The caller must keep \p mind alive until this brain
+    /// is destroyed or the source is unlinked (SetUpstream(source,
+    /// nullptr, ...)); destroying the mind first and ticking this brain is
+    /// a use after free. brain_c holds the mind for its caller.
     bool SetUpstream(uint32_t source, const Brain *mind, std::string *error);
 
     /// Runs one fixed step of 1 / tickRate seconds.
@@ -191,14 +231,33 @@ public:
     bool GetLastRigWrite(uint32_t rigInput, Value *value) const;
 
     /// The whole mutable state (tick, slots and meta, op state, machine
-    /// state, blends, smoothing, pending inputs, drags), as bytes that
-    /// are a pure function of that state. Returns the size needed;
-    /// writes only when \p cap is large enough.
+    /// state, blends, smoothing, fades, event windows, source enables,
+    /// pending inputs, drags), as bytes that are a pure function of that
+    /// state. Returns the size needed; writes only when \p cap is large
+    /// enough.
     size_t Snapshot(uint8_t *out, size_t cap) const;
     /// False, changing nothing, for bytes from another program (one whose
     /// content differs at all, even with tables of the same sizes),
-    /// another seed or another snapshot layout, and for damaged bytes.
+    /// another seed or another snapshot layout, and for damaged bytes or
+    /// a state the program cannot be in.
+    ///
+    /// The rig after a Restore: the brain's state is the snapshot's, but
+    /// the host still holds what the abandoned ticks wrote. Restore makes
+    /// no Host call. Every rig input the state before the Restore had
+    /// set and the restored state has not is queued for a reset
+    /// (GetPendingRigResets); the next Tick issues those resets, in
+    /// ascending input order merged with its own writes, skipping an
+    /// input the tick itself sets or resets, and commits. Every input the
+    /// restored state has set is written again by that Tick, as every
+    /// tick writes every input the brain holds. So after the first Tick
+    /// following a Restore the rig's inputs are what they would be had
+    /// the abandoned ticks never run. A host that evaluates the rig
+    /// before that Tick resets the queued inputs itself.
     bool Restore(const uint8_t *in, size_t size);
+    /// The inputs waiting for the reset described at Restore, ascending.
+    /// Not part of a snapshot; a second Restore before a Tick adds to
+    /// them, and the next Tick empties them.
+    const std::vector<uint32_t> &GetPendingRigResets() const;
 
     /// Input history: when recording, every input a tick consumes is
     /// appended. ReplayNextTick pushes the events recorded for the next

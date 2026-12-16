@@ -32,11 +32,14 @@ set(usdBrain_RIGEXEC_VERSION "@USDBRAIN_RIGEXEC_VERSION@")
 set(usdBrain_RIGEXEC_FORMAT_VERSION "@USDBRAIN_RIGEXEC_FORMAT_VERSION@")
 set(usdBrain_RIGEXEC_REGISTRY_ABI_VERSION "@USDBRAIN_RIGEXEC_REGISTRY_ABI_VERSION@")
 
+# usdBrain::brainOps links Threads::Threads (its registry is locked).
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
 if (usdBrain_WITH_RIGEXEC)
     # usdBrain::brainRig links rigExec::rigExecRuntime and
     # rigExec::rigExecBuiltins. Point CMAKE_PREFIX_PATH or rigExec_DIR at
     # the rigExec SDK this package was built against.
-    include(CMakeFindDependencyMacro)
     find_dependency(rigExec CONFIG)
 endif()
 

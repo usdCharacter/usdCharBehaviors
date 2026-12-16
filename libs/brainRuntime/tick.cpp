@@ -69,7 +69,8 @@ Merge(MergeRule rule, Value &acc, const Value &v)
 /// One writer's value for \p slot. The first writer of a tick assigns
 /// the value and its meta; a later writer of the same tick combines by
 /// the slot's merge rule, keeps the smaller confidence, and leaves the
-/// source only when both writers name the same one.
+/// source only when both writers name the same one. A NaN is stored as
+/// the canonical one.
 void
 Brain::Impl::WriteSlot(uint32_t slot, const Value &value, float confidence,
                        uint32_t source)
@@ -77,12 +78,14 @@ Brain::Impl::WriteSlot(uint32_t slot, const Value &value, float confidence,
     SlotMeta &meta = state.meta[slot];
     if (meta.tick != state.tick) {
         state.slots[slot] = value;
+        CanonNaNs(state.slots[slot]);
         meta.tick = state.tick;
         meta.confidence = confidence;
         meta.source = source;
         return;
     }
     Merge(program->slots[slot].merge, state.slots[slot], value);
+    CanonNaNs(state.slots[slot]);
     if (confidence < meta.confidence)
         meta.confidence = confidence;
     if (meta.source != source)
@@ -121,7 +124,7 @@ Brain::Impl::SampleInputs()
 
     for (size_t s = 0; s < sourceCount; ++s) {
         const UpstreamLink &link = upstream[s];
-        if (!link.mind || !p.sources[s].enabled)
+        if (!link.mind || !st.sourceEnabled[s])
             continue;
         const Impl &mind = *link.mind->_impl;
         for (const auto &pair : link.channels) {
@@ -272,8 +275,10 @@ Brain::Impl::RunOps()
         for (uint8_t k = 0; k < info.inputCount; ++k)
             in[k] = info.inputDefaults[k]; // emit reads state only
         info.emit(ctx, in, out);
-        for (uint8_t k = 0; k < info.outputCount; ++k)
+        for (uint8_t k = 0; k < info.outputCount; ++k) {
+            CanonNaNs(out[k]);
             wires[op.firstWire + k] = out[k];
+        }
     }
 
     for (size_t i = 0; i < p.ops.size(); ++i) {
@@ -303,9 +308,13 @@ Brain::Impl::RunOps()
             info.kernel(ctx, in, unused);
             continue;
         }
+        // A NaN a kernel made has the CPU's bits; the wire gets the
+        // canonical one.
         info.kernel(ctx, in, out);
-        for (uint8_t k = 0; k < info.outputCount; ++k)
+        for (uint8_t k = 0; k < info.outputCount; ++k) {
+            CanonNaNs(out[k]);
             wires[op.firstWire + k] = out[k];
+        }
     }
 
     for (size_t w = 0; w < p.slotWrites.size(); ++w)
@@ -364,48 +373,50 @@ Brain::Impl::ForceState(uint32_t s)
     Activate(m, s, false);
 }
 
+/// Exits \p s and, below it, the active state of each nested machine in
+/// turn, which goes inactive keeping its `last` and tick count for a
+/// resume. A loop, not a recursion; the chain is at most kMaxMachineDepth
+/// long in a valid program and the count stops it in any other.
 void
 Brain::Impl::ExitState(uint32_t s)
 {
-    const StateDef &sd = program->states[s];
-    for (uint32_t o : sd.onExit)
-        exitPulse[o] = 1;
-    if (sd.childMachine != kNone)
-        Deactivate(sd.childMachine);
-}
-
-void
-Brain::Impl::Deactivate(uint32_t m)
-{
-    MachineState &ms = state.machines[m];
-    if (ms.active == kNone)
-        return;
-    ExitState(ms.active);
-    ms.active = kNone; // `last` and ticksInState stay for a resume
-    ms.blend = BlendState();
+    for (size_t step = 0; step <= state.machines.size(); ++step) {
+        const StateDef &sd = program->states[s];
+        for (uint32_t o : sd.onExit)
+            exitPulse[o] = 1;
+        if (sd.childMachine == kNone)
+            return;
+        MachineState &ms = state.machines[sd.childMachine];
+        if (ms.active == kNone)
+            return;
+        s = ms.active;
+        ms.active = kNone;
+        ms.blend = BlendState();
+    }
 }
 
 /// Enters \p s. Its child machine restarts at its initial state when the
 /// state says resetOnEnter or the child never ran; otherwise it resumes
 /// its last state with that state's tick count, and so do the machines
-/// below it (deep history).
+/// below it (deep history). A loop bounded like ExitState's.
 void
 Brain::Impl::Activate(uint32_t m, uint32_t s, bool resumed)
 {
-    MachineState &ms = state.machines[m];
-    ms.active = s;
-    ms.last = s;
-    ms.blend = BlendState();
-    if (!resumed)
-        ms.ticksInState = 0;
-    const StateDef &sd = program->states[s];
-    if (sd.childMachine == kNone)
-        return;
-    const MachineState &child = state.machines[sd.childMachine];
-    const bool resume = child.last != kNone && (resumed || !sd.resetOnEnter);
-    Activate(sd.childMachine,
-             resume ? child.last : program->machines[sd.childMachine].initialState,
-             resume);
+    for (size_t step = 0; step <= state.machines.size(); ++step) {
+        MachineState &ms = state.machines[m];
+        ms.active = s;
+        ms.last = s;
+        ms.blend = BlendState();
+        if (!resumed)
+            ms.ticksInState = 0;
+        const StateDef &sd = program->states[s];
+        if (sd.childMachine == kNone)
+            return;
+        const MachineState &child = state.machines[sd.childMachine];
+        resumed = child.last != kNone && (resumed || !sd.resetOnEnter);
+        m = sd.childMachine;
+        s = resumed ? child.last : program->machines[m].initialState;
+    }
 }
 
 void
@@ -438,7 +449,9 @@ Brain::Impl::TakeTransition(uint32_t m, uint32_t t)
 /// k / N on tick T + k; IsBlending is true through tick T + N - 1, and a
 /// non-interruptible blend allows the next transition on tick T + N. A
 /// transition taken during a blend replaces it: there is one cross-fade
-/// per machine.
+/// per machine. A machine takes at most maxTransitionsPerTick transitions
+/// (itself at most kMaxTransitionsPerTick), so `fired` stays inside what
+/// Create reserved.
 void
 Brain::Impl::StepMachines()
 {

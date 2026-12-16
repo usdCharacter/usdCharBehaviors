@@ -3,19 +3,49 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 
 namespace brain {
 namespace {
 
+struct Registry;
+void AddBuiltins(Registry &r);
+
+/// The process-wide table. Registration takes the mutex exclusively and
+/// lookups take it shared; an OpInfo never moves once added, so a pointer
+/// a lookup returned stays good without the lock.
 struct Registry {
+    std::shared_mutex mutex;
     std::deque<OpInfo> ops; // stable addresses
     std::deque<std::string> names;
     std::unordered_map<std::string, size_t> byName;
-    bool builtins = false;
+
+    Registry() { AddBuiltins(*this); }
+
+    /// The caller holds the mutex exclusively, or is the constructor.
+    bool Add(const OpInfo &info)
+    {
+        if (!info.name || !*info.name || !info.kernel ||
+            info.inputCount > kOpMaxInputs || info.outputCount > kOpMaxOutputs ||
+            info.outputCount == 0 || (info.breaksCycle && !info.emit) ||
+            (info.breaksCycle && info.stateWords == 0))
+            return false;
+        if (byName.count(info.name))
+            return false;
+        names.emplace_back(info.name);
+        OpInfo copy = info;
+        copy.name = names.back().c_str();
+        ops.push_back(copy);
+        byName.emplace(names.back(), ops.size() - 1);
+        return true;
+    }
 };
 
+/// Built once, with the built-in ops in it, by whichever thread gets
+/// here first; the language makes the others wait.
 Registry &
 Reg()
 {
@@ -104,10 +134,14 @@ void Not(const OpContext &, const Value *in, Value *out) { out[0] = B(!in[0].i);
 void FromEvent(const OpContext &, const Value *in, Value *out) { out[0] = B(in[0].i != 0); }
 
 // --- stateful ---
-// Seconds input a has been true, counted in ticks; 0 while false.
+// Seconds input a has been true, counted in ticks; 0 while false. The
+// count stops at UINT32_MAX instead of wrapping to 0.
 void Timer(const OpContext &ctx, const Value *in, Value *out)
 {
-    ctx.state[0] = in[0].i ? ctx.state[0] + 1 : 0;
+    if (!in[0].i)
+        ctx.state[0] = 0;
+    else if (ctx.state[0] != 0xffffffffu)
+        ++ctx.state[0];
     out[0] = F(float(ctx.state[0]) * ctx.dt);
 }
 // True for one tick when a goes false to true.
@@ -178,137 +212,132 @@ bool
 RegisterOp(const OpInfo &info)
 {
     Registry &r = Reg();
-    if (!info.name || !*info.name || !info.kernel ||
-        info.inputCount > kOpMaxInputs || info.outputCount > kOpMaxOutputs ||
-        info.outputCount == 0 || (info.breaksCycle && !info.emit) ||
-        (info.breaksCycle && info.stateWords == 0))
-        return false;
-    if (r.byName.count(info.name))
-        return false;
-    r.names.emplace_back(info.name);
-    OpInfo copy = info;
-    copy.name = r.names.back().c_str();
-    r.ops.push_back(copy);
-    r.byName.emplace(r.names.back(), r.ops.size() - 1);
-    return true;
+    std::unique_lock<std::shared_mutex> lock(r.mutex);
+    return r.Add(info);
 }
 
 void
 RegisterBuiltinOps()
 {
-    Registry &r = Reg();
-    if (r.builtins)
-        return;
-    r.builtins = true;
+    Reg();
+}
+
+namespace {
+
+void
+AddBuiltins(Registry &r)
+{
     const VT f = VT::Float, b = VT::Bool, f2 = VT::Float2, f3 = VT::Float3;
 
-    RegisterOp(Make("math.add", {f, f}, {f}, Add));
-    RegisterOp(Make("math.sub", {f, f}, {f}, Sub));
-    RegisterOp(Make("math.mul", {f, f}, {f}, Mul));
-    RegisterOp(Make("math.div", {f, f}, {f}, Div));
-    RegisterOp(Make("math.min", {f, f}, {f}, Min));
-    RegisterOp(Make("math.max", {f, f}, {f}, Max));
-    RegisterOp(Make("math.abs", {f}, {f}, Abs));
-    RegisterOp(Make("math.neg", {f}, {f}, Neg));
+    r.Add(Make("math.add", {f, f}, {f}, Add));
+    r.Add(Make("math.sub", {f, f}, {f}, Sub));
+    r.Add(Make("math.mul", {f, f}, {f}, Mul));
+    r.Add(Make("math.div", {f, f}, {f}, Div));
+    r.Add(Make("math.min", {f, f}, {f}, Min));
+    r.Add(Make("math.max", {f, f}, {f}, Max));
+    r.Add(Make("math.abs", {f}, {f}, Abs));
+    r.Add(Make("math.neg", {f}, {f}, Neg));
     {
         OpInfo o = Make("math.clamp", {f, f, f}, {f}, Clamp);
         o.inputNames[1] = "min"; o.inputNames[2] = "max";
         o.inputDefaults[2] = F(1);
-        RegisterOp(o);
+        r.Add(o);
     }
     {
         OpInfo o = Make("math.lerp", {f, f, f}, {f}, Lerp);
         o.inputNames[2] = "t";
-        RegisterOp(o);
+        r.Add(o);
     }
     {
         OpInfo o = Make("math.select", {b, f, f}, {f}, Select);
         o.inputNames[0] = "condition"; o.inputNames[1] = "a"; o.inputNames[2] = "b";
-        RegisterOp(o);
+        r.Add(o);
     }
-    RegisterOp(Make("vec.length2", {f2}, {f}, Length2));
-    RegisterOp(Make("vec.length3", {f3}, {f}, Length3));
+    r.Add(Make("vec.length2", {f2}, {f}, Length2));
+    r.Add(Make("vec.length3", {f3}, {f}, Length3));
     {
         OpInfo o = Make("vec.make2", {f, f}, {f2}, Make2);
         o.inputNames[0] = "x"; o.inputNames[1] = "y";
-        RegisterOp(o);
+        r.Add(o);
     }
     {
         OpInfo o = Make("vec.make3", {f, f, f}, {f3}, Make3);
         o.inputNames[0] = "x"; o.inputNames[1] = "y"; o.inputNames[2] = "z";
-        RegisterOp(o);
+        r.Add(o);
     }
     {
         OpInfo o = Make("vec.break2", {f2}, {f, f}, Break2);
         o.outputNames[0] = "x"; o.outputNames[1] = "y";
-        RegisterOp(o);
+        r.Add(o);
     }
-    RegisterOp(Make("vec.scale2", {f2, f}, {f2}, Scale2));
-    RegisterOp(Make("vec.scale3", {f3, f}, {f3}, Scale3));
-    RegisterOp(Make("vec.add3", {f3, f3}, {f3}, Add3));
+    r.Add(Make("vec.scale2", {f2, f}, {f2}, Scale2));
+    r.Add(Make("vec.scale3", {f3, f}, {f3}, Scale3));
+    r.Add(Make("vec.add3", {f3, f3}, {f3}, Add3));
 
-    RegisterOp(Make("compare.less", {f, f}, {b}, Less));
-    RegisterOp(Make("compare.lessEqual", {f, f}, {b}, LessEq));
-    RegisterOp(Make("compare.greater", {f, f}, {b}, Greater));
-    RegisterOp(Make("compare.greaterEqual", {f, f}, {b}, GreaterEq));
-    RegisterOp(Make("compare.equal", {f, f}, {b}, Equal));
-    RegisterOp(Make("compare.notEqual", {f, f}, {b}, NotEqual));
+    r.Add(Make("compare.less", {f, f}, {b}, Less));
+    r.Add(Make("compare.lessEqual", {f, f}, {b}, LessEq));
+    r.Add(Make("compare.greater", {f, f}, {b}, Greater));
+    r.Add(Make("compare.greaterEqual", {f, f}, {b}, GreaterEq));
+    r.Add(Make("compare.equal", {f, f}, {b}, Equal));
+    r.Add(Make("compare.notEqual", {f, f}, {b}, NotEqual));
 
-    RegisterOp(Make("bool.and", {b, b}, {b}, And));
-    RegisterOp(Make("bool.or", {b, b}, {b}, Or));
-    RegisterOp(Make("bool.xor", {b, b}, {b}, Xor));
-    RegisterOp(Make("bool.not", {b}, {b}, Not));
-    RegisterOp(Make("bool.fromEvent", {VT::Event}, {b}, FromEvent));
+    r.Add(Make("bool.and", {b, b}, {b}, And));
+    r.Add(Make("bool.or", {b, b}, {b}, Or));
+    r.Add(Make("bool.xor", {b, b}, {b}, Xor));
+    r.Add(Make("bool.not", {b}, {b}, Not));
+    r.Add(Make("bool.fromEvent", {VT::Event}, {b}, FromEvent));
 
-    RegisterOp(Make("timer.elapsed", {b}, {f}, Timer, 1));
-    RegisterOp(Make("edge.rising", {b}, {b}, Rising, 1));
-    RegisterOp(Make("edge.falling", {b}, {b}, Falling, 1));
+    r.Add(Make("timer.elapsed", {b}, {f}, Timer, 1));
+    r.Add(Make("edge.rising", {b}, {b}, Rising, 1));
+    r.Add(Make("edge.falling", {b}, {b}, Falling, 1));
     {
         OpInfo o = Make("bool.latch", {b, b}, {b}, Latch, 1);
         o.inputNames[0] = "set"; o.inputNames[1] = "reset";
-        RegisterOp(o);
+        r.Add(o);
     }
     {
         OpInfo o = Make("delay.bool", {b}, {b}, DelayBoolStore, 1);
         o.breaksCycle = true; o.emit = DelayBoolEmit;
-        RegisterOp(o);
+        r.Add(o);
     }
     {
         OpInfo o = Make("delay.float", {f}, {f}, DelayFloatStore, 1);
         o.breaksCycle = true; o.emit = DelayFloatEmit;
-        RegisterOp(o);
+        r.Add(o);
     }
     {
         OpInfo o = Make("random.uniform", {f, f}, {f}, RandomUniform);
         o.inputNames[0] = "min"; o.inputNames[1] = "max";
         o.inputDefaults[1] = F(1);
-        RegisterOp(o);
+        r.Add(o);
     }
     {
         OpInfo o = Make("random.chance", {f}, {b}, RandomChance);
         o.inputNames[0] = "probability";
-        RegisterOp(o);
+        r.Add(o);
     }
     struct { const char *suffix; VT t; } metaTypes[] = {
         {"bool", b}, {"float", f}, {"float2", f2}, {"float3", f3}};
-    static std::deque<std::string> metaNames;
     for (const auto &m : metaTypes) {
-        metaNames.push_back(std::string("fresh.") + m.suffix);
-        OpInfo o = Make(metaNames.back().c_str(), {m.t, f}, {b}, Fresh<VT::Bool>);
+        // Add copies the name.
+        const std::string fresh = std::string("fresh.") + m.suffix;
+        OpInfo o = Make(fresh.c_str(), {m.t, f}, {b}, Fresh<VT::Bool>);
         o.inputNames[0] = "value"; o.inputNames[1] = "maxAge";
-        RegisterOp(o);
-        metaNames.push_back(std::string("confident.") + m.suffix);
-        OpInfo c = Make(metaNames.back().c_str(), {m.t, f}, {b}, Confident<VT::Bool>);
+        r.Add(o);
+        const std::string confident = std::string("confident.") + m.suffix;
+        OpInfo c = Make(confident.c_str(), {m.t, f}, {b}, Confident<VT::Bool>);
         c.inputNames[0] = "value"; c.inputNames[1] = "min";
-        RegisterOp(c);
+        r.Add(c);
     }
 }
+
+} // namespace
 
 const OpInfo *
 FindOp(std::string_view name)
 {
-    RegisterBuiltinOps();
     Registry &r = Reg();
+    std::shared_lock<std::shared_mutex> lock(r.mutex);
     auto it = r.byName.find(std::string(name));
     return it == r.byName.end() ? nullptr : &r.ops[it->second];
 }
@@ -316,15 +345,16 @@ FindOp(std::string_view name)
 size_t
 GetOpCount()
 {
-    RegisterBuiltinOps();
-    return Reg().ops.size();
+    Registry &r = Reg();
+    std::shared_lock<std::shared_mutex> lock(r.mutex);
+    return r.ops.size();
 }
 
 const OpInfo *
 GetOp(size_t index)
 {
-    RegisterBuiltinOps();
     Registry &r = Reg();
+    std::shared_lock<std::shared_mutex> lock(r.mutex);
     return index < r.ops.size() ? &r.ops[index] : nullptr;
 }
 

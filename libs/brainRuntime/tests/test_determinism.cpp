@@ -4,6 +4,8 @@
 
 #include "testUtil.h"
 
+#include <algorithm>
+
 using namespace brainTest;
 
 namespace {
@@ -68,31 +70,65 @@ TestRollback()
     // Inputs already pushed for tick 501 are part of the state.
     Sink::Feed(*brain, 501);
     const std::vector<uint8_t> at500 = Snap(*brain);
+    const std::string rigAt500 = host.Rig();
     host.calls.clear();
     host.now = 501;
     brain->Tick();
+    const std::vector<std::string> first = Texts(host);
+    const std::string rigAt501 = host.Rig();
+    host.calls.clear();
     run(502, 1000);
     const std::vector<uint8_t> at1000 = Snap(*brain);
     const std::vector<std::string> log = Texts(host);
+    const std::string rigAt1000 = host.Rig();
     CHECK(at500 != at1000);
+    CHECK(rigAt500 != rigAt1000); // the rollback has rig inputs to undo
 
+    host.calls.clear();
     CHECK(brain->Restore(at500.data(), at500.size()));
     CHECK(brain->GetTick() == 500);
     CHECK(Snap(*brain) == at500);
+    // Restore calls nothing: the rig is still as tick 1000 left it, and
+    // the inputs to hand back are queued.
+    CHECK(host.calls.empty() && host.Rig() == rigAt1000);
+    const std::vector<uint32_t> pending = brain->GetPendingRigResets();
     host.calls.clear();
     host.now = 501;
     brain->Tick(); // tick 501's inputs came back with the snapshot
+    CHECK(brain->GetPendingRigResets().empty());
+    // The first tick's calls are tick 501's plus one reset per queued
+    // input (and the commit they need); the rig ends up as tick 501
+    // left it the first time.
+    std::vector<std::string> again = Texts(host), firstNoCommit = first;
+    for (uint32_t input : pending) {
+        const std::string reset = "reset " + std::to_string(input);
+        CHECK(std::count(again.begin(), again.end(), reset) == 1);
+        CHECK(std::count(first.begin(), first.end(), reset) == 0);
+        again.erase(std::remove(again.begin(), again.end(), reset), again.end());
+    }
+    const std::string commit = "commit";
+    again.erase(std::remove(again.begin(), again.end(), commit), again.end());
+    firstNoCommit.erase(
+        std::remove(firstNoCommit.begin(), firstNoCommit.end(), commit),
+        firstNoCommit.end());
+    CHECK(again == firstNoCommit);
+    CHECK(host.Rig() == rigAt501);
+    host.calls.clear();
     run(502, 1000);
     CHECK(Snap(*brain) == at1000);
     CHECK(Texts(host) == log);
+    CHECK(host.Rig() == rigAt1000);
 
     // A second instance takes the snapshot too and lands on the same bytes.
     MockHost other;
     other.answer = Sink::Answer;
     auto fresh = Make(Sink::Build(), &other);
     CHECK(fresh->Restore(at500.data(), at500.size()));
+    CHECK(fresh->GetPendingRigResets().empty()); // it had written nothing
     other.now = 501;
     fresh->Tick();
+    CHECK(Texts(other) == first);
+    other.calls.clear();
     for (uint64_t t = 502; t <= 1000; ++t) {
         Sink::Feed(*fresh, t);
         other.now = t;

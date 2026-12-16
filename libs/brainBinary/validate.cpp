@@ -86,6 +86,69 @@ struct Checker {
             RefType(r, &t, what, owner);
     }
 
+    bool Limit(size_t count, uint32_t limit, const char *table)
+    {
+        if (count <= limit)
+            return true;
+        return Fail(std::string("the ") + table + " table has " +
+                    std::to_string(count) + " entries, the limit is " +
+                    std::to_string(limit));
+    }
+
+    /// The machine a machine is nested in, or kNone for a top-level one
+    /// and for indices the tables do not hold.
+    uint32_t ParentMachine(uint32_t m) const
+    {
+        const uint32_t ps = p.machines[m].parentState;
+        if (ps >= p.states.size() || p.states[ps].machine >= p.machines.size())
+            return kNone;
+        return p.states[ps].machine;
+    }
+
+    /// Nesting among all machines, reachable or not: no machine is inside
+    /// itself, and none is deeper than kMaxMachineDepth. Fills \p reachable
+    /// with whether each machine is the entry machine or nested in it.
+    void Nesting(std::vector<uint8_t> *reachable)
+    {
+        const size_t count = p.machines.size();
+        // 0 not seen, 1 on the walk in progress, 2 done.
+        std::vector<uint8_t> colour(count, 0);
+        std::vector<uint32_t> depth(count, 0);
+        std::vector<uint32_t> path;
+        reachable->assign(count, 0);
+        for (size_t start = 0; start < count; ++start) {
+            path.clear();
+            uint32_t m = uint32_t(start);
+            while (m != kNone && colour[m] == 0) {
+                colour[m] = 1;
+                path.push_back(m);
+                m = ParentMachine(m);
+            }
+            if (m != kNone && colour[m] == 1) {
+                Fail("machine '" + p.machines[m].label +
+                     "' is nested inside itself");
+                for (uint32_t done : path)
+                    colour[done] = 2;
+                continue;
+            }
+            // \p m is the nearest ancestor already done, or none.
+            uint32_t d = m == kNone ? 0 : depth[m];
+            uint8_t reach = m == kNone ? 0 : (*reachable)[m];
+            for (size_t k = path.size(); k-- > 0;) {
+                const uint32_t done = path[k];
+                depth[done] = ++d;
+                if (done == p.entryMachine)
+                    reach = 1;
+                (*reachable)[done] = reach;
+                colour[done] = 2;
+                if (d == kMaxMachineDepth + 1)
+                    Fail("machine '" + p.machines[done].label +
+                         "' is nested deeper than " +
+                         std::to_string(kMaxMachineDepth) + " machines");
+            }
+        }
+    }
+
     static std::string Kind(uint8_t hostKind)
     {
         return std::string(HostKindName(hostKind)) + " (" +
@@ -187,7 +250,33 @@ ValidateProgram(const Program &p, std::string *error)
                       std::to_string(kBrainFormatVersion));
     if (!std::isfinite(p.tickRate) || p.tickRate <= 0 || p.tickRate > 1000)
         return c.Fail("tick rate must be in (0, 1000] Hz");
-    c.Index(p.entryMachine, p.machines.size(), "entry machine", "program", true);
+    // Sizes first: nothing below walks a table that is over its limit.
+    if (!c.Limit(p.slots.size(), kMaxSlots, "slot") ||
+        !c.Limit(p.sources.size(), kMaxSources, "source") ||
+        !c.Limit(p.channels.size(), kMaxChannels, "channel") ||
+        !c.Limit(p.opNames.size(), kMaxOps, "op name") ||
+        !c.Limit(p.ops.size(), kMaxOps, "op") ||
+        !c.Limit(p.wires.size(), kMaxWires, "wire") ||
+        !c.Limit(p.slotWrites.size(), kMaxSlotWrites, "slot write") ||
+        !c.Limit(p.machines.size(), kMaxMachines, "machine") ||
+        !c.Limit(p.states.size(), kMaxStates, "state") ||
+        !c.Limit(p.transitions.size(), kMaxTransitions, "transition") ||
+        !c.Limit(p.outputs.size(), kMaxOutputs, "output") ||
+        !c.Limit(p.taps.size(), kMaxTaps, "tap") ||
+        !c.Limit(p.sensors.size(), kMaxSensors, "sensor") ||
+        !c.Limit(p.goals.size(), kMaxGoals, "goal"))
+        return false;
+    if (uint64_t(p.opStateWords) > uint64_t(p.ops.size()) * kMaxOpStateWords)
+        return c.Fail("the program has " + std::to_string(p.opStateWords) +
+                      " op state words, more than its " +
+                      std::to_string(p.ops.size()) + " ops can use (" +
+                      std::to_string(kMaxOpStateWords) + " each)");
+    if (c.Index(p.entryMachine, p.machines.size(), "entry machine", "program",
+                true) &&
+        p.entryMachine != kNone &&
+        p.machines[p.entryMachine].parentState != kNone)
+        c.Fail("entry machine '" + p.machines[p.entryMachine].label +
+               "' is nested in a state");
     if (p.manipHeldSlot != kNone) {
         if (c.Index(p.manipHeldSlot, p.slots.size(), "manip held slot", "program") &&
             p.slots[p.manipHeldSlot].type != ValueType::Bool)
@@ -249,7 +338,14 @@ ValidateProgram(const Program &p, std::string *error)
             c.Fail("machine '" + mc.label + "' initial state is not its child");
         if (mc.maxTransitionsPerTick == 0)
             c.Fail("machine '" + mc.label + "' allows no transitions");
+        else if (mc.maxTransitionsPerTick > kMaxTransitionsPerTick)
+            c.Fail("machine '" + mc.label + "' allows " +
+                   std::to_string(mc.maxTransitionsPerTick) +
+                   " transitions per tick, the limit is " +
+                   std::to_string(kMaxTransitionsPerTick));
     }
+    std::vector<uint8_t> reachable;
+    c.Nesting(&reachable);
     for (size_t s = 0; s < p.states.size(); ++s) {
         const StateDef &st = p.states[s];
         if (!c.Index(st.machine, p.machines.size(), "machine", st.label))
@@ -340,7 +436,12 @@ ValidateProgram(const Program &p, std::string *error)
     }
     for (const GoalDef &g : p.goals) {
         c.RefIs(g.score, ValueType::Float, "score", g.label, false);
-        c.Index(g.enterState, p.states.size(), "enter state", g.label);
+        if (c.Index(g.enterState, p.states.size(), "enter state", g.label) &&
+            p.states[g.enterState].machine < p.machines.size() &&
+            !reachable[p.states[g.enterState].machine])
+            c.Fail("goal '" + g.label + "' enters state '" +
+                   p.states[g.enterState].label +
+                   "', whose machine the entry machine does not reach");
     }
     return c.ok;
 }

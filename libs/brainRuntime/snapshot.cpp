@@ -12,8 +12,15 @@
 /// FNV-1a 64 of the program's .brainexec bytes (its whole content, labels
 /// included), so bytes from another program or seed are refused even when
 /// the tables have the same shape; the trailing hash refuses truncated or
-/// damaged bytes. Layout version 2 added the content hash. The recording buffer, the recording flag
-/// and upstream links are not instance state and are not in a snapshot.
+/// damaged bytes. Layout version 2 added the content hash; version 3 the
+/// layer fade step and level, the event window flag and the source
+/// enables. The recording buffer, the recording flag, upstream links and
+/// the rig resets a Restore leaves pending are not instance state and are
+/// not in a snapshot.
+///
+/// Sizes: every count below is bounded by the limits of program.h, and a
+/// drag-only target costs more memory than snapshot bytes, so the size of
+/// a snapshot fits a 32-bit size_t whenever the instance itself does.
 
 namespace brain {
 
@@ -22,7 +29,7 @@ using namespace detail;
 namespace {
 
 constexpr uint32_t kMagic = 0x4e535242u; // "BRSN"
-constexpr uint32_t kLayoutVersion = 2;
+constexpr uint32_t kLayoutVersion = 3;
 constexpr uint64_t kFnvBasis = 0xcbf29ce484222325ull;
 constexpr uint64_t kFnvPrime = 0x100000001b3ull;
 
@@ -212,16 +219,21 @@ WriteState(Writer &w, const State &st)
         w.Val(os.lastValue);
         w.F32(os.influence);
         w.U8(os.writing);
+        w.U32(os.fadeStep);
+        w.F32(os.level);
         for (int k = 0; k < 3; ++k)
             w.F32(os.velocity[k]);
         w.U8(os.prevTrigger);
         w.U64(os.lastFire);
+        w.U8(os.open);
     }
     for (const TargetState &t : st.targets)
         WriteTarget(w, t);
     w.U32(uint32_t(st.extraTargets.size()));
     for (const TargetState &t : st.extraTargets)
         WriteTarget(w, t);
+    for (uint8_t enabled : st.sourceEnabled)
+        w.U8(enabled);
     for (size_t k = 0; k < st.pushSet.size(); ++k) {
         w.U8(st.pushSet[k]);
         if (st.pushSet[k])
@@ -328,12 +340,29 @@ Brain::Impl::Restore(const uint8_t *in, size_t size)
              ms.blend.ticks == 0 || ms.blend.elapsed >= ms.blend.ticks))
             r.ok = false;
     }
+    // What the walks of a tick rely on: only the machines the entry
+    // machine reaches ever run, the entry machine is always active, and a
+    // nested machine is active exactly while its parent state is.
+    for (size_t m = 0; m < p.machines.size(); ++m) {
+        const MachineState &ms = st.machines[m];
+        if (!machineReached[m]) {
+            if (ms.active != kNone || ms.last != kNone)
+                r.ok = false;
+            continue;
+        }
+        const uint32_t parent = p.machines[m].parentState;
+        const bool expect =
+            m == p.entryMachine ||
+            (parent != kNone && st.machines[p.states[parent].machine].active == parent);
+        if ((ms.active != kNone) != expect)
+            r.ok = false;
+    }
     const uint32_t firedCount = r.U32();
-    if (firedCount > r.size / 4)
+    if (firedCount > firedMax || firedCount > r.size / 4)
         r.ok = false;
     if (!r.ok)
         return false;
-    st.fired.reserve(std::max<size_t>(firedCount, state.fired.capacity()));
+    st.fired.reserve(firedMax);
     for (uint32_t k = 0; k < firedCount; ++k) {
         const uint32_t t = r.U32();
         if (t >= p.transitions.size())
@@ -353,10 +382,20 @@ Brain::Impl::Restore(const uint8_t *in, size_t size)
         os.lastValue = r.Val();
         os.influence = r.F32();
         os.writing = r.Flag();
+        os.fadeStep = r.U32();
+        os.level = r.F32();
         for (int k = 0; k < 3; ++k)
             os.velocity[k] = r.F32();
         os.prevTrigger = r.Flag();
         os.lastFire = r.U64();
+        os.open = r.Flag();
+        if (os.fadeStep > p.outputs[o].fadeTicks || os.lastFire > st.tick)
+            r.ok = false;
+        // An open window is an event's, opened and not yet due to close.
+        if (os.open &&
+            (p.outputs[o].kind != OutputKind::Event || os.lastFire == 0 ||
+             st.tick - os.lastFire >= p.outputs[o].windowTicks))
+            r.ok = false;
         // A binding's last value is of its source's type.
         if (os.hasLast &&
             (p.outputs[o].kind != OutputKind::RigBinding ||
@@ -380,7 +419,8 @@ Brain::Impl::Restore(const uint8_t *in, size_t size)
         TargetState &target = st.extraTargets[t];
         ReadTarget(r, target);
         // Sorted, unique, and not one of the program's own targets.
-        if (t > 0 && target.rigInput <= st.extraTargets[t - 1].rigInput)
+        if (target.rigInput == kNone ||
+            (t > 0 && target.rigInput <= st.extraTargets[t - 1].rigInput))
             r.ok = false;
         for (const TargetState &own : st.targets)
             if (own.rigInput == target.rigInput)
@@ -389,12 +429,20 @@ Brain::Impl::Restore(const uint8_t *in, size_t size)
             return false;
     }
     const size_t sourceCount = p.sources.size();
-    st.pushSet.resize(p.channels.size() * sourceCount);
+    st.sourceEnabled.resize(sourceCount);
+    for (uint8_t &enabled : st.sourceEnabled)
+        enabled = r.Flag();
+    // The size Create checked.
+    st.pushSet.resize(state.pushSet.size());
     st.pushValue.resize(st.pushSet.size());
     for (size_t k = 0; k < st.pushSet.size(); ++k) {
         st.pushSet[k] = r.Flag();
-        if (st.pushSet[k])
-            st.pushValue[k] = r.Val(p.channels[k / sourceCount].type);
+        if (!st.pushSet[k])
+            continue;
+        st.pushValue[k] = r.Val(p.channels[k / sourceCount].type);
+        // A disabled source has nothing pending.
+        if (!st.sourceEnabled[k % sourceCount])
+            r.ok = false;
     }
     st.taps.resize(p.taps.size());
     for (size_t t = 0; t < p.taps.size(); ++t) {
@@ -419,6 +467,26 @@ Brain::Impl::Restore(const uint8_t *in, size_t size)
     }
     if (!r.ok || r.at != r.size)
         return false;
+
+    // The host still holds every input the state being left had set.
+    // Those the restored state has not set are queued for a reset; the
+    // ones it has set are rewritten by the next tick anyway.
+    auto restoredHas = [&st](uint32_t input) {
+        auto it = std::lower_bound(
+            st.extraTargets.begin(), st.extraTargets.end(), input,
+            [](const TargetState &t, uint32_t i) { return t.rigInput < i; });
+        return it != st.extraTargets.end() && it->rigInput == input && it->hasLast;
+    };
+    for (size_t t = 0; t < state.targets.size(); ++t)
+        if (state.targets[t].hasLast && !st.targets[t].hasLast)
+            pendingResets.push_back(state.targets[t].rigInput);
+    for (const TargetState &t : state.extraTargets)
+        if (t.hasLast && !restoredHas(t.rigInput))
+            pendingResets.push_back(t.rigInput);
+    std::sort(pendingResets.begin(), pendingResets.end());
+    pendingResets.erase(std::unique(pendingResets.begin(), pendingResets.end()),
+                        pendingResets.end());
+
     state = std::move(st);
     return true;
 }

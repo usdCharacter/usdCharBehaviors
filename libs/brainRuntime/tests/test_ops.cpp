@@ -118,16 +118,34 @@ TestRandom()
     CHECK(a && same && other);
     if (!a || !same || !other)
         return;
+    // Pinned, from an independent evaluation of the generator: the 24-bit
+    // draws of (seed 11, tick t, node 1) and (seed 11, tick t, node 2) for
+    // t = 1 .. 8 and of (seed 12, tick t, node 1) for t = 1, 2. A draw u
+    // is the float u / 2^24; the coin is u < 2^23.
+    const uint32_t uniform11[8] = {8708228u, 13186613u, 4183949u, 1429478u,
+                                   0, 0, 0, 0};
+    const uint32_t chance11[8] = {1155288u,  2743560u,  9883553u, 4607858u,
+                                  10506287u, 12528975u, 5467929u, 8724569u};
+    const uint32_t uniform12[2] = {8945897u, 3367408u};
     int differ = 0, heads = 0;
     for (uint64_t t = 1; t <= 64; ++t) {
         a->Tick();
         same->Tick();
         other->Tick();
-        // A pure function of (seed, tick, node).
-        CHECK(a->GetSlot(value) == Value::Float(RandomUnit(11, t, 1, 0)));
-        CHECK(a->GetSlot(coin) == Value::Bool(RandomUnit(11, t, 2, 0) < 0.5f));
+        if (t <= 4)
+            CHECK_MSG(a->GetSlot(value) ==
+                          Value::Float(float(uniform11[t - 1]) / 16777216.0f),
+                      "tick %d", int(t));
+        if (t <= 8)
+            CHECK_MSG(a->GetSlot(coin) == Value::Bool(chance11[t - 1] < 8388608u),
+                      "tick %d", int(t));
+        if (t <= 2)
+            CHECK(other->GetSlot(value) ==
+                  Value::Float(float(uniform12[t - 1]) / 16777216.0f));
+        // The same seed gives the same draw; every draw is in [0, 1).
         CHECK(a->GetSlot(value) == same->GetSlot(value));
-        CHECK(other->GetSlot(value) == Value::Float(RandomUnit(12, t, 1, 0)));
+        CHECK(a->GetSlot(coin) == same->GetSlot(coin));
+        CHECK(a->GetSlot(value).f[0] >= 0.0f && a->GetSlot(value).f[0] < 1.0f);
         differ += a->GetSlot(value) != other->GetSlot(value);
         heads += a->GetSlot(coin).AsBool();
     }

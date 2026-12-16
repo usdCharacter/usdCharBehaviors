@@ -1,7 +1,8 @@
-# usdBrain CI: the USD-free band on Linux (GCC, Clang) and Windows (MSVC)
-# without rigExec, one Linux build against a pinned usdRig with brainRig,
-# a run against the checked standard library, a sanitizer run, and the
-# textual checks of bin/lint.
+# usdBrain CI: the USD-free band on Linux (GCC, Clang) and Windows (MSVC,
+# Debug and Release) without rigExec, one Linux build against a pinned
+# usdRig with brainRig, a run against the checked standard library, an
+# address and undefined-behaviour sanitizer run, a thread sanitizer run of
+# the concurrency tests, and the textual checks of bin/lint.
 #
 # No job needs OpenUSD: this pass of usdBrain is the USD-free band only, and
 # usdRig is built in its USD-free configuration.
@@ -79,11 +80,23 @@ jobs:
         if: runner.os == 'Windows'
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DUSDBRAIN_WITH_RIGEXEC=OFF
 
-      - name: Build (Windows)
+      # Both configurations of the one multi-config build tree. Debug is
+      # where MSVC's run-time checks (/RTC1) and debug iterators are on,
+      # and where a flag that only suits an optimised build would stop the
+      # compile.
+      - name: Build Debug (Windows)
+        if: runner.os == 'Windows'
+        run: cmake --build build --config Debug --parallel
+
+      - name: Test Debug (Windows)
+        if: runner.os == 'Windows'
+        run: ctest --test-dir build -C Debug --output-on-failure --parallel 4
+
+      - name: Build Release (Windows)
         if: runner.os == 'Windows'
         run: cmake --build build --config Release --parallel
 
-      - name: Test (Windows)
+      - name: Test Release (Windows)
         if: runner.os == 'Windows'
         run: ctest --test-dir build -C Release --output-on-failure --parallel 4
 
@@ -169,6 +182,37 @@ jobs:
       # do themselves; its CMakeLists leaves it out of a sanitized build.
       - name: Configure, build and test with sanitizers
         run: bin/build.sh --build-dir build-sanitize --build-type RelWithDebInfo --sanitize address,undefined
+
+  # The op registry is the one thing instances share that is written after
+  # start-up. The two concurrency tests make their threads' first action a
+  # compile, a create or a registration, in a fresh process each; under
+  # ThreadSanitizer a data race in any of it fails the job.
+  thread-sanitize:
+    name: linux gcc thread
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: gcc
+      CXX: g++
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure with the thread sanitizer
+        run: >
+          cmake -S . -B build-tsan -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DUSDBRAIN_WITH_RIGEXEC=OFF
+          -DUSDBRAIN_SANITIZE=thread
+
+      - name: Build the concurrency tests
+        run: cmake --build build-tsan --target brainOpsThreadsTest brainE2EThreadsTest
+
+      - name: Run them
+        run: ctest --test-dir build-tsan -R "^(brainOpsThreadsTest|brainE2EThreads)$" --output-on-failure --no-tests=error
 
   # Any build type but Release and MinSizeRel compiles the repository's
   # own targets with _GLIBCXX_ASSERTIONS (cmake/brainFlags.cmake), so a bad

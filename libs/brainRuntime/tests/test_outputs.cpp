@@ -188,16 +188,18 @@ TestLayerDrive()
     };
     const std::string tail = "; set 8 d 2; commit";
     CHECK(step(false) == "set 8 d 2; commit");
-    // B is entered on tick 2: the influence rises 1/4 of the range per
-    // tick to 0.75.
-    CHECK(step(true) == "set 3 f 0.25" + tail);
-    CHECK(step(false) == "set 3 f 0.5" + tail);
+    // B is entered on tick 2: the influence is 1/4, 2/4, 3/4 and then all
+    // of 0.75, reaching it on the fourth tick of its 4 fade ticks.
+    CHECK(step(true) == "set 3 f 0.1875" + tail);
+    CHECK(step(false) == "set 3 f 0.375" + tail);
+    CHECK(step(false) == "set 3 f 0.5625" + tail);
     CHECK(step(false) == "set 3 f 0.75" + tail);
     CHECK(step(false) == "set 3 f 0.75" + tail);
-    // C on tick 6: it falls at the same rate, and the tick it reaches 0
+    // C on tick 7: it falls by the same steps, and the tick it reaches 0
     // resets the input instead of writing 0.
-    CHECK(step(true) == "set 3 f 0.5" + tail);
-    CHECK(step(false) == "set 3 f 0.25" + tail);
+    CHECK(step(true) == "set 3 f 0.5625" + tail);
+    CHECK(step(false) == "set 3 f 0.375" + tail);
+    CHECK(step(false) == "set 3 f 0.1875" + tail);
     CHECK(step(false) == "reset 3" + tail);
     CHECK(step(false) == "set 8 d 2; commit");
     Value v;
@@ -352,8 +354,12 @@ TestEvents()
             add("event 1");
         if (t >= 2 && t <= 8)
             add("event 2");
+        // The 3-tick window opens on tick 2 and closes on tick 5; the
+        // trigger still holds then, so it opens again after the close.
+        if (t == 5 || t == 8 || t == 11)
+            add("event 3 close");
         if (t == 2 || t == 5 || t == 8)
-            add("event 3"); // not again within 3 ticks of firing
+            add("event 3 open");
         const std::string got = host.Take();
         CHECK_MSG(got == want, "tick %d: got '%s', want '%s'", t, got.c_str(), want.c_str());
     }
@@ -609,6 +615,381 @@ TestCreateRefusesRigWrites()
     }
 }
 
+/// The fade of a LayerDrive does not depend on its range: a drive pinned
+/// to one value (rangeMin == rangeMax) used to step by zero and never
+/// move. Every drive reaches its level on its fadeTicks-th active tick.
+void
+TestLayerFadeAnyRange()
+{
+    struct Case {
+        float value, rangeMin, rangeMax, level;
+        uint32_t fadeTicks;
+    };
+    const Case cases[] = {
+        {0.5f, 0.5f, 0.5f, 0.5f, 6},   // the reviewer's: exactly 0.5
+        {0.5f, 0.0f, 1.0f, 0.5f, 6},   // the default range
+        {7.0f, 2.0f, 4.0f, 4.0f, 5},   // clamped down, a wide range
+        {-9.0f, -3.0f, -1.0f, -3.0f, 3}, // a negative range
+        {0.3f, 0.3f, 0.3f, 0.3f, 1},   // one fade tick: at once
+        {0.3f, 0.0f, 0.0f, 0.0f, 4},   // pinned to zero: written as 0
+        {1e-3f, 0.0f, 1e-6f, 1e-6f, 600},
+    };
+    for (const Case &c : cases) {
+        Chain chain;
+        const uint32_t layer = chain.b.Layer(c.value, c.fadeTicks, 2, kHostKindFloat);
+        chain.b.p.outputs[layer].rangeMin = c.rangeMin;
+        chain.b.p.outputs[layer].rangeMax = c.rangeMax;
+        chain.b.OnEnter(chain.states[1], layer);
+        MockHost host;
+        auto brain = Make(chain.b.Done(), &host);
+        brain->Tick();
+        CHECK(host.Take().empty());
+        // B on tick 2: step k of the fade writes level * (k / fadeTicks),
+        // and the fadeTicks-th writes the level itself.
+        brain->PushInput(chain.go, chain.src, Value::Event(true));
+        Value v;
+        for (uint32_t k = 1; k <= c.fadeTicks + 3; ++k) {
+            brain->Tick();
+            const float want = k >= c.fadeTicks
+                                   ? c.level
+                                   : c.level * (float(k) / float(c.fadeTicks));
+            CHECK_MSG(brain->GetLastRigWrite(2, &v) && v == Value::Float(want),
+                      "value %g range [%g, %g]: fade tick %d wrote %.9g, want %.9g",
+                      double(c.value), double(c.rangeMin), double(c.rangeMax),
+                      int(k), double(v.f[0]), double(want));
+        }
+        // C: the same steps back down, and a reset on the tick it ends.
+        brain->PushInput(chain.go, chain.src, Value::Event(true));
+        for (uint32_t k = 1; k <= c.fadeTicks; ++k) {
+            brain->Tick();
+            if (k == c.fadeTicks) {
+                CHECK(!brain->GetLastRigWrite(2, &v));
+                break;
+            }
+            const float want =
+                c.level * (float(c.fadeTicks - k) / float(c.fadeTicks));
+            CHECK_MSG(brain->GetLastRigWrite(2, &v) && v == Value::Float(want),
+                      "fade-out tick %d", int(k));
+        }
+        host.Take();
+        brain->Tick();
+        CHECK(host.Take().empty());
+    }
+
+    // 600 ticks of the reviewer's drive, always on: 0.5, not 0.
+    Builder b;
+    const uint32_t o = b.Layer(0.5f, 6, 2, kHostKindDouble);
+    b.p.outputs[o].rangeMin = 0.5f;
+    b.p.outputs[o].rangeMax = 0.5f;
+    auto brain = Make(b.Done(), nullptr);
+    Value v;
+    for (int t = 1; t <= 600; ++t) {
+        brain->Tick();
+        if (t == 3)
+            CHECK(brain->GetLastRigWrite(2, &v) && v == Value::Float(0.25f));
+    }
+    CHECK(brain->GetLastRigWrite(2, &v) && v == Value::Float(0.5f));
+}
+
+/// The fade and a transition cross-fade multiply: the level is the
+/// clamped value times the activation, and the fade scales the level. A
+/// fading value may therefore sit below rangeMin, by design.
+void
+TestLayerFadeWithCrossFade()
+{
+    Chain c(4, BlendCurve::Linear);
+    const uint32_t layer = c.b.Layer(9, 8, 2, kHostKindFloat);
+    c.b.p.outputs[layer].rangeMin = 0.5f;
+    c.b.p.outputs[layer].rangeMax = 2.0f;
+    c.b.OnEnter(c.states[1], layer);
+    MockHost host;
+    auto brain = Make(c.b.Done(), &host);
+    brain->Tick();
+    brain->PushInput(c.go, c.src, Value::Event(true));
+    brain->Tick(); // the transition's tick: progress 0, not active yet
+    CHECK(host.Take().empty());
+    Value v;
+    for (uint32_t k = 1; k <= 10; ++k) {
+        brain->Tick();
+        const float activation = k >= 4 ? 1.0f : 1.0f * (float(k) / 4.0f);
+        const float level = 2.0f * activation; // 9 clamped to 2
+        const float want = k >= 8 ? level : level * (float(k) / 8.0f);
+        CHECK_MSG(brain->GetLastRigWrite(2, &v) && v == Value::Float(want),
+                  "tick %d: %.9g, want %.9g", int(k), double(v.f[0]), double(want));
+        if (k == 1)
+            CHECK(v.f[0] == 0.0625f && v.f[0] < 0.5f); // below rangeMin
+    }
+}
+
+/// A NaN the brain computes has one bit pattern wherever it goes: slots,
+/// snapshots and rig writes hold 0x7fc00000, the host gets
+/// 0x7ff8000000000000, on a CPU whose own default NaN is 0xffc00000 (x86)
+/// as on one where it is 0x7fc00000. It is still a NaN: nothing turns it
+/// into 0.
+void
+TestNaNBitsAreCanonical()
+{
+    struct BitsHost : MockHost {
+        std::vector<uint64_t> doubles;
+        std::vector<uint32_t> floats;
+        bool SetRigInput(uint32_t input, uint8_t hostKind, const void *data) override
+        {
+            const size_t count = hostKind == kHostKindMatrix4d ? 16
+                                 : hostKind == kHostKindVec3d || hostKind == kHostKindVec3f ? 3
+                                 : 1;
+            for (size_t k = 0; k < count; ++k) {
+                if (hostKind == kHostKindFloat || hostKind == kHostKindVec3f) {
+                    uint32_t u;
+                    std::memcpy(&u, static_cast<const float *>(data) + k, 4);
+                    floats.push_back(u);
+                } else {
+                    uint64_t u;
+                    std::memcpy(&u, static_cast<const double *>(data) + k, 8);
+                    doubles.push_back(u);
+                }
+            }
+            return MockHost::SetRigInput(input, hostKind, data);
+        }
+        void MoveCapsule(const float velocity[3], float dt) override
+        {
+            for (int k = 0; k < 3; ++k) {
+                uint32_t u;
+                std::memcpy(&u, &velocity[k], 4);
+                floats.push_back(u);
+            }
+            MockHost::MoveCapsule(velocity, dt);
+        }
+    };
+    auto bits = [](float f) {
+        uint32_t u;
+        std::memcpy(&u, &f, 4);
+        return u;
+    };
+    const uint32_t kNaN = 0x7fc00000u;
+    const uint64_t kNaN64 = 0x7ff8000000000000ull;
+
+    Builder b;
+    const uint32_t in = b.Slot(Value::Float(0));
+    const uint32_t out = b.Slot(Value::Float(0));
+    const uint32_t negated = b.Slot(Value::Float(0));
+    const uint32_t summed = b.Slot(Value::Float(0), MergeRule::Sum);
+    const uint32_t vec = b.Slot(Value::Float3(0, 0, 0));
+    const uint32_t delayed = b.Slot(Value::Float(0));
+    const uint32_t infSlot = b.Slot(Value::Float(0));
+    b.Source(0);
+    b.Channel(in, Value::Float(0));
+    // Finite inputs only: 3e38 * 3e38 is +inf, and inf - inf is a NaN the
+    // CPU makes up.
+    const uint32_t big = b.Op("math.mul", {S(in), S(in)});
+    const uint32_t nan = b.Op("math.sub", {W(big), W(big)});
+    const uint32_t neg = b.Op("math.neg", {W(nan)}); // flips the sign bit
+    const uint32_t negBig = b.Op("math.neg", {W(big)});
+    b.Write(W(nan), out);
+    b.Write(W(neg), negated);
+    b.Write(W(big), summed); // +inf and -inf merge to a NaN in the slot
+    b.Write(W(negBig), summed);
+    b.Write(W(b.Op("vec.make3", {W(nan), CF(1), W(neg)})), vec);
+    b.Write(W(b.Op("delay.float", {W(neg)})), delayed);
+    b.Write(W(big), infSlot);
+    b.Binding(S(out), 0, kHostKindDouble);
+    b.Binding(S(negated), 1, kHostKindFloat);
+    b.Binding(S(vec), 2, kHostKindVec3d);
+    b.Binding(S(vec), 3, kHostKindVec3f);
+    b.Binding(S(vec), 4, kHostKindMatrix4d);
+    b.Binding(S(infSlot), 5, kHostKindDouble);
+    const uint32_t smooth = b.Binding(S(summed), 6, kHostKindFloat);
+    b.p.outputs[smooth].smoothing = 0.2f;
+    OutputDef drive;
+    drive.kind = OutputKind::LayerDrive;
+    drive.source = S(negated);
+    drive.fadeTicks = 3;
+    drive.rigInput = 7;
+    drive.hostKind = kHostKindDouble;
+    b.Output(drive);
+    b.Locomotion(S(vec), LocomotionMode::Capsule, 5, 1000);
+    BitsHost host;
+    auto brain = Make(b.Done(), &host);
+
+    for (int t = 1; t <= 4; ++t) {
+        CHECK(brain->PushInput(0, 0, Value::Float(3e38f)));
+        host.doubles.clear();
+        host.floats.clear();
+        brain->Tick();
+    }
+    // Slots: still NaN, in the one pattern.
+    for (uint32_t slot : {out, negated, summed, delayed}) {
+        const float f = brain->GetSlot(slot).f[0];
+        CHECK_MSG(f != f && bits(f) == kNaN, "slot %d holds 0x%08x", int(slot),
+                  unsigned(bits(f)));
+    }
+    const Value v3 = brain->GetSlot(vec);
+    CHECK(bits(v3.f[0]) == kNaN && v3.f[1] == 1.0f && bits(v3.f[2]) == kNaN);
+    // Infinities are deterministic already and are left alone.
+    CHECK(bits(brain->GetSlot(infSlot).f[0]) == 0x7f800000u);
+
+    // What the host was handed on the last tick.
+    size_t nan64 = 0, nan32 = 0;
+    for (uint64_t u : host.doubles) {
+        const bool isNaN = (u & 0x7fffffffffffffffull) > 0x7ff0000000000000ull;
+        CHECK_MSG(!isNaN || u == kNaN64, "the host got the NaN 0x%016llx",
+                  static_cast<unsigned long long>(u));
+        nan64 += isNaN;
+    }
+    for (uint32_t u : host.floats) {
+        const bool isNaN = (u & 0x7fffffffu) > 0x7f800000u;
+        CHECK_MSG(!isNaN || u == kNaN, "the host got the NaN 0x%08x", unsigned(u));
+        nan32 += isNaN;
+    }
+    // Input 0, two components of input 2, the translation of input 4 and
+    // the layer; input 1, two of input 3, the smoothed input 6 and two
+    // capsule components.
+    CHECK_MSG(nan64 >= 6, "%d", int(nan64));
+    CHECK_MSG(nan32 >= 6, "%d", int(nan32));
+    CHECK(std::count(host.doubles.begin(), host.doubles.end(),
+                     0x7ff0000000000000ull) == 1); // input 5: +inf as it was
+
+    // The snapshot holds no other NaN pattern either: no 0xffc00000
+    // anywhere a float lives means the bytes are the same on every CPU.
+    const std::vector<uint8_t> snap = Snap(*brain);
+    size_t canonical = 0;
+    for (size_t k = 0; k + 4 <= snap.size(); ++k) {
+        const uint32_t u = uint32_t(snap[k]) | uint32_t(snap[k + 1]) << 8 |
+                           uint32_t(snap[k + 2]) << 16 | uint32_t(snap[k + 3]) << 24;
+        CHECK_MSG(u != 0xffc00000u, "an x86 default NaN at snapshot byte %d", int(k));
+        canonical += u == kNaN;
+    }
+    CHECK(canonical >= 8);
+    Value last;
+    CHECK(brain->GetLastRigWrite(0, &last) && bits(last.f[0]) == kNaN);
+}
+
+/// Event windows: an event with windowTicks opens when it triggers and
+/// closes that many ticks later, whatever happened in between.
+void
+TestEventWindows()
+{
+    Builder b;
+    const uint32_t hit = b.Slot(Value::Bool(false));
+    const uint32_t power = b.Slot(Value::Float(0));
+    const uint32_t src = b.Source(0);
+    const uint32_t hitCh = b.Channel(hit, Value::Bool(false));
+    const uint32_t powerCh = b.Channel(power, Value::Float(0));
+    const uint32_t swing = b.Event(S(hit), EventEdge::Rising, 4, {power});
+    const uint32_t plain = b.Event(S(hit), EventEdge::Rising, 0, {power});
+    const uint32_t one = b.Event(S(hit), EventEdge::Rising, 1);
+    CHECK(swing == 0 && plain == 1 && one == 2);
+    MockHost host;
+    auto brain = Make(b.Done(), &host);
+    auto tick = [&](bool pressed, float value) {
+        if (pressed)
+            brain->PushInput(hitCh, src, Value::Bool(true));
+        brain->PushInput(powerCh, src, Value::Float(value));
+        brain->Tick();
+        return host.Take();
+    };
+    CHECK(tick(false, 1) == "");
+    // Tick 2: the trigger rises. The windowed events open; the plain one
+    // fires. Each carries the payload as of its own tick.
+    CHECK(tick(true, 2) == "event 0 open float(2); event 1 float(2); event 2 open");
+    // Tick 3: the 1-tick window closes. The 4-tick one is open.
+    CHECK(tick(false, 3) == "event 2 close");
+    // Tick 4: a second rising edge inside the open window is dropped for
+    // the windowed event, not deferred; the others take it.
+    CHECK(tick(true, 4) == "event 1 float(4); event 2 open");
+    CHECK(tick(false, 5) == "event 2 close");
+    // Tick 6 = 2 + 4: the close, with the payload of tick 6.
+    CHECK(tick(false, 6) == "event 0 close float(6)");
+    CHECK(tick(false, 7) == "");
+    // An edge on the very tick a window closes opens the next one, after
+    // the close: open on 8, close and open on 12.
+    CHECK(tick(true, 8) == "event 0 open float(8); event 1 float(8); event 2 open");
+    CHECK(tick(false, 9) == "event 2 close");
+    CHECK(tick(false, 10) == "");
+    CHECK(tick(false, 11) == "");
+    CHECK(tick(true, 12) == "event 0 close float(12); event 0 open float(12); "
+                            "event 1 float(12); event 2 open");
+    // The open window is part of the state: a restored instance closes it
+    // on the same tick.
+    const std::vector<uint8_t> open = Snap(*brain);
+    CHECK(tick(false, 13) == "event 2 close");
+    CHECK(tick(false, 14) == "");
+    CHECK(tick(false, 15) == "");
+    CHECK(tick(false, 16) == "event 0 close float(16)");
+    CHECK(brain->Restore(open.data(), open.size()));
+    CHECK(tick(false, 13) == "event 2 close");
+    CHECK(tick(false, 14) == "");
+    CHECK(tick(false, 15) == "");
+    CHECK(tick(false, 16) == "event 0 close float(16)");
+    CHECK(tick(false, 17) == "");
+
+    // An event that goes inactive while its window is open still closes
+    // on its tick. The event is held by state B of the chain.
+    Chain c;
+    const uint32_t payload = c.b.Slot(Value::Float(5));
+    const uint32_t window = c.b.Event(CB(true), EventEdge::Rising, 3, {payload});
+    c.b.OnUpdate(c.states[1], window);
+    MockHost chainHost;
+    auto chain = Make(c.b.Done(), &chainHost);
+    auto step = [&](bool advance) {
+        if (advance)
+            chain->PushInput(c.go, c.src, Value::Event(true));
+        chain->Tick();
+        return chainHost.Take();
+    };
+    const std::string name = "event " + std::to_string(window);
+    CHECK(step(false) == "");
+    CHECK(step(true) == name + " open float(5)"); // B on tick 2
+    CHECK(step(true) == "");                     // C on tick 3: inactive now
+    CHECK(step(false) == "");
+    CHECK(step(false) == name + " close float(5)"); // tick 5 = 2 + 3
+    CHECK(step(false) == "");
+    // A window that outlives a null host changes nothing but the calls.
+    auto quiet = Make(c.b.Done(), nullptr);
+    for (int t = 0; t < 8; ++t)
+        quiet->Tick();
+}
+
+/// The controls a drag is holding, by index.
+void
+TestHeldRigInputs()
+{
+    Builder b;
+    const uint32_t held = b.Slot(Value::Bool(false));
+    b.Binding(CF(1), 4, kHostKindDouble);
+    b.Binding(CF(2), 9, kHostKindDouble);
+    b.p.manipHeldSlot = held;
+    b.p.manipReleaseBlendTicks = 2;
+    auto brain = Make(b.Done(), nullptr);
+    uint32_t inputs[4] = {99, 99, 99, 99};
+    CHECK(brain->GetHeldRigInputs(inputs, 4) == 0 && inputs[0] == 99);
+    CHECK(brain->GetHeldRigInputs(nullptr, 0) == 0);
+
+    // Queued drags count from the tick that samples them, like the flag.
+    CHECK(brain->PushDrag(9, Value::Float(5), true));
+    CHECK(brain->PushDrag(2, Value::Float(6), true)); // no output's input
+    CHECK(brain->PushDrag(30, Value::Float3(1, 2, 3), true));
+    CHECK(brain->GetHeldRigInputs(inputs, 4) == 0);
+    brain->Tick();
+    CHECK(brain->GetSlot(held) == Value::Bool(true));
+    CHECK(brain->GetHeldRigInputs(inputs, 4) == 3);
+    CHECK(inputs[0] == 2 && inputs[1] == 9 && inputs[2] == 30 && inputs[3] == 99);
+    // A short buffer gets the first entries; the count is still the total.
+    uint32_t two[2] = {99, 99};
+    CHECK(brain->GetHeldRigInputs(two, 2) == 3 && two[0] == 2 && two[1] == 9);
+    CHECK(brain->GetHeldRigInputs(nullptr, 0) == 3);
+    CHECK(brain->GetHeldRigInputs(nullptr, 5) == 3);
+
+    // A released input is no longer held, though its blend still runs.
+    CHECK(brain->PushDrag(9, Value(), false));
+    brain->Tick();
+    CHECK(brain->GetHeldRigInputs(inputs, 4) == 2 && inputs[0] == 2 && inputs[1] == 30);
+    CHECK(brain->PushDrag(2, Value(), false));
+    CHECK(brain->PushDrag(30, Value(), false));
+    brain->Tick();
+    CHECK(brain->GetHeldRigInputs(inputs, 4) == 0);
+    CHECK(brain->GetSlot(held) == Value::Bool(false));
+}
+
 } // namespace
 
 int
@@ -621,6 +1002,11 @@ main()
     TestDrags();
     TestLocomotion();
     TestEvents();
+    TestEventWindows();
+    TestLayerFadeAnyRange();
+    TestLayerFadeWithCrossFade();
+    TestNaNBitsAreCanonical();
+    TestHeldRigInputs();
     TestConversions();
     TestProceduralRoot();
     TestCreateRefusesRigWrites();

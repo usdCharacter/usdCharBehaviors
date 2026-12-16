@@ -23,6 +23,7 @@
 #include "rigExecBuiltins/builtins.h"
 #include "rigExecRuntime/runtime.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -523,6 +524,7 @@ RunLoopThroughC(const std::vector<uint8_t> &rigBytes,
     Engine engine{&rigHost, &log};
     brain_host host;
     std::memset(&host, 0, sizeof(host));
+    host.struct_size = sizeof(host);
     host.ctx = &engine;
     host.set_rig_input = [](void *ctx, uint32_t input, uint8_t hostKind,
                             const void *value) -> int {
@@ -535,9 +537,9 @@ RunLoopThroughC(const std::vector<uint8_t> &rigBytes,
     host.commit_rig_inputs = [](void *ctx) {
         static_cast<Engine *>(ctx)->rig->CommitRigInputs();
     };
-    host.emit_event = [](void *ctx, uint32_t event, const brain_value *payload,
-                         size_t payloadCount) {
-        cHost::EmitEvent(static_cast<Engine *>(ctx)->log, event, payload,
+    host.emit_event = [](void *ctx, uint32_t event, uint8_t phase,
+                         const brain_value *payload, size_t payloadCount) {
+        cHost::EmitEvent(static_cast<Engine *>(ctx)->log, event, phase, payload,
                          payloadCount);
     };
     brain_instance *brain =
@@ -668,6 +670,167 @@ TestHostKinds(const std::vector<uint8_t> &rigBytes)
         CHECK(brain->GetLastRigWrite(input, nullptr));
 }
 
+/// A rollback against the real rig. The brain here writes ty only while
+/// Rolling, so in a run that stays Idle the rig keeps its authored ty.
+/// One run stays Idle throughout. The other mispredicts: for a few ticks
+/// it is pushed far away, the rig moves, the taps report it, the machine
+/// goes Rolling and ty is set; a drag grabs a third input too. Then it
+/// restores the snapshot of the tick before the misprediction and
+/// replays the real inputs. From the first replayed tick on, the joint
+/// poses the reader computes must be the straight run's, bit for bit:
+/// the inputs the abandoned ticks set are handed back to the rig.
+void
+TestRollbackAgainstTheRig(const std::vector<uint8_t> &rigBytes)
+{
+    const uint64_t kFrom = 8, kWrong = 6, kLast = 24;
+    struct Loop {
+        std::unique_ptr<rigExec::RigExecRuntimeReader> reader;
+        RigBrain r;
+        std::unique_ptr<RigHost> host;
+        std::unique_ptr<Brain> brain;
+        std::unique_ptr<TapReader> taps;
+        uint32_t spare = kNone; // a double host input the brain never writes
+
+        bool
+        Open(const std::vector<uint8_t> &bytes)
+        {
+            reader = OpenReader(bytes);
+            if (!reader || !AuthorRigBrain(*reader, true, &r))
+                return false;
+            // MoveTy (output 1) belongs to Rolling.
+            r.desc.states[r.rolling].onUpdate.push_back(1);
+            for (size_t i = 0; i < reader->GetHostInputCount(); ++i)
+                if (uint32_t(i) != r.tx && uint32_t(i) != r.ty &&
+                    uint8_t(reader->GetHostInputInfo(i).kind) == kHostKindDouble) {
+                    spare = uint32_t(i);
+                    break;
+                }
+            const std::shared_ptr<const Program> program = BuildProgram(r.desc);
+            if (!program)
+                return false;
+            std::string error;
+            host = std::make_unique<RigHost>(reader.get());
+            brain = Brain::Create(program, host.get(), program->seed, &error);
+            taps = TapReader::Create(*program, *reader, &error);
+            if (!brain || !taps)
+                std::printf("create: %s\n", error.c_str());
+            return brain && taps && Evaluate();
+        }
+
+        /// The rig evaluates and its op outputs become tap feeds.
+        bool
+        Evaluate()
+        {
+            std::string error;
+            if (!reader->Execute(&error)) {
+                std::printf("Execute: %s\n", error.c_str());
+                return false;
+            }
+            std::vector<std::pair<uint32_t, Value>> fed;
+            taps->Read(&fed);
+            for (const auto &entry : fed)
+                brain->FeedTap(entry.first, entry.second);
+            return true;
+        }
+
+        /// One step. The real input is a small nudge that never leaves
+        /// the Idle radius; the mispredicted one runs far away and drags.
+        void
+        Step(uint64_t tick, bool mispredicted)
+        {
+            const Value move = mispredicted
+                                   ? Value::Float2(3 + float(tick), 2)
+                                   : Value::Float2(0.03125f * float(tick % 4), 0);
+            CHECK(brain->PushInput(r.chMove, r.player, move));
+            if (mispredicted && spare != kNone)
+                CHECK(brain->PushDrag(spare, Value::Float(0.5f), true));
+            brain->Tick();
+            CHECK(host->GetFailureCount() == 0);
+            CHECK(Evaluate());
+        }
+
+        std::vector<uint8_t>
+        Snapshot() const
+        {
+            std::vector<uint8_t> bytes(brain->Snapshot(nullptr, 0));
+            brain->Snapshot(bytes.data(), bytes.size());
+            return bytes;
+        }
+    };
+
+    Loop truth, roll;
+    CHECK(truth.Open(rigBytes) && roll.Open(rigBytes));
+    if (!truth.brain || !roll.brain)
+        return;
+    CHECK(truth.spare != kNone);
+
+    std::vector<std::vector<uint8_t>> joints(kLast + 1), snapshots(kLast + 1);
+    for (uint64_t tick = 1; tick <= kLast; ++tick) {
+        truth.Step(tick, false);
+        CHECK(truth.brain->GetActiveState(truth.r.machine) == truth.r.idle);
+        CHECK(!truth.brain->GetLastRigWrite(truth.r.ty, nullptr));
+        joints[tick] = JointBytes(*truth.reader);
+        snapshots[tick] = truth.Snapshot();
+    }
+
+    for (uint64_t tick = 1; tick <= kFrom; ++tick)
+        roll.Step(tick, false);
+    const std::vector<uint8_t> snapshot = roll.Snapshot();
+    CHECK(snapshot == snapshots[kFrom]);
+    CHECK(JointBytes(*roll.reader) == joints[kFrom]);
+    for (uint64_t tick = kFrom + 1; tick <= kFrom + kWrong; ++tick)
+        roll.Step(tick, true);
+    // The mispredicted future really went somewhere else.
+    CHECK(roll.brain->GetActiveState(roll.r.machine) == roll.r.rolling);
+    CHECK(roll.brain->GetLastRigWrite(roll.r.ty, nullptr));
+    CHECK(roll.brain->GetLastRigWrite(roll.spare, nullptr));
+    const std::vector<uint8_t> abandoned = JointBytes(*roll.reader);
+    CHECK(abandoned != joints[kFrom] && abandoned != joints[kFrom + kWrong]);
+
+    const size_t commits = roll.host->GetCommitCount();
+    CHECK(roll.brain->Restore(snapshot.data(), snapshot.size()));
+    // Restore writes nothing to the rig; it queues ty and the dragged
+    // input, which the straight run never set. tx is set in both states
+    // and is simply rewritten.
+    CHECK(roll.host->GetCommitCount() == commits);
+    std::vector<uint32_t> expected{roll.r.ty, roll.spare};
+    std::sort(expected.begin(), expected.end());
+    CHECK(roll.brain->GetPendingRigResets() == expected);
+
+    for (uint64_t tick = kFrom + 1; tick <= kLast; ++tick) {
+        roll.Step(tick, false);
+        CHECK_MSG(JointBytes(*roll.reader) == joints[tick],
+                  "tick %llu: the joint poses after the rollback are not the "
+                  "straight run's", (unsigned long long)tick);
+        CHECK_MSG(roll.Snapshot() == snapshots[tick],
+                  "tick %llu: the brain's state after the rollback differs",
+                  (unsigned long long)tick);
+    }
+    CHECK(roll.brain->GetPendingRigResets().empty());
+    CHECK(roll.host->GetFailureCount() == 0);
+    CHECK(roll.brain->GetActiveState(roll.r.machine) == roll.r.idle);
+
+    // A host that evaluates the rig before its next tick hands the
+    // queued inputs back itself, and gets the snapshot tick's poses.
+    for (uint64_t tick = kLast + 1; tick <= kLast + kWrong; ++tick)
+        roll.Step(tick, true);
+    const std::vector<uint8_t> atLast = snapshots[kLast];
+    CHECK(roll.brain->Restore(atLast.data(), atLast.size()));
+    const std::vector<uint32_t> queued = roll.brain->GetPendingRigResets();
+    CHECK(queued == expected);
+    for (uint32_t input : queued)
+        CHECK(roll.host->ResetRigInput(input));
+    // tx is held by both states; the host re-sends what the brain holds.
+    Value tx;
+    CHECK(roll.brain->GetLastRigWrite(roll.r.tx, &tx));
+    const double txValue = double(tx.f[0]);
+    CHECK(roll.host->SetRigInput(roll.r.tx, kHostKindDouble, &txValue));
+    roll.host->CommitRigInputs();
+    std::string error;
+    CHECK(roll.reader->Execute(&error));
+    CHECK(JointBytes(*roll.reader) == joints[kLast]);
+}
+
 void
 TestRigLoop(const std::vector<uint8_t> &baked)
 {
@@ -718,6 +881,7 @@ TestRigLoop(const std::vector<uint8_t> &baked)
     }
 
     TestHostKinds(published);
+    TestRollbackAgainstTheRig(published);
 
     // A brain compiled against another rig table is refused. The file as
     // baked publishes no op outputs, so its table differs.

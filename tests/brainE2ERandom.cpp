@@ -8,7 +8,10 @@
 //   - 40 ticks of random inputs, taps and drags give the same host calls
 //     and the same snapshot bytes through the C++ runtime and the C API;
 //   - a snapshot restores to itself, and a rollback to tick 20 replays
-//     ticks 21..40 bit for bit.
+//     ticks 21..40 bit for bit: the same snapshots, the same host calls
+//     (plus the resets that undo the abandoned ticks' rig writes on the
+//     first tick), and after every tick the same rig inputs set to the
+//     same bytes as the straight run left.
 // Run under the sanitizers this is also the memory-safety check of the
 // compiler, the file format and the tick on programs nobody hand-wrote.
 #include "cRunner.h"
@@ -581,6 +584,7 @@ CheckBrain(uint64_t seed, const Program &compiled)
     Random inputAtRollback(0);
     std::vector<std::vector<uint8_t>> snapshots(kTicks + 1);
     std::vector<uint64_t> queriesAtRollback;
+    std::vector<std::string> rigStates(kTicks + 1);
     size_t linesAtRollback = 0;
     for (uint64_t tick = 1; tick <= kTicks; ++tick) {
         if (!Feed(&input, *loaded, cpp.get(), c.get()))
@@ -595,6 +599,10 @@ CheckBrain(uint64_t seed, const Program &compiled)
         if (cpp->LastTickLines() != c->LastTickLines())
             return fail("host calls differ between the C API and the C++ "
                         "runtime on tick", std::to_string(tick));
+        rigStates[tick] = c->log.RigState();
+        if (cpp->log.RigState() != rigStates[tick])
+            return fail("the rig's inputs differ between the C API and the "
+                        "C++ runtime on tick", std::to_string(tick));
         // A snapshot restores to itself.
         if (!cpp->Restore(snapshots[tick]) || cpp->Snapshot() != snapshots[tick])
             return fail("a snapshot does not restore to itself on tick",
@@ -614,6 +622,16 @@ CheckBrain(uint64_t seed, const Program &compiled)
         return fail("the rollback snapshot is refused", "");
     c->log.sensorQueries = queriesAtRollback;
     cpp->log.sensorQueries = queriesAtRollback;
+    // The rig is not rolled back: it holds what tick kTicks left, and the
+    // restore queued the inputs the abandoned ticks set and tick
+    // kRollbackTick had not.
+    std::vector<uint32_t> pending(
+        brain_pending_rig_resets(c->GetBrain(), nullptr, 0));
+    if (brain_pending_rig_resets(c->GetBrain(), pending.data(),
+                                 uint32_t(pending.size())) != pending.size() ||
+        pending != cpp->GetBrain().GetPendingRigResets())
+        return fail("the pending rig resets differ between the C API and the "
+                    "C++ runtime", "");
     c->log.lines.clear();
     Random replay = inputAtRollback;
     for (uint64_t tick = kRollbackTick + 1; tick <= kTicks; ++tick) {
@@ -622,9 +640,42 @@ CheckBrain(uint64_t seed, const Program &compiled)
         c->Tick();
         if (c->Snapshot() != snapshots[tick] || cpp->Snapshot() != snapshots[tick])
             return fail("the rollback diverges on tick", std::to_string(tick));
+        if (c->log.RigState() != rigStates[tick] ||
+            cpp->log.RigState() != rigStates[tick])
+            return fail("the rig's inputs after the rollback differ from the "
+                        "straight run's on tick", std::to_string(tick));
     }
-    if (c->log.lines != tail)
+    // The calls are the straight run's, except that the first tick also
+    // resets each queued input, which may add a commit.
+    const std::string second = "tick " + std::to_string(kRollbackTick + 2);
+    auto firstTick = [&](std::vector<std::string> lines) {
+        const auto end = std::find(lines.begin(), lines.end(), second);
+        std::vector<std::string> kept;
+        for (auto it = lines.begin(); it != end; ++it) {
+            bool undo = *it == "commit";
+            for (uint32_t input : pending)
+                undo |= *it == "reset " + std::to_string(input);
+            if (!undo)
+                kept.push_back(*it);
+        }
+        kept.insert(kept.end(), end, lines.end());
+        return kept;
+    };
+    if (firstTick(c->log.lines) != firstTick(tail))
         return fail("host calls differ after the rollback", "");
+    // Each queued input is reset on that tick, unless the tick sets it.
+    const auto firstEnd = std::find(c->log.lines.begin(), c->log.lines.end(), second);
+    for (uint32_t input : pending) {
+        const std::string reset = "reset " + std::to_string(input);
+        const std::string set = "set " + std::to_string(input) + " ";
+        size_t touched = 0;
+        for (auto it = c->log.lines.begin(); it != firstEnd; ++it)
+            touched += *it == reset || it->compare(0, set.size(), set) == 0;
+        if (touched != 1)
+            return fail("a queued rig input was not reset or set exactly once "
+                        "on the first tick after the rollback: input",
+                        std::to_string(input));
+    }
     return true;
 }
 

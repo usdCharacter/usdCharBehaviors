@@ -5,6 +5,7 @@
 #include "brain_c.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,7 @@ typedef struct host_log {
     double crouch;        /* last value set on rig input 0 (double) */
     double foot_goal[3];  /* last value set on rig input 1 (vec3d) */
     uint32_t last_event;
+    uint8_t last_phase;
     size_t last_payload_count;
     brain_value last_payload[4];
     float last_velocity[3];
@@ -82,13 +84,14 @@ query_sensor(void *ctx, uint32_t sensor, brain_value *result, float *confidence)
 }
 
 static void
-emit_event(void *ctx, uint32_t event, const brain_value *payload,
+emit_event(void *ctx, uint32_t event, uint8_t phase, const brain_value *payload,
            size_t payload_count)
 {
     host_log *log = (host_log *)ctx;
     size_t k;
     ++log->events;
     log->last_event = event;
+    log->last_phase = phase;
     log->last_payload_count = payload_count;
     for (k = 0; k < payload_count && k < 4; ++k)
         log->last_payload[k] = payload[k];
@@ -337,6 +340,7 @@ main(int argc, char **argv)
     /* An instance with every callback. */
     memset(&log, 0, sizeof(log));
     memset(&host, 0, sizeof(host));
+    host.struct_size = sizeof(host);
     host.ctx = &log;
     host.set_rig_input = set_rig_input;
     host.reset_rig_input = reset_rig_input;
@@ -377,8 +381,10 @@ main(int argc, char **argv)
             events_at_10 = log.events;
         }
         if (tick == 16) {
-            /* The Landed event, with the contact position and speed. */
+            /* The Landed event, with the contact position and speed. It
+             * has no window, so it fires. */
             CHECK(log.events == 1 && log.last_event == 3);
+            CHECK(log.last_phase == BRAIN_PHASE_FIRE);
             CHECK(log.last_payload_count == 2);
             CHECK(log.last_payload[0].type == BRAIN_FLOAT3 &&
                   log.last_payload[0].f[2] == 2.0f);
@@ -387,18 +393,23 @@ main(int argc, char **argv)
             CHECK(log.sets == 0);
         }
         if (tick == 17) {
-            /* Land's outputs: the crouch layer starts its fade and the
-             * foot goal takes the contact position. */
+            /* Land's outputs: the crouch layer starts its fade, one fifth
+             * of its 0.6, and the foot goal takes the contact position. */
+            const float fifth = 0.6f * (1.0f / 5.0f);
             CHECK(log.sets == 2 && log.commits == 1);
-            CHECK(log.crouch == (double)0.2f);
+            CHECK(log.crouch == (double)fifth);
             CHECK(log.foot_goal[0] == 0.25 && log.foot_goal[1] == 0.0 &&
                   log.foot_goal[2] == 17 * 0.125);
         }
+        /* The foot goal is reset when Land's weight reaches 0; the
+         * layer fades for four more ticks and is reset on the fifth. */
         if (tick == 32)
+            CHECK(log.resets == 1 && log.sets == 31);
+        if (tick == 36)
             CHECK(log.resets == 2);
     }
-    CHECK(log.commits == 16 && log.commits_without_write == 0);
-    CHECK(log.sets == 30 && log.resets == 2);
+    CHECK(log.commits == 20 && log.commits_without_write == 0);
+    CHECK(log.sets == 34 && log.resets == 2);
     CHECK(log.queries == 0);
     CHECK(log.last_dt == (float)(1.0 / 60.0));
     /* The capsule reached full speed along x. */
@@ -452,23 +463,61 @@ main(int argc, char **argv)
         CHECK(brain_push_input(brain, 0, &v));
     }
 
-    /* A drag on the foot goal: the dragged value reaches the rig. */
-    v = make_value(BRAIN_FLOAT3, 0, 7.0f, 8.0f, 9.0f);
-    CHECK(brain_push_drag(brain, 1, &v, 1));
-    step(brain, program, 41);
-    CHECK(log.last_set_input == 1 && log.last_set_kind == 6);
-    CHECK(log.foot_goal[0] == 7.0 && log.foot_goal[1] == 8.0 &&
-          log.foot_goal[2] == 9.0);
-    CHECK(brain_push_drag(brain, 1, NULL, 0));
-    step(brain, program, 42);
+    /* A source can be switched off and on again; pushes from it are
+     * refused while it is off. */
+    {
+        const uint32_t ai = brain_program_find_source(program, "Ai");
+        const uint32_t speed = brain_program_find_channel(program, "VerticalSpeed");
+        v = make_value(BRAIN_FLOAT, 0, 1.0f, 0.0f, 0.0f);
+        CHECK(brain_get_source_enabled(brain, ai) == 1);
+        CHECK(brain_get_source_enabled(brain, 99) == 0);
+        CHECK(!brain_set_source_enabled(brain, 99, 1));
+        CHECK(brain_set_source_enabled(brain, ai, 0));
+        CHECK(brain_get_source_enabled(brain, ai) == 0);
+        CHECK(!brain_push_input_from(brain, speed, ai, &v));
+        CHECK(brain_set_source_enabled(brain, ai, 1));
+        CHECK(brain_get_source_enabled(brain, ai) == 1);
+    }
 
-    /* Rollback: restore tick 10 and run to the same tick again. */
+    /* A drag on the foot goal: the dragged value reaches the rig, and the
+     * input is listed as held from the tick that sampled the drag. */
+    {
+        uint32_t held[2] = {77, 77};
+        CHECK(brain_held_rig_inputs(brain, held, 2) == 0);
+        v = make_value(BRAIN_FLOAT3, 0, 7.0f, 8.0f, 9.0f);
+        CHECK(brain_push_drag(brain, 1, &v, 1));
+        step(brain, program, 41);
+        CHECK(log.last_set_input == 1 && log.last_set_kind == 6);
+        CHECK(log.foot_goal[0] == 7.0 && log.foot_goal[1] == 8.0 &&
+              log.foot_goal[2] == 9.0);
+        CHECK(brain_held_rig_inputs(brain, held, 2) == 1 && held[0] == 1 &&
+              held[1] == 77);
+        CHECK(brain_held_rig_inputs(brain, NULL, 0) == 1);
+        CHECK(brain_push_drag(brain, 1, NULL, 0));
+        step(brain, program, 42);
+        CHECK(brain_held_rig_inputs(brain, held, 2) == 0);
+    }
+
+    /* Rollback: restore tick 10 and run to the same tick again. At tick
+     * 42 the rig holds the released drag on input 1; at tick 10 the
+     * brain had set nothing, so the restore queues input 1 and the next
+     * tick hands it back to the rig. */
     later = take_snapshot(brain, &later_size);
     CHECK(brain_restore(brain, snapshot, snapshot_size));
     CHECK(brain_tick_count(brain) == 10);
     CHECK(brain_get_active_state(brain, 0) == state_at_10);
     log.events = events_at_10;
-    for (tick = 11; tick <= 40; ++tick)
+    {
+        uint32_t pending[2] = {77, 77};
+        const unsigned resets_before = log.resets;
+        CHECK(brain_pending_rig_resets(brain, pending, 2) == 1 &&
+              pending[0] == 1 && pending[1] == 77);
+        CHECK(brain_pending_rig_resets(brain, NULL, 0) == 1);
+        step(brain, program, 11);
+        CHECK(log.resets == resets_before + 1);
+        CHECK(brain_pending_rig_resets(brain, pending, 2) == 0);
+    }
+    for (tick = 12; tick <= 40; ++tick)
         step(brain, program, tick);
     CHECK(log.events == 1);
     v = make_value(BRAIN_FLOAT3, 0, 7.0f, 8.0f, 9.0f);
@@ -526,6 +575,29 @@ main(int argc, char **argv)
         brain_destroy(orphan);
     }
     brain_program_free(spare);
+
+    /* Nothing threw: the instance never failed. */
+    CHECK(brain_is_failed(brain) == 0);
+    CHECK(brain_last_error(brain) != NULL && brain_last_error(brain)[0] == 0);
+    CHECK(brain_is_failed(NULL) == 0 && brain_last_error(NULL) == NULL);
+    CHECK(brain_held_rig_inputs(NULL, NULL, 0) == 0);
+    CHECK(brain_pending_rig_resets(NULL, NULL, 0) == 0);
+    CHECK(brain_get_source_enabled(NULL, 0) == 0);
+    CHECK(!brain_set_source_enabled(NULL, 0, 1));
+
+    /* A host that did not say how large its struct is is refused. */
+    {
+        brain_host unsized = host;
+        unsized.struct_size = 0;
+        error = NULL;
+        CHECK(brain_create(program, &unsized, 0, &error) == NULL);
+        CHECK(error != NULL && strstr(error, "struct_size") != NULL);
+        brain_free_string(error);
+        error = NULL;
+    }
+    /* The layout a binding in another language relies on. */
+    CHECK(sizeof(brain_value) == 24 && offsetof(brain_value, type) == 0 &&
+          offsetof(brain_value, i) == 4 && offsetof(brain_value, f) == 8);
 
     brain_tick(NULL);
     brain_destroy(NULL);

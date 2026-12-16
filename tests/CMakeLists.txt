@@ -17,14 +17,6 @@ function(brain_e2e_uses_brain_c)
     endif()
 endfunction()
 
-if (MSVC)
-    set(_brain_e2e_O0 /Od)
-    set(_brain_e2e_O2 /O2)
-else()
-    set(_brain_e2e_O0 -O0)
-    set(_brain_e2e_O2 -O2)
-endif()
-
 # a. The pipeline, and the C API against the C++ runtime.
 brain_e2e_executable(brainE2EPipelineTest brainE2EPipeline.cpp)
 target_link_libraries(brainE2EPipelineTest PRIVATE
@@ -32,22 +24,22 @@ target_link_libraries(brainE2EPipelineTest PRIVATE
 add_test(NAME brainE2EPipeline COMMAND brainE2EPipelineTest)
 brain_e2e_uses_brain_c(brainE2EPipeline)
 
-# b. Golden determinism: one source, one pair of pinned digests, built at
-# two optimisation levels against the libraries as built...
-foreach(_level O0 O2)
-    brain_e2e_executable(brainE2EGolden${_level}Test brainE2EGolden.cpp)
-    target_compile_options(brainE2EGolden${_level}Test PRIVATE
-        ${_brain_e2e_${_level}})
-    target_link_libraries(brainE2EGolden${_level}Test PRIVATE
-        brainCompile brainRuntime brainBinary brainOps)
-    add_test(NAME brainE2EGolden${_level} COMMAND brainE2EGolden${_level}Test)
-endforeach()
+# b. Golden determinism: one source and one pair of pinned digests, which
+# every variant below must reproduce.
+#
+# brainE2EGolden runs against the libraries as this build made them (the
+# build type's flags).
+brain_e2e_executable(brainE2EGoldenTest brainE2EGolden.cpp)
+target_link_libraries(brainE2EGoldenTest PRIVATE
+    brainCompile brainRuntime brainBinary brainOps)
+add_test(NAME brainE2EGolden COMMAND brainE2EGoldenTest)
 
-# ...and with the runtime's and the op registry's own sources compiled
-# into the test at -O0, so library code is compared at two levels too
-# (the libraries themselves take the build type's flags).
+# The other variants compile every source of brainBinary, brainOps,
+# brainCompile and brainRuntime into the test executable itself, at an
+# optimisation level of their own, and link no brain library: the whole
+# band is then compared across levels, not only the test's own code.
 set(_brain_e2e_library_sources)
-foreach(_library brainRuntime brainOps)
+foreach(_library brainBinary brainOps brainCompile brainRuntime)
     get_target_property(_sources ${_library} SOURCES)
     get_target_property(_source_dir ${_library} SOURCE_DIR)
     foreach(_source IN LISTS _sources)
@@ -56,14 +48,52 @@ foreach(_library brainRuntime brainOps)
         list(APPEND _brain_e2e_library_sources "${_absolute}")
     endforeach()
 endforeach()
-brain_e2e_executable(brainE2EGoldenSourcesO0Test
-    brainE2EGolden.cpp ${_brain_e2e_library_sources})
-target_compile_options(brainE2EGoldenSourcesO0Test PRIVATE ${_brain_e2e_O0})
-# brainCompile brings libbrainOps along; the linker takes the op registry
-# from this target's own objects, which come first.
-target_link_libraries(brainE2EGoldenSourcesO0Test PRIVATE
-    brainCompile brainBinary)
-add_test(NAME brainE2EGoldenSourcesO0 COMMAND brainE2EGoldenSourcesO0Test)
+
+# brain_e2e_golden_variant(<name> <compile options...>)
+function(brain_e2e_golden_variant name)
+    brain_e2e_executable(brainE2EGolden${name}Test
+        brainE2EGolden.cpp ${_brain_e2e_library_sources})
+    target_compile_options(brainE2EGolden${name}Test PRIVATE ${ARGN})
+    target_link_libraries(brainE2EGolden${name}Test PRIVATE Threads::Threads)
+    add_test(NAME brainE2EGolden${name} COMMAND brainE2EGolden${name}Test)
+endfunction()
+
+if (MSVC)
+    # /O2 cannot be combined with the /RTC1 of a Debug configuration, so
+    # there the optimised variant is built as the configuration says.
+    brain_e2e_golden_variant(SourcesO0 /Od)
+    brain_e2e_golden_variant(SourcesO2 $<$<NOT:$<CONFIG:Debug>>:/O2>)
+else()
+    brain_e2e_golden_variant(SourcesO0 -O0)
+    brain_e2e_golden_variant(SourcesO2 -O2)
+    brain_e2e_golden_variant(SourcesO3 -O3)
+
+    # With FMA instructions available to the compiler, a*b+c would be
+    # contracted into one rounding unless -ffp-contract=off holds: this
+    # variant proves the guard of cmake/brainFlags.cmake. x86-64 only. Its
+    # main() is a separate file built without -mfma, which skips the test
+    # (exit 77) on a CPU that has no FMA.
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-mfma USDBRAIN_COMPILER_HAS_MFMA)
+    if (USDBRAIN_COMPILER_HAS_MFMA AND
+        CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        add_library(brainE2EGoldenFmaObjects OBJECT
+            brainE2EGolden.cpp ${_brain_e2e_library_sources})
+        brain_apply_flags(brainE2EGoldenFmaObjects)
+        target_include_directories(brainE2EGoldenFmaObjects PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}")
+        target_compile_options(brainE2EGoldenFmaObjects PRIVATE
+            -O2 -ffp-contract=off -mfma)
+        target_compile_definitions(brainE2EGoldenFmaObjects PRIVATE
+            BRAIN_E2E_GOLDEN_MAIN=BrainE2EGoldenMain)
+        target_link_libraries(brainE2EGoldenFmaObjects PRIVATE Threads::Threads)
+        brain_e2e_executable(brainE2EGoldenFmaTest brainE2EGoldenFmaMain.cpp
+            $<TARGET_OBJECTS:brainE2EGoldenFmaObjects>)
+        target_link_libraries(brainE2EGoldenFmaTest PRIVATE Threads::Threads)
+        add_test(NAME brainE2EGoldenFma COMMAND brainE2EGoldenFmaTest)
+        set_tests_properties(brainE2EGoldenFma PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+endif()
 
 # Cross-library checks: what the compiler emits against what the runtime
 # and the C API do with it.
@@ -72,6 +102,23 @@ target_link_libraries(brainE2ECrossCheckTest PRIVATE
     brainCompile brainRuntime brainBinary brainOps brain_c)
 add_test(NAME brainE2ECrossCheck COMMAND brainE2ECrossCheckTest)
 brain_e2e_uses_brain_c(brainE2ECrossCheck)
+
+# The C API's lifetime and failure rules: minds destroyed before their
+# bodies, an exception out of a tick, the size-stamped host struct.
+brain_e2e_executable(brainE2ECApiSafetyTest brainE2ECApiSafety.cpp)
+target_link_libraries(brainE2ECApiSafetyTest PRIVATE
+    brainRuntime brainBinary brainOps brain_c)
+add_test(NAME brainE2ECApiSafety COMMAND brainE2ECApiSafetyTest)
+brain_e2e_uses_brain_c(brainE2ECApiSafety)
+
+# Threads whose first action is a compile or a create. Linked against the
+# static C API so the whole program shares one op registry, the one the
+# thread sanitizer watches.
+brain_e2e_executable(brainE2EThreadsTest brainE2EThreads.cpp)
+target_link_libraries(brainE2EThreadsTest PRIVATE
+    brainCompile brainRuntime brainBinary brainOps brain_c_static
+    Threads::Threads)
+add_test(NAME brainE2EThreads COMMAND brainE2EThreadsTest)
 
 # Random brains with fixed seeds: whatever the compiler accepts must
 # load, run and roll back identically through the runtime and the C API.

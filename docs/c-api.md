@@ -20,7 +20,9 @@ target_link_libraries(myPlugin PRIVATE usdBrain::brain_c)          # shared
 The shared library exports only the `brain_*` functions and depends on the
 C++ runtime and nothing else: no OpenUSD, no TBB, no rigExec. The static
 variant defines `BRAIN_C_STATIC` for its consumers and must be linked by a
-C++ linker.
+C++ linker. A project that links the static library without CMake defines
+`BRAIN_C_STATIC` itself before including `brain_c.h`; on Windows the
+header would otherwise declare every function `dllimport`.
 
 Check at start-up that the library is the one the plugin was compiled for:
 
@@ -36,13 +38,35 @@ if (brain_api_version() != BRAIN_C_API_VERSION) { /* refuse to load */ }
   `brain_destroy`, and the instance stays fully usable. Only the strings a
   `brain_program_*` lookup returned die with the handle they came from.
 - **Threads.** One `brain_instance` is used from one thread at a time.
-  Separate instances are independent. A `brain_program` may be read from
-  several threads.
+  Separate instances share nothing mutable: they may be created, ticked
+  and destroyed on different threads at the same time, from one shared
+  `brain_program`, and the first `brain_create` of a process is as safe
+  as any other (the op registry it binds against locks itself). A
+  `brain_program` is immutable once loaded; any number of threads may read
+  it and create from it, and `brain_load` and `brain_program_free` of
+  *different* handles may run concurrently. What is not safe: two threads
+  in one instance, freeing a handle another thread is using, and ticking
+  a body on one thread while its upstream mind ticks on another (the body
+  reads the mind inside its own `brain_tick`).
+- **Calling convention.** Every function, and every callback of
+  `brain_host`, is `BRAIN_C_CALL`: cdecl, the C default of every platform
+  `brain_c` builds on. The macro spells `__cdecl` out on 32-bit x86
+  Windows, the one target where a compiler switch (`/Gz`, `/Gr`, `/Gv`)
+  could change the default, and is empty elsewhere. A binding declares
+  the functions and its callbacks cdecl.
 - **Errors.** Functions that take `char **error` set it to a message on
   failure (NULL on success); free it with `brain_free_string`. Passing NULL
   for `error` is allowed. `int` results are 1 for success and 0 for failure.
 - **Robustness.** Every entry point tolerates NULL handles, NULL pointers
-  and out-of-range indices, and no C++ exception leaves the library.
+  and out-of-range indices, and no C++ exception leaves the library. A
+  tick allocates nothing and throws nothing of its own; an exception that
+  escapes a host callback is caught by `brain_tick` and marks the instance
+  failed ([below](#a-tick-that-fails)).
+- **Limits.** A program has upper limits (table sizes, 64 transitions per
+  machine per tick, 64 levels of nested machines;
+  [brainexec-format.md](brainexec-format.md#limits)). `brain_load` refuses
+  a file over any of them, so a small file cannot make `brain_create`
+  allocate without bound or `brain_tick` run without bound.
 - **Failure returns of the lookups.** For a NULL program or an index out of
   range, a count is 0, an index (`brain_program_find_*`,
   `brain_program_tap_rig_output`, `brain_program_tap_slot`,
@@ -64,7 +88,51 @@ if (brain_api_version() != BRAIN_C_API_VERSION) { /* refuse to load */ }
 - **Values.** `brain_value` is a type tag, an `int32_t` (bool, int, event)
   and four floats (float, float2, float3, quatf as x, y, z, w). Values read
   back from the library have every byte written, unused components zero, so
-  they can be compared with `memcmp`.
+  they can be compared with `memcmp`. A NaN the brain computed reads back
+  as the one quiet NaN `0x7fc00000` on every CPU
+  ([tick.md](tick.md#determinism)).
+
+### brain_value in other languages
+
+`brain_value` is 24 bytes with natural alignment 4:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | `type`, a `brain_value_type` |
+| 1 | 3 | padding (the library writes zeros) |
+| 4 | 4 | `i`, `int32_t` |
+| 8 | 16 | `f`, four `float` |
+
+The header checks this at compile time in C11 (`_Static_assert`) and C++
+(`static_assert`); a C99 compiler has no such check, and the C99 driver
+checks it when it runs. In C#, lay the struct out sequentially, which
+gives the same offsets, and declare the functions cdecl:
+
+```csharp
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct BrainValue          // 24 bytes
+{
+    public byte type;                    // offset 0; 3 bytes of padding follow
+    public int i;                        // offset 4
+    public fixed float f[4];             // offset 8
+}
+
+[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+public unsafe delegate void EmitEvent(IntPtr ctx, uint evt, byte phase,
+                                      BrainValue* payload, UIntPtr payloadCount);
+
+[DllImport("brain_c", CallingConvention = CallingConvention.Cdecl)]
+public static extern int brain_push_input(IntPtr brain, uint channel, in BrainValue value);
+```
+
+`size_t` is `UIntPtr`, handles are `IntPtr`, and `brain_host` is a
+sequential struct too: a `uint struct_size` first (set it to
+`Marshal.SizeOf<BrainHost>()`), then `IntPtr ctx`, then one function
+pointer per callback in header order. Keep the delegates alive for as long
+as the instance. A GDExtension or any other C or C++ binding includes
+`brain_c.h` directly, and nothing needs declaring twice; from GDScript,
+values cross through the extension's own wrapper types, and a
+`PackedByteArray` holding a `brain_value` uses the offsets above.
 
 ## The seven pieces
 
@@ -133,11 +201,23 @@ onto the brain's In channels, and reads its Out channels.
   action triggers.
 - Several sources pushing one channel are arbitrated by priority; see
   "Sample inputs" in [tick.md](tick.md#1-sample-inputs).
+- A source can be switched off and on while the brain runs (IntentSource
+  `brain:enabled`): `brain_set_source_enabled(brain, source, enabled)`,
+  read back with `brain_get_source_enabled`. It starts as authored. The
+  next tick samples with the new setting: a disabled source takes no part
+  in arbitration, pushes from it return 0, what it had pushed since the
+  last tick is dropped, and an upstream link on it is not read. The
+  setting is part of a snapshot.
 - `brain_get_out_channel` reads an Out channel after a tick. The value has
   the channel's type (`brain_program_channel_type`): an event channel gives
   a `BRAIN_EVENT` even when the slot behind it is a bool. To chain two
   brains (a mind driving a body), use `brain_set_upstream(body, source,
-  mind, &error)` and tick the mind first on every step.
+  mind, &error)` and tick the mind first on every step. The body holds on
+  to the mind: `brain_destroy(mind)` while a body is still linked only
+  ends the handle, and the mind's state stays alive, frozen at its last
+  tick, until every such body is destroyed or unlinked
+  (`brain_set_upstream(body, source, NULL, NULL)`). Handles may therefore
+  be destroyed in any order, as a garbage-collected wrapper will.
 
 ### 3. Tick driver
 
@@ -158,6 +238,35 @@ Create the instance with `brain_create(program, &host, seed, &error)`. The
 character. Two instances with the same program, seed and inputs produce the
 same results bit for bit.
 
+**`brain_host` carries its own size.** Its first member is `uint32_t
+struct_size`; set it to `sizeof(brain_host)` after zeroing the struct.
+`brain_create` refuses a host whose `struct_size` is 0 or smaller than the
+struct of this API version, with the reason in `*error`. Later versions of
+the header only append callbacks: a library newer than the plugin reads
+the callbacks the plugin's header had and takes the rest as NULL, and a
+library older than the plugin ignores what it does not know.
+
+#### A tick that fails
+
+`brain_tick` cannot report an error through its return type, and it does
+not need to for its own work: a tick allocates nothing and brainRuntime
+throws nothing in one. What can throw is a host callback (a C++ engine's
+bridge). `brain_tick` catches that exception, so it never unwinds through
+C frames, and marks the instance **failed**:
+
+- `brain_is_failed(brain)` returns 1, and `brain_last_error(brain)` gives
+  the reason (the exception's `what()`), a string owned by the instance
+  and valid until the next call on it;
+- `brain_tick` does nothing, `brain_push_input`, `brain_push_input_from`,
+  `brain_push_drag`, `brain_feed_tap` and `brain_set_source_enabled` return
+  0, and `brain_snapshot` returns 0: the step was abandoned half way, so
+  the state is not one a tick boundary produces;
+- reads (`brain_get_slot`, `brain_get_active_state`, ...) still answer;
+- a `brain_restore` that succeeds clears the failure, and the instance
+  runs again from the restored tick. `brain_destroy` always works.
+
+Check `brain_is_failed` after a tick wherever a callback can throw.
+
 ### 4. Pose bridge
 
 Carries the brain's rig writes to the engine's rigExec runtime, and the
@@ -166,9 +275,9 @@ rig's results back.
 Three callbacks write the rig:
 
 ```c
-int  (*set_rig_input)(void *ctx, uint32_t input, uint8_t host_kind, const void *value);
-int  (*reset_rig_input)(void *ctx, uint32_t input);
-void (*commit_rig_inputs)(void *ctx);
+int  (BRAIN_C_CALL *set_rig_input)(void *ctx, uint32_t input, uint8_t host_kind, const void *value);
+int  (BRAIN_C_CALL *reset_rig_input)(void *ctx, uint32_t input);
+void (BRAIN_C_CALL *commit_rig_inputs)(void *ctx);
 ```
 
 `input` is an index into the rig's host inputs. `host_kind` is numbered as
@@ -208,12 +317,15 @@ tap not fed keeps its last value and ages.
 Direct manipulation uses the same inputs: `brain_push_drag(brain, rig_input,
 &value, 1)` while the user holds a control and `brain_push_drag(brain,
 rig_input, NULL, 0)` on release. The brain writes the dragged value in place
-of its own and blends back after the release.
+of its own and blends back after the release. `brain_held_rig_inputs(brain,
+inputs, cap)` lists the rig inputs a drag is holding as of the last tick,
+in ascending order (it returns how many there are and writes at most `cap`
+of them): the controls behind the brain's manip held slot, by index.
 
 ### 5. Root motion bridge
 
 ```c
-void (*move_capsule)(void *ctx, const float velocity[3], float dt);
+void (BRAIN_C_CALL *move_capsule)(void *ctx, const float velocity[3], float dt);
 ```
 
 Called once per tick for each active capsule Locomotion output, before the
@@ -227,25 +339,40 @@ calls this ([limitations](tick.md#known-limitations)).
 ### 6. Event bridge
 
 ```c
-void (*emit_event)(void *ctx, uint32_t event, const brain_value *payload, size_t payload_count);
+void (BRAIN_C_CALL *emit_event)(void *ctx, uint32_t event, uint8_t phase,
+                                const brain_value *payload, size_t payload_count);
 ```
 
-Called when an Event output fires. `event` is the output's index. At bind
+Called when an Event output fires, opens or closes. `phase` is a
+`brain_event_phase`:
+
+| `phase` | When |
+|---|---|
+| `BRAIN_PHASE_FIRE` (0) | an event with no window triggered |
+| `BRAIN_PHASE_OPEN` (1) | an event with a window (`brain:window` > 0) triggered: its window is now open |
+| `BRAIN_PHASE_CLOSE` (2) | that window has run its length; always follows its open, by exactly the window's ticks, also when the event's state has exited in between |
+
+An event cannot open again while its window is open; a hit window is the
+ticks from an open to its close ([tick.md](tick.md#events)).
+
+`event` is the output's index. At bind
 time, walk the outputs once: those for which
 `brain_program_output_kind(program, output)` is `BRAIN_OUTPUT_EVENT` are
 the events, and `brain_program_output_label` gives each one's name for the
 lookup of the engine-side handler. (The other kinds are
 `BRAIN_OUTPUT_RIG_BINDING`, `BRAIN_OUTPUT_LAYER_DRIVE` and
 `BRAIN_OUTPUT_LOCOMOTION`.) `payload` holds the values of the output's payload
-slots, in order, and is valid only during the call (NULL when
-`payload_count` is 0). Events arrive after the rig commit, in output order.
+slots as of the tick of the call (a close carries the values at the
+close), in order, and is valid only during the call (NULL when
+`payload_count` is 0). Events arrive after the rig commit, in output order;
+when one output closes and opens on the same tick, the close comes first.
 Do not call back into the same `brain_instance` from the callback; queue the
 event and act on it after `brain_tick` returns.
 
 ### 7. World query bridge
 
 ```c
-int (*query_sensor)(void *ctx, uint32_t sensor, brain_value *result, float *confidence);
+int (BRAIN_C_CALL *query_sensor)(void *ctx, uint32_t sensor, brain_value *result, float *confidence);
 ```
 
 Called at the end of a tick for each sensor whose period is due. `*result`
@@ -273,8 +400,9 @@ asynchronous query should return the latest completed result.
 
 `move_capsule` (per capsule output), `set_rig_input` / `reset_rig_input`
 (ascending input index), `commit_rig_inputs` (once, if anything was
-written), `emit_event` (output order), `query_sensor` (sensor order). Any
-callback may be NULL; the brain then drops that output.
+written), `emit_event` (output order; a close before an open of the same
+output), `query_sensor` (sensor order). Any callback may be NULL; the brain
+then drops that output.
 
 ## A complete fixed-step loop
 
@@ -356,9 +484,11 @@ move_capsule(void *ctx, const float velocity[3], float dt)
 
 /* Event bridge: queue it; do not call the brain from here. */
 static void
-emit_event(void *ctx, uint32_t event, const brain_value *payload, size_t payload_count)
+emit_event(void *ctx, uint32_t event, uint8_t phase, const brain_value *payload,
+           size_t payload_count)
 {
     (void)event;
+    (void)phase; /* BRAIN_PHASE_FIRE, or the OPEN and CLOSE of a window */
     (void)payload;
     (void)payload_count;
     ((character *)ctx)->events++;
@@ -494,6 +624,7 @@ main(int argc, char **argv)
     /* 4-7. The bridges. */
     memset(&hero, 0, sizeof(hero));
     memset(&host, 0, sizeof(host));
+    host.struct_size = sizeof(host); /* which callbacks this header has */
     host.ctx = &hero;
     host.set_rig_input = set_rig_input;
     host.reset_rig_input = reset_rig_input;
@@ -536,8 +667,9 @@ main(int argc, char **argv)
 ## Rollback with brain_snapshot and brain_restore
 
 A snapshot is the instance's whole mutable state as bytes: tick counter,
-slots, op state, machine states and cross-fades, smoothing, drags, and
-inputs pushed but not yet ticked ([contents](tick.md#snapshot-and-restore)).
+slots, op state, machine states and cross-fades, smoothing, layer fades,
+open event windows, source enables, drags, and inputs pushed but not yet
+ticked ([contents](tick.md#snapshot-and-restore)).
 The bytes are a pure function of the state, so two instances in the same
 state give identical snapshots, which makes a snapshot a cheap
 desynchronisation check as well.
@@ -580,12 +712,37 @@ Rules:
   its tables have the same sizes. Instances created from two loads of the
   same file exchange snapshots freely.
 - Snapshots are for rollback within one run of one build of the library.
-  The layout has a version (2 as of the content hash), and a library with
-  another layout version refuses the bytes; do not store them in save
-  games.
-- The rig is not in the snapshot. Roll the rig runtime back with it, or
-  re-evaluate it during the resimulation, so the taps fed at each
-  resimulated tick are the ones the original run fed.
+  The layout has a version (3), and a library with another layout version
+  refuses the bytes; do not store them in save games.
+- A snapshot is also refused when it describes a state the program cannot
+  be in (a machine active under a parent state that is not, more fired
+  transitions than a tick can take, an index out of range), so edited
+  bytes cannot put an instance into a state a tick would not survive.
+- **The rig's inputs after a restore.** `brain_restore` calls no callback,
+  so right after it the rig still holds every input the abandoned ticks
+  set. What the library guarantees:
+  1. The inputs the abandoned state had set and the restored state has
+     not are queued. `brain_pending_rig_resets(brain, inputs, cap)` reads
+     the queue (ascending; it returns the count and writes at most `cap`).
+  2. The **next `brain_tick`** calls `reset_rig_input` for each queued
+     input, in ascending input order together with its own writes, except
+     for an input that tick sets or resets itself; it rewrites every input
+     the restored state holds, as every tick does; and it calls
+     `commit_rig_inputs`. The queue is then empty.
+  3. So after the first tick following a restore, the set of rig inputs
+     the brain holds, and their values, are exactly what they would be if
+     the abandoned ticks had never run. Nothing lingers.
+  4. Between the restore and that tick the rig is stale. A host that
+     evaluates the rig in that gap calls `reset_rig_input` on the queued
+     inputs itself (resetting one twice is harmless); inputs that both
+     states had set keep the abandoned values until the tick rewrites
+     them.
+  The queue is not part of a snapshot. A second restore before a tick adds
+  to it. With a NULL `reset_rig_input` the resets are dropped like any
+  other output.
+- The rig's own state (what its evaluation produced) is not in the
+  snapshot either. Re-evaluate the rig during the resimulation, so the
+  taps fed at each resimulated tick are the ones the original run fed.
 - Sensor answers are inputs. A resimulated `query_sensor` must return what
   it returned the first time for the result to match.
 - Callbacks fire again during resimulation: `emit_event` and `move_capsule`
@@ -593,6 +750,8 @@ Rules:
   the engine side.
 - Upstream links (`brain_set_upstream`) are not part of a snapshot; they
   stay as they are. Snapshot and restore the mind and the body together.
+- A failed instance ([above](#a-tick-that-fails)) gives no snapshot;
+  restoring one taken earlier is how it recovers.
 
 ## Function index
 
@@ -621,19 +780,23 @@ Every function `capi/brain_c.h` declares. `docsCApiCurrent` (ctest) and
 | `brain_program_machine_count`, `brain_program_machine_label` | state machines: count, label |
 | `brain_program_state_count`, `brain_program_state_label` | states, numbered program-wide as `brain_get_active_state` returns them: count, label |
 | `brain_program_sensor_count`, `brain_program_sensor_label`, `brain_program_sensor_kind`, `brain_program_sensor_range`, `brain_program_sensor_fov`, `brain_program_sensor_origin_input`, `brain_program_sensor_result_type`, `brain_program_sensor_period_ticks`, `brain_program_sensor_filter_tag_count`, `brain_program_sensor_filter_tag` | sensors: count, label, kind, range in metres, field of view in degrees, the rig input of the origin or `BRAIN_NONE`, the type an answer must have, how often the brain asks, and the filter tags |
-| `brain_create` | an instance of a program with a host and a seed; it keeps the program alive |
-| `brain_destroy` | frees the instance |
+| `brain_create` | an instance of a program with a host and a seed; it keeps the program alive. Refuses a host whose `struct_size` is 0 or too small |
+| `brain_destroy` | ends the handle; the state lives on while another instance is linked to it as its mind |
 | `brain_push_input`, `brain_push_input_from` | queue a value on an In channel from source 0 / a named source |
 | `brain_push_drag` | queue a drag sample (held) or a release on a rig input |
 | `brain_feed_tap` | feed a tap's value from the rig's last evaluation |
-| `brain_set_upstream` | link an upstream source to a mind's Out channels; NULL unlinks |
-| `brain_tick` | one fixed step |
+| `brain_set_upstream` | link an upstream source to a mind's Out channels, keeping the mind alive while linked; NULL unlinks |
+| `brain_set_source_enabled`, `brain_get_source_enabled` | switch a source on or off from the next tick; read the setting |
+| `brain_held_rig_inputs` | the rig inputs a drag is holding as of the last tick: count, and up to `cap` indices |
+| `brain_tick` | one fixed step; does nothing on a failed instance |
 | `brain_tick_count` | steps run so far |
+| `brain_is_failed`, `brain_last_error` | 1 after an exception escaped a tick, until a restore succeeds; the reason, empty while not failed |
 | `brain_get_slot` | a slot's value, in the slot's type |
 | `brain_get_out_channel` | an Out channel's value, in the channel's type |
 | `brain_get_active_state` | the active state of a machine, or `BRAIN_NONE` while it is not running |
-| `brain_snapshot` | the instance's state as bytes; returns the size needed, which varies per tick |
-| `brain_restore` | puts a snapshot of the same program and seed back; 0 and no change otherwise |
+| `brain_snapshot` | the instance's state as bytes; returns the size needed, which varies per tick; 0 on a failed instance |
+| `brain_restore` | puts a snapshot of the same program and seed back, and clears a failure; 0 and no change otherwise |
+| `brain_pending_rig_resets` | the rig inputs the next tick will reset after a restore: count, and up to `cap` indices |
 
 ## Gaps
 
@@ -648,6 +811,11 @@ expose yet. Each is available in the C++ API.
   machine, or which states nest a machine.
 - **Slot meta** (age, confidence, source), `IsBlending`, fired transitions,
   the last rig write.
+- **A source's authored `enabled`** as the program has it; the instance's
+  current setting is `brain_get_source_enabled`.
+- **Held controls as names.** `brain_held_rig_inputs` gives rig input
+  indices; the spec's token array of held controls is the host's to build
+  from them.
 - **Recording and replay** (`SetRecording`, `ReplayNextTick`).
 - **Op registration.** External ops are registered in C++
   ([ops.md](ops.md#register-an-external-op)).

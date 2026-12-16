@@ -68,7 +68,7 @@ public:
 
     bool QuerySensor(uint32_t sensor, Value *result,
                      float *confidence) override;
-    void EmitEvent(uint32_t output, const Value *payload,
+    void EmitEvent(uint32_t output, EventPhase phase, const Value *payload,
                    size_t payloadCount) override;
     void MoveCapsule(const float velocity[3], float dt) override;
 

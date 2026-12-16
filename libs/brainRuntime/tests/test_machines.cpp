@@ -91,8 +91,16 @@ TestJumpLand()
             // weight, the foot stays planted until the weight is 0.
             const float weight = 1.0f * (1.0f - float(t - 19) / 15.0f);
             want = "set 10 d " + Num(double(1.0f * weight)) + "; " + foot + "; commit";
-        } else if (t == 34) {
-            want = "reset 10; reset 20; commit";
+        } else if (t >= 34 && t < 37) {
+            // Land is inactive from tick 34. The foot is reset at once.
+            // The layer's fade step counts down 3, 2, 1 from its 4 fade
+            // ticks, scaling the level the last active tick left.
+            const float level = 1.0f * (1.0f - 14.0f / 15.0f);
+            const float step = float(37 - t);
+            want = "set 10 d " + Num(double(level * (step / 4.0f))) +
+                   (t == 34 ? "; reset 20" : "") + "; commit";
+        } else if (t == 37) {
+            want = "reset 10; commit";
         }
         CHECK_MSG(log == want, "tick %d: got '%s', want '%s'", int(t), log.c_str(),
                   want.c_str());

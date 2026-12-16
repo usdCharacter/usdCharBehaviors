@@ -1,6 +1,7 @@
 #include "brainRuntime/impl.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace brain {
 
@@ -68,6 +69,23 @@ Lerp(const Value &a, const Value &b, float t)
     return out;
 }
 
+// The exact widening of \p v. A NaN becomes the double quiet NaN
+// 0x7ff8000000000000, written as bits, so what the host receives does not
+// depend on how the CPU converts a NaN.
+double
+Widen(float v)
+{
+    uint32_t bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    if ((bits & 0x7fffffffu) > 0x7f800000u) {
+        const uint64_t nan = 0x7ff8000000000000ull;
+        double d;
+        std::memcpy(&d, &nan, sizeof(d));
+        return d;
+    }
+    return double(v);
+}
+
 // Converts \p v to \p hostKind and sets the input. Float math stays in
 // float; a double the host wants is the exact widening of the float.
 void
@@ -75,13 +93,15 @@ Send(Host *host, uint32_t input, uint8_t hostKind, const Value &v)
 {
     switch (hostKind) {
     case kHostKindDouble: {
-        const double d = double(v.f[0]);
+        const double d = Widen(v.f[0]);
         host->SetRigInput(input, hostKind, &d);
         break;
     }
-    case kHostKindFloat:
-        host->SetRigInput(input, hostKind, &v.f[0]);
+    case kHostKindFloat: {
+        const float f = CanonNaN(v.f[0]);
+        host->SetRigInput(input, hostKind, &f);
         break;
+    }
     case kHostKindBool: {
         const uint8_t b = v.i != 0;
         host->SetRigInput(input, hostKind, &b);
@@ -93,12 +113,12 @@ Send(Host *host, uint32_t input, uint8_t hostKind, const Value &v)
         break;
     }
     case kHostKindVec3d: {
-        const double d[3] = {double(v.f[0]), double(v.f[1]), double(v.f[2])};
+        const double d[3] = {Widen(v.f[0]), Widen(v.f[1]), Widen(v.f[2])};
         host->SetRigInput(input, hostKind, d);
         break;
     }
     case kHostKindVec3f: {
-        const float f[3] = {v.f[0], v.f[1], v.f[2]};
+        const float f[3] = {CanonNaN(v.f[0]), CanonNaN(v.f[1]), CanonNaN(v.f[2])};
         host->SetRigInput(input, hostKind, f);
         break;
     }
@@ -106,20 +126,20 @@ Send(Host *host, uint32_t input, uint8_t hostKind, const Value &v)
         // Row-major, USD row-vector convention: translation in the last row.
         double m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         if (v.type == ValueType::Float3) {
-            m[12] = double(v.f[0]);
-            m[13] = double(v.f[1]);
-            m[14] = double(v.f[2]);
+            m[12] = Widen(v.f[0]);
+            m[13] = Widen(v.f[1]);
+            m[14] = Widen(v.f[2]);
         } else {
             const float x = v.f[0], y = v.f[1], z = v.f[2], w = v.f[3];
-            m[0] = double(1.0f - 2.0f * (y * y + z * z));
-            m[1] = double(2.0f * (x * y + z * w));
-            m[2] = double(2.0f * (z * x - y * w));
-            m[4] = double(2.0f * (x * y - z * w));
-            m[5] = double(1.0f - 2.0f * (z * z + x * x));
-            m[6] = double(2.0f * (y * z + x * w));
-            m[8] = double(2.0f * (z * x + y * w));
-            m[9] = double(2.0f * (y * z - x * w));
-            m[10] = double(1.0f - 2.0f * (x * x + y * y));
+            m[0] = Widen(1.0f - 2.0f * (y * y + z * z));
+            m[1] = Widen(2.0f * (x * y + z * w));
+            m[2] = Widen(2.0f * (z * x - y * w));
+            m[4] = Widen(2.0f * (x * y - z * w));
+            m[5] = Widen(1.0f - 2.0f * (z * z + x * x));
+            m[6] = Widen(2.0f * (y * z + x * w));
+            m[8] = Widen(2.0f * (z * x + y * w));
+            m[9] = Widen(2.0f * (y * z - x * w));
+            m[10] = Widen(1.0f - 2.0f * (x * x + y * y));
         }
         host->SetRigInput(input, hostKind, m);
         break;
@@ -184,7 +204,9 @@ detail::Blend::Result(Value *out) const
 /// Step 6. Host calls go out in a fixed order: MoveCapsule per capsule
 /// locomotion in output order, Set or Reset per rig input in ascending
 /// input order, one CommitRigInputs if any input was touched, EmitEvent
-/// in output order, QuerySensor in sensor order.
+/// in output order, QuerySensor in sensor order. An input a Restore left
+/// pending is reset in its place in that order, unless this tick sets or
+/// resets it itself.
 void
 Brain::Impl::WriteRig()
 {
@@ -192,22 +214,37 @@ Brain::Impl::WriteRig()
     ComputeActivation();
     StepLocomotion();
 
-    size_t i = 0, j = 0;
-    while (i < st.targets.size() || j < st.extraTargets.size()) {
-        const bool fromProgram =
-            j == st.extraTargets.size() ||
-            (i < st.targets.size() &&
-             st.targets[i].rigInput < st.extraTargets[j].rigInput);
-        if (fromProgram) {
+    const size_t targets = st.targets.size(), extras = st.extraTargets.size();
+    const size_t resets = pendingResets.size();
+    size_t i = 0, j = 0, r = 0;
+    while (i < targets || j < extras || r < resets) {
+        uint32_t input = kNone;
+        if (i < targets)
+            input = st.targets[i].rigInput;
+        if (j < extras && st.extraTargets[j].rigInput < input)
+            input = st.extraTargets[j].rigInput;
+        if (r < resets && pendingResets[r] < input)
+            input = pendingResets[r];
+        bool touched = false;
+        if (i < targets && st.targets[i].rigInput == input) {
             Value v;
             const bool has = BrainValue(uint32_t(i), &v);
-            FinishTarget(st.targets[i], has ? &v : nullptr);
+            touched = FinishTarget(st.targets[i], has ? &v : nullptr);
             ++i;
-        } else {
-            FinishTarget(st.extraTargets[j], nullptr);
+        } else if (j < extras && st.extraTargets[j].rigInput == input) {
+            touched = FinishTarget(st.extraTargets[j], nullptr);
             ++j;
         }
+        if (r < resets && pendingResets[r] == input) {
+            if (!touched) {
+                if (host)
+                    host->ResetRigInput(input);
+                rigTouched = true;
+            }
+            ++r;
+        }
     }
+    pendingResets.clear();
     if (rigTouched && host)
         host->CommitRigInputs();
     // A drag-only target with nothing left to do is dropped, so the state
@@ -332,6 +369,8 @@ Brain::Impl::StepLocomotion()
             for (int k = 0; k < 3; ++k)
                 vel[k] = want[k];
         }
+        for (int k = 0; k < 3; ++k)
+            vel[k] = CanonNaN(vel[k]);
         if (od.mode == LocomotionMode::Capsule && host)
             host->MoveCapsule(vel, dt);
     }
@@ -458,6 +497,10 @@ Brain::Impl::UpdateBinding(uint32_t o, Blend *blend, bool *anyHeld)
                            omega, e, dt);
             if (v.type == ValueType::Quatf)
                 Normalize4(os.smoothValue);
+            for (int k = 0; k < n; ++k) {
+                os.smoothValue[k] = CanonNaN(os.smoothValue[k]);
+                os.smoothVel[k] = CanonNaN(os.smoothVel[k]);
+            }
         }
         for (int k = 0; k < n; ++k)
             v.f[k] = os.smoothValue[k];
@@ -470,11 +513,16 @@ Brain::Impl::UpdateBinding(uint32_t o, Blend *blend, bool *anyHeld)
     blend->Add(v, act * weight);
 }
 
-/// One LayerDrive: its target is the clamped source (or `value`) times
-/// the activation, 0 when inactive. The influence moves toward it by
-/// (rangeMax - rangeMin) / fadeTicks per tick; fadeTicks 0 snaps. False
-/// when the drive is not writing: an inactive drive stops on the tick its
-/// influence reaches 0, and that tick resets the input instead of
+/// One LayerDrive. While active, its level is the source (or `value`)
+/// clamped to [rangeMin, rangeMax], times the activation; inactive, the
+/// level stays what the last active tick made it. A fade step counts up
+/// by one per active tick to fadeTicks and down by one per inactive tick
+/// to 0, and the influence is level * step / fadeTicks: from rest the
+/// drive reaches its level on its fadeTicks-th active tick, whatever the
+/// range, and the fade is exact because the step is an integer.
+/// fadeTicks 0 has no fade: the influence is the level while active.
+/// False when the drive is not writing: an inactive drive stops on the
+/// tick its step reaches 0, and that tick resets the input instead of
 /// writing 0.
 bool
 Brain::Impl::UpdateLayerDrive(uint32_t o, float *influence)
@@ -482,37 +530,31 @@ Brain::Impl::UpdateLayerDrive(uint32_t o, float *influence)
     const OutputDef &od = program->outputs[o];
     OutputState &os = state.outputs[o];
     const float act = activation[o];
-    const bool active = act > 0;
-    float target = 0;
-    if (active) {
+    if (act > 0) {
         float v = od.source.kind == RefKind::None ? od.value
                                                   : Resolve(od.source).f[0];
         if (v < od.rangeMin)
             v = od.rangeMin;
         if (v > od.rangeMax)
             v = od.rangeMax;
-        target = v * act;
-    }
-    if (od.fadeTicks == 0) {
-        os.influence = target;
-    } else {
-        float step = (od.rangeMax - od.rangeMin) / float(od.fadeTicks);
-        if (step < 0)
-            step = -step;
-        const float d = target - os.influence;
-        if (d > step)
-            os.influence = os.influence + step;
-        else if (d < -step)
-            os.influence = os.influence - step;
-        else
-            os.influence = target;
-    }
-    if (active) {
+        os.level = CanonNaN(v * act);
+        if (os.fadeStep < od.fadeTicks)
+            ++os.fadeStep;
         os.writing = true;
-    } else if (!(os.influence > 0 || os.influence < 0)) {
-        os.writing = false;
-        os.influence = 0;
+    } else if (os.fadeStep > 0) {
+        --os.fadeStep;
     }
+    if (os.writing && !(act > 0) && os.fadeStep == 0) {
+        os.writing = false;
+        os.level = 0;
+    }
+    if (!os.writing)
+        os.influence = 0;
+    else if (os.fadeStep >= od.fadeTicks)
+        os.influence = os.level;
+    else
+        os.influence = CanonNaN(os.level * (float(os.fadeStep) /
+                                            float(od.fadeTicks)));
     *influence = os.influence;
     return os.writing;
 }
@@ -523,8 +565,8 @@ Brain::Impl::UpdateLayerDrive(uint32_t o, float *influence)
 /// N - 1, and tick R + N - 1 writes the brain's value itself and ends the
 /// override. With no brain value the dragged value holds through the
 /// blend and the last tick resets the input. An input with no value and a
-/// Set behind it is reset once.
-void
+/// Set behind it is reset once. True when the input was set or reset.
+bool
 Brain::Impl::FinishTarget(TargetState &t, const Value *brainValue)
 {
     Value v;
@@ -554,25 +596,36 @@ Brain::Impl::FinishTarget(TargetState &t, const Value *brainValue)
         has = true;
     }
     if (has) {
+        CanonNaNs(v);
         if (host)
             Send(host, t.rigInput, t.hostKind, v);
         t.last = v;
         t.hasLast = true;
         rigTouched = true;
-    } else if (t.hasLast) {
+        return true;
+    }
+    if (t.hasLast) {
         if (host)
             host->ResetRigInput(t.rigInput);
         t.last = Value();
         t.hasLast = false;
         rigTouched = true;
+        return true;
     }
+    return false;
 }
 
-/// Events: evaluated while the output is active; an inactive event
-/// forgets its previous trigger, so becoming active with the trigger
-/// already true is a rising edge. windowTicks W: an event that fired on
-/// tick T cannot fire again before tick T + W; an edge inside the window
-/// is dropped, not deferred.
+/// Events. The trigger is evaluated while the output is active; an
+/// inactive event forgets its previous trigger, so becoming active with
+/// the trigger already true is a rising edge.
+/// windowTicks 0: the event fires (EventPhase::Fire) on every tick its
+/// edge condition holds.
+/// windowTicks W > 0: the event opens (Open) on tick T when its edge
+/// condition holds and its window is not open, and closes (Close) on tick
+/// T + W, active or not. An edge on ticks T + 1 .. T + W - 1 is dropped,
+/// not deferred. On tick T + W the close goes out first and the edge
+/// condition is then looked at, so the event may open again on that tick.
+/// Each call carries the payload slots' values as of the tick it is made.
 void
 Brain::Impl::FireEvents()
 {
@@ -583,6 +636,10 @@ Brain::Impl::FireEvents()
         if (od.kind != OutputKind::Event)
             continue;
         OutputState &os = st.outputs[o];
+        if (os.open && st.tick - os.lastFire >= od.windowTicks) {
+            os.open = false;
+            EmitEvent(uint32_t(o), EventPhase::Close);
+        }
         if (!(activation[o] > 0)) {
             os.prevTrigger = false;
             continue;
@@ -595,18 +652,23 @@ Brain::Impl::FireEvents()
         default: fire = trigger; break;
         }
         os.prevTrigger = trigger;
-        if (fire && od.windowTicks > 0 && os.lastFire != 0 &&
-            st.tick - os.lastFire < od.windowTicks)
-            fire = false;
-        if (!fire)
+        if (!fire || os.open)
             continue;
         os.lastFire = st.tick;
-        if (!host)
-            continue;
-        for (size_t k = 0; k < od.payloadSlots.size(); ++k)
-            payload[k] = st.slots[od.payloadSlots[k]];
-        host->EmitEvent(uint32_t(o), payload.data(), od.payloadSlots.size());
+        os.open = od.windowTicks > 0;
+        EmitEvent(uint32_t(o), os.open ? EventPhase::Open : EventPhase::Fire);
     }
+}
+
+void
+Brain::Impl::EmitEvent(uint32_t o, EventPhase phase)
+{
+    if (!host)
+        return;
+    const OutputDef &od = program->outputs[o];
+    for (size_t k = 0; k < od.payloadSlots.size(); ++k)
+        payload[k] = state.slots[od.payloadSlots[k]];
+    host->EmitEvent(o, phase, payload.data(), od.payloadSlots.size());
 }
 
 /// Sensors are queried on ticks divisible by periodTicks. A replayed

@@ -4,6 +4,9 @@
 #include "brainRuntime/impl.h"
 
 #include <algorithm>
+#include <limits>
+#include <new>
+#include <stdexcept>
 
 namespace brain {
 
@@ -30,6 +33,17 @@ RefTypeOf(const Program &p, const Ref &r, ValueType *type)
     case RefKind::Wire: *type = p.wires[r.index]; return true;
     default: return false;
     }
+}
+
+/// a * b in size_t; false when the product does not fit, so a table is
+/// never sized from a wrapped number on a 32-bit size_t.
+bool
+MulSize(size_t a, size_t b, size_t *out)
+{
+    if (b != 0 && a > std::numeric_limits<size_t>::max() / b)
+        return false;
+    *out = a * b;
+    return true;
 }
 
 } // namespace
@@ -59,8 +73,16 @@ Brain::Create(std::shared_ptr<const Program> program, Host *host,
     impl.program = std::move(program);
     impl.host = host;
     impl.seed = seed;
-    if (!impl.Build(error))
+    try {
+        if (!impl.Build(error))
+            return nullptr;
+    } catch (const std::bad_alloc &) {
+        Fail(error, "not enough memory for an instance of this program");
         return nullptr;
+    } catch (const std::length_error &) {
+        Fail(error, "the program's tables are too large for this platform");
+        return nullptr;
+    }
     return brain;
 }
 
@@ -90,6 +112,7 @@ Brain::Impl::Build(std::string *error)
     // without it (arity, types, wire and state ranges, evaluation order).
     opInfos.resize(p.ops.size());
     std::vector<uint8_t> wireWritten(p.wires.size(), 0);
+    uint64_t stateWords = 0;
     for (size_t i = 0; i < p.ops.size(); ++i) {
         const OpDef &op = p.ops[i];
         const std::string &name = p.opNames[op.opName];
@@ -126,6 +149,7 @@ Brain::Impl::Build(std::string *error)
         if (size_t(op.firstState) + info->stateWords > p.opStateWords)
             return Fail(error, "op '" + op.label +
                                    "' state is outside the state words");
+        stateWords += info->stateWords;
         opInfos[i] = info;
         if (info->breaksCycle) {
             breakOps.push_back(uint32_t(i));
@@ -133,6 +157,11 @@ Brain::Impl::Build(std::string *error)
                 wireWritten[op.firstWire + k] = 1;
         }
     }
+    // Exactly what the ops use, so the state block cannot be padded.
+    if (stateWords != p.opStateWords)
+        return Fail(error, "the program has " + std::to_string(p.opStateWords) +
+                               " op state words but its ops use " +
+                               std::to_string(stateWords));
     for (size_t i = 0; i < p.ops.size(); ++i) {
         const OpDef &op = p.ops[i];
         for (const Ref &r : op.inputs)
@@ -144,6 +173,7 @@ Brain::Impl::Build(std::string *error)
     }
 
     // Machines reachable from the entry, parents before children.
+    machineReached.assign(p.machines.size(), 0);
     if (p.entryMachine != kNone) {
         std::vector<uint8_t> seen(p.machines.size(), 0);
         std::vector<uint32_t> stack{p.entryMachine};
@@ -165,7 +195,12 @@ Brain::Impl::Build(std::string *error)
                 stack.push_back(child);
             }
         }
+        machineReached = seen;
     }
+    // At most kMaxMachines * kMaxTransitionsPerTick, which fits any size_t.
+    firedMax = 0;
+    for (uint32_t m : machineOrder)
+        firedMax += p.machines[m].maxTransitionsPerTick;
 
     stateHold.resize(p.states.size());
     for (size_t s = 0; s < p.states.size(); ++s) {
@@ -246,14 +281,17 @@ Brain::Impl::ResetState()
     st.ticksSinceSwitch = 0;
     st.machines.assign(p.machines.size(), MachineState());
     st.fired.clear();
-    uint64_t fired = 0;
-    for (uint32_t m : machineOrder)
-        fired += p.machines[m].maxTransitionsPerTick;
-    st.fired.reserve(size_t(std::min<uint64_t>(fired, 1024)));
+    st.fired.reserve(firedMax); // a tick never grows it
     st.outputs.assign(p.outputs.size(), OutputState());
     st.extraTargets.clear();
-    st.pushSet.assign(p.channels.size() * p.sources.size(), 0);
-    st.pushValue.assign(p.channels.size() * p.sources.size(), Value());
+    st.sourceEnabled.resize(p.sources.size());
+    for (size_t s = 0; s < p.sources.size(); ++s)
+        st.sourceEnabled[s] = p.sources[s].enabled;
+    size_t pushes = 0;
+    if (!MulSize(p.channels.size(), p.sources.size(), &pushes))
+        throw std::length_error("push table");
+    st.pushSet.assign(pushes, 0);
+    st.pushValue.assign(pushes, Value());
     st.taps.assign(p.taps.size(), TapState());
     st.sensors.assign(p.sensors.size(), SensorState());
     if (p.entryMachine != kNone)
@@ -352,13 +390,71 @@ Brain::PushInput(uint32_t channel, uint32_t source, const Value &value)
     if (channel >= p.channels.size() || source >= p.sources.size())
         return false;
     const ChannelDef &ch = p.channels[channel];
-    if (ch.direction != ChannelDirection::In || !p.sources[source].enabled ||
-        value.type != ch.type || !IsFinite(value))
+    if (ch.direction != ChannelDirection::In ||
+        !impl.state.sourceEnabled[source] || value.type != ch.type ||
+        !IsFinite(value))
         return false;
     const size_t at = size_t(channel) * p.sources.size() + source;
     impl.state.pushSet[at] = 1;
     impl.state.pushValue[at] = Canon(value);
     return true;
+}
+
+bool
+Brain::SetSourceEnabled(uint32_t source, bool enabled)
+{
+    Impl &impl = *_impl;
+    State &st = impl.state;
+    if (source >= st.sourceEnabled.size())
+        return false;
+    if ((st.sourceEnabled[source] != 0) == enabled)
+        return true;
+    st.sourceEnabled[source] = enabled;
+    if (!enabled) {
+        // What it pushed since the last tick is dropped with it.
+        const size_t sourceCount = st.sourceEnabled.size();
+        for (size_t at = source; at < st.pushSet.size(); at += sourceCount) {
+            st.pushSet[at] = 0;
+            st.pushValue[at] = Value();
+        }
+    }
+    // Recorded as it arrives, like a tap feed: the next tick consumes it.
+    if (impl.recording) {
+        InputEvent e;
+        e.kind = InputEvent::Kind::SourceEnabled;
+        e.tick = st.tick + 1;
+        e.index = source;
+        e.source = enabled;
+        impl.events.push_back(e);
+    }
+    return true;
+}
+
+bool
+Brain::GetSourceEnabled(uint32_t source) const
+{
+    const State &st = _impl->state;
+    return source < st.sourceEnabled.size() && st.sourceEnabled[source] != 0;
+}
+
+size_t
+Brain::GetHeldRigInputs(uint32_t *out, size_t cap) const
+{
+    const State &st = _impl->state;
+    size_t count = 0, i = 0, j = 0;
+    while (i < st.targets.size() || j < st.extraTargets.size()) {
+        const bool fromProgram =
+            j == st.extraTargets.size() ||
+            (i < st.targets.size() &&
+             st.targets[i].rigInput < st.extraTargets[j].rigInput);
+        const TargetState &t = fromProgram ? st.targets[i++] : st.extraTargets[j++];
+        if (t.dragMode != kDragHeld)
+            continue;
+        if (out && count < cap)
+            out[count] = t.rigInput;
+        ++count;
+    }
+    return count;
 }
 
 bool
@@ -575,6 +671,12 @@ Brain::Restore(const uint8_t *in, size_t size)
     return _impl->Restore(in, size);
 }
 
+const std::vector<uint32_t> &
+Brain::GetPendingRigResets() const
+{
+    return _impl->pendingResets;
+}
+
 void
 Brain::SetRecording(bool on)
 {
@@ -603,6 +705,9 @@ Brain::ReplayNextTick(const std::vector<InputEvent> &events)
         if (e.tick != next)
             continue;
         switch (e.kind) {
+        case InputEvent::Kind::SourceEnabled:
+            SetSourceEnabled(e.index, e.source != 0);
+            break;
         case InputEvent::Kind::Input:
             PushInput(e.index, e.source, e.value);
             break;

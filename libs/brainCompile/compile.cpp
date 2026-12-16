@@ -54,6 +54,11 @@ public:
 
     bool Run(Program *program, std::vector<Diagnostic> *diagnostics)
     {
+        if (!Limits()) {
+            if (diagnostics)
+                diagnostics->insert(diagnostics->end(), diags.begin(), diags.end());
+            return false;
+        }
         Header();
         Slots();
         Sources();
@@ -76,6 +81,15 @@ public:
             std::string why;
             if (!ValidateProgram(p, &why))
                 Error("internal", "the compiled program failed validation: " + why);
+            // Brain::Create takes exactly the sum of the ops' state words.
+            uint64_t stateWords = 0;
+            for (const OpInfo *op : nodeOps)
+                stateWords += op ? op->stateWords : 0;
+            if (stateWords != p.opStateWords)
+                Error("internal",
+                      "the compiled program has " + std::to_string(p.opStateWords) +
+                      " op state words but its ops use " +
+                      std::to_string(stateWords));
         }
         if (!failed)
             Warnings();
@@ -272,6 +286,38 @@ private:
         if (known)
             *known = true;
         return out;
+    }
+
+    /// The table limits of program.h, before any table is walked. A node
+    /// has at most kOpMaxOutputs wires, so the wire table is checked once
+    /// the ops are resolved.
+    bool Limits()
+    {
+        const struct {
+            size_t count;
+            uint32_t limit;
+            const char *table;
+        } tables[] = {
+            {d.slots.size(), kMaxSlots, "slot"},
+            {d.sources.size(), kMaxSources, "source"},
+            {d.channels.size(), kMaxChannels, "channel"},
+            {d.nodes.size(), kMaxOps, "node"},
+            {d.slotWrites.size(), kMaxSlotWrites, "slot write"},
+            {d.machines.size(), kMaxMachines, "machine"},
+            {d.states.size(), kMaxStates, "state"},
+            {d.transitions.size(), kMaxTransitions, "transition"},
+            {d.outputs.size(), kMaxOutputs, "output"},
+            {d.taps.size(), kMaxTaps, "tap"},
+            {d.sensors.size(), kMaxSensors, "sensor"},
+            {d.goals.size(), kMaxGoals, "goal"},
+        };
+        for (const auto &t : tables)
+            if (t.count > t.limit)
+                Error("bad-value",
+                      std::string("the brain has ") + std::to_string(t.count) +
+                      " entries in its " + t.table + " table; the limit is " +
+                      std::to_string(t.limit));
+        return !failed;
     }
 
     void Header()
@@ -537,6 +583,11 @@ private:
                 p.wires.push_back(op->outputTypes[k]);
             p.opStateWords += op->stateWords;
         }
+        if (p.wires.size() > kMaxWires)
+            Error("bad-value",
+                  "the brain has " + std::to_string(p.wires.size()) +
+                  " entries in its wire table; the limit is " +
+                  std::to_string(kMaxWires));
     }
 
     /// Every node Kahn left behind has a dependency that was also left
@@ -679,6 +730,12 @@ private:
                 Error("bad-value", MachineName(m) +
                                    " allows no transitions per tick; "
                                    "maxTransitionsPerTick must be at least 1");
+            else if (mc.maxTransitionsPerTick > kMaxTransitionsPerTick)
+                Error("bad-value",
+                      MachineName(m) + " allows " +
+                      std::to_string(mc.maxTransitionsPerTick) +
+                      " transitions per tick; maxTransitionsPerTick is at most " +
+                      std::to_string(kMaxTransitionsPerTick));
             if (mc.parentState == kNone)
                 continue;
             if (mc.parentState >= d.states.size()) {
@@ -752,30 +809,59 @@ private:
                 Error("bad-index",
                       MachineName(m) + " initial " + StateName(mc.initialState) +
                       " is not one of its states");
+        }
 
-            // A machine may not sit, directly or through other machines,
-            // under one of its own states. Reported at the lowest machine
-            // index on the loop.
-            size_t cur = m, lowest = m;
-            bool loop = false;
-            for (size_t step = 0; step <= machines; ++step) {
-                const uint32_t parent = d.machines[cur].parentState;
-                if (parent >= d.states.size())
-                    break;
-                const uint32_t up = d.states[parent].machine;
-                if (up >= machines)
-                    break;
-                cur = up;
-                lowest = std::min(lowest, cur);
-                if (cur == m) {
-                    loop = true;
-                    break;
-                }
+        // A machine may not sit, directly or through other machines, under
+        // one of its own states, and nesting is at most kMaxMachineDepth
+        // deep. One walk up from every machine, each machine visited once:
+        // 0 not seen, 1 on the walk in progress, 2 done.
+        auto parentOf = [&](size_t m) -> size_t {
+            const uint32_t parent = d.machines[m].parentState;
+            if (parent >= d.states.size() || d.states[parent].machine >= machines)
+                return machines;
+            return d.states[parent].machine;
+        };
+        std::vector<uint8_t> colour(machines, 0), inLoop(machines, 0);
+        std::vector<uint32_t> depth(machines, 0); // 0 below a loop
+        std::vector<size_t> path;
+        for (size_t start = 0; start < machines; ++start) {
+            path.clear();
+            size_t m = start;
+            while (m < machines && colour[m] == 0) {
+                colour[m] = 1;
+                path.push_back(m);
+                m = parentOf(m);
             }
-            if (loop && lowest == m)
+            size_t loopFrom = path.size();
+            if (m < machines && colour[m] == 1)
+                loopFrom = size_t(std::find(path.begin(), path.end(), m) -
+                                  path.begin());
+            const bool rooted = m == machines || depth[m] != 0;
+            uint32_t at = m < machines ? depth[m] : 0;
+            for (size_t k = path.size(); k-- > 0;) {
+                const size_t done = path[k];
+                colour[done] = 2;
+                if (k >= loopFrom)
+                    inLoop[done] = 1;
+                else if (rooted && loopFrom == path.size())
+                    depth[done] = ++at;
+            }
+        }
+        // A loop is reported at the lowest machine index on it.
+        for (size_t m = 0; m < machines; ++m) {
+            if (inLoop[m] == 1) {
                 Error("bad-index",
                       MachineName(m) + " is nested under one of its own states "
-                      "(through parent " + StateName(mc.parentState) + ")");
+                      "(through parent " + StateName(d.machines[m].parentState) +
+                      ")");
+                for (size_t cur = m; inLoop[cur] == 1; cur = parentOf(cur))
+                    inLoop[cur] = 2;
+            }
+            if (depth[m] == kMaxMachineDepth + 1)
+                Error("bad-value",
+                      MachineName(m) + " is nested " + std::to_string(depth[m]) +
+                      " machines deep; the limit is " +
+                      std::to_string(kMaxMachineDepth));
         }
 
         if (d.entryMachine == kNone) {

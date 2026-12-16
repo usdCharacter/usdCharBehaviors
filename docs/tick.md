@@ -26,8 +26,18 @@ These calls only queue; nothing is evaluated until the next `Tick()`.
 | `PushInput(channel, source, value)` | one value per (channel, source); a later push from the same source to the same channel replaces the earlier one | bad index, an Out channel, a disabled source, a value whose type is not the channel's, a non-finite value |
 | `PushDrag(rigInput, value, held)` | one pending drag sample per rig input; the last one before the tick wins | held: an unknown value type, a non-finite value, a type that cannot be written to the input's host kind, or (for an input no output targets) a type with no host kind. Release: the input has no drag behind it and no output targets it |
 | `FeedTap(tap, value)` | reduced on arrival into the tap's accumulator | bad index, a value whose type is not the tap slot's, a non-finite value |
+| `SetSourceEnabled(source, enabled)` | the source's setting for the next tick on (IntentSource `brain:enabled`) | bad index |
 
 A refused call changes nothing: what was queued before it stays queued.
+
+**Sources on and off.** A source starts as authored (`SourceDef::enabled`)
+and `SetSourceEnabled` switches it while the brain runs; `GetSourceEnabled`
+reads the setting. The next tick samples with it: a disabled source takes
+no part in arbitration and its upstream link is not read. `PushInput` from
+a disabled source is refused, and switching a source off drops what it had
+pushed since the last tick (switching it back on before the tick does not
+bring those pushes back). The setting is instance state: it is in a
+snapshot, and a recording holds every change.
 
 **Non-finite values.** A value is non-finite when one of the float
 components its type uses is a NaN or an infinity. `PushInput`, `PushDrag`
@@ -36,7 +46,9 @@ with a non-finite confidence, is dropped as if the host had not answered
 (step 6). Components the type does not use are not looked at, and Bool, Int
 and Event values carry no float. The check is at the boundary only: a value
 the brain computes itself (an op dividing by a tiny number, a `Sum` slot
-overflowing) is not filtered.
+overflowing) is not filtered. An infinity or a NaN made that way flows on
+through slots, wires and rig writes; a NaN is given one fixed bit pattern
+on the way ([determinism](#determinism)), never turned into 0.
 
 Values that come from outside are canonicalised: components a type does not
 use are zeroed and a bool or event becomes 0 or 1, so equal values are
@@ -66,7 +78,7 @@ Which slot values each step sees:
 
 ### 1. Sample inputs
 
-**Upstream.** For every enabled source linked with `SetUpstream`, each
+**Upstream.** For every source that is enabled and linked with `SetUpstream`, each
 matched In channel takes the mind's Out channel slot as a push from that
 source (replacing a `PushInput` from the same source to the same channel).
 An Event In channel takes the mind's value as "is it true". The caller must
@@ -181,6 +193,14 @@ A machine whose parent state is not active is skipped. For each:
    guard is absent or true. The list is in check order: priority high to
    low, then authored order, with `fromAny` transitions already merged in.
 3. The state's tick count goes up by one.
+
+`maxTransitionsPerTick` is between 1 and **64**
+(`kMaxTransitionsPerTick`); the compiler (`bad-value`) and
+`ValidateProgram` refuse a larger value, so the transitions of one tick
+are bounded by 64 per machine that runs, and the list `GetFiredTransitions`
+returns is sized for that in `Create` and never grows inside a tick.
+Machines nest at most **64** deep (`kMaxMachineDepth`, the entry machine
+being depth 1).
 
 Taking a transition: the old state exits (its `onExit` outputs pulse for
 this tick, and its child machine, if any, is deactivated, exiting that
@@ -331,6 +351,11 @@ If none exists and the last action on the input was a write, the input is
 **reset once** (`Host::ResetRigInput`), which hands it back to what the rig
 holds. An input with no value and no write behind it is left alone.
 
+An input the brain holds is written again on **every** tick, changed or
+not; the brain keeps no "unchanged, skip it" state. That is what lets a
+tick after a `Restore` put the rig right
+([the rig after a restore](#the-rig-after-a-restore)).
+
 ##### Sharing an input
 
 Several outputs may write one rig host input only when the result is
@@ -379,12 +404,41 @@ normalised. Going inactive clears the spring.
 (case 2 above) until an active binding takes the input; then it lets go.
 Without `holdOnExit` an inactive binding contributes nothing.
 
-**LayerDrive.** The drive's target is its source (or its constant `value`
-when it has no source), clamped to `[rangeMin, rangeMax]`, times its
-activation; 0 when inactive. Its influence moves toward the target by
-`(rangeMax − rangeMin) / fadeTicks` per tick; `fadeTicks` 0 snaps. An
-inactive drive keeps writing while it fades and stops on the tick its
-influence reaches 0; that tick resets the input instead of writing 0.
+**LayerDrive.** A drive has a *level* and a *fade step*.
+
+- While the drive is active, its level is its source (or its constant
+  `value` when it has no source), clamped to `[rangeMin, rangeMax]`, times
+  its activation. While it is inactive the level stays what the last
+  active tick made it.
+- The fade step is an integer between 0 and `fadeTicks`. It goes up by one
+  on every active tick and down by one on every inactive tick.
+- The influence written is `level × step / fadeTicks`, and the level
+  itself once the step has reached `fadeTicks`. With `fadeTicks` 0 there
+  is no fade: the influence is the level while the drive is active.
+- An inactive drive keeps writing while its step is above 0. On the tick
+  the step reaches 0 it stops, and that tick resets the input instead of
+  writing 0.
+
+So from rest a drive writes 1/N, 2/N … of its level and reaches the level
+on exactly its `fadeTicks`-th active tick, and it takes `fadeTicks` ticks
+to let go (the last of them the reset). The fade does not depend on the
+range: a drive pinned to one value (`rangeMin == rangeMax`) fades like any
+other. Because the step is an integer the fade is exact, with no
+accumulated rounding.
+
+Two consequences, both deliberate:
+
+- **The fade and a transition cross-fade multiply.** The level already
+  follows the activation, so a state entered through a cross-fade ramps
+  its layer by both, and a state left through one hands the layer a small
+  level, which the fade then takes to 0 over `fadeTicks − 1` further
+  ticks.
+- **A fading value may be below `rangeMin`.** The spec says of
+  `brain:range` "Clamp before writing rigExec:influence". The range clamps
+  the drive's *value*; the activation and the fade then scale it toward 0,
+  because a layer must be able to fade out whatever its range. A drive
+  with range (0.5, 2) therefore writes values under 0.5 while it fades in
+  or out, and exactly its clamped value once it is fully in.
 
 **Drags.** The drag state of an input then overrides the value above:
 
@@ -434,10 +488,25 @@ An Event output is evaluated only while it is active:
   the trigger already true is a rising edge. An event listed in a state's
   `onExit` is active for one tick only, so it fires on exit whenever its
   trigger is true then.
-- `windowTicks` W: an event that fired on tick T cannot fire again before
-  tick T + W. An edge inside the window is **dropped**, not deferred.
-- A firing event calls `Host::EmitEvent(output, payload, count)` with its
-  payload slots' values as of this tick's commit.
+- An event with `windowTicks` 0 **fires**: every tick its edge condition
+  holds, `Host::EmitEvent(output, EventPhase::Fire, payload, count)`.
+- An event with `windowTicks` W > 0 has a **window** (the spec's
+  `brain:window`, "seconds the event stays open, for hit windows"). When
+  its edge condition holds on tick T and its window is not open, it
+  **opens**: `EmitEvent(output, EventPhase::Open, …)`. On tick T + W it
+  **closes**: `EmitEvent(output, EventPhase::Close, …)`. The close happens
+  on that tick whether or not the output is still active, so every open
+  is followed by exactly one close, W ticks later.
+- While the window is open (ticks T + 1 … T + W − 1) the event cannot
+  open again: an edge there is **dropped**, not deferred. On tick T + W
+  the close goes out first and the edge condition is looked at after it,
+  so the event may open again on that same tick (a `Level` event whose
+  trigger stays true closes and re-opens every W ticks).
+- Every call carries the payload slots' values as of the commit of the
+  tick it is made on: a close carries the values at the close, not those
+  of the open.
+- An open window is instance state: a snapshot holds it, and a restored
+  instance closes it on the same tick.
 
 #### Sensor queries
 
@@ -465,10 +534,12 @@ Calls reach `Host` only inside `Tick`, on the ticking thread, in this order:
 
 1. `MoveCapsule`, once per active capsule Locomotion output, in output order.
 2. `SetRigInput` or `ResetRigInput`, at most one per rig input, in ascending
-   input index (inputs only a drag targets are merged into the same order).
+   input index (inputs only a drag targets, and the resets a `Restore`
+   queued, are merged into the same order).
 3. `CommitRigInputs`, once, **only if** step 2 made at least one call: a
    tick that set and reset nothing does not commit.
-4. `EmitEvent`, in output order.
+4. `EmitEvent`, in output order; for one output, a `Close` before an
+   `Open`.
 5. `QuerySensor`, in sensor order.
 
 The brain ignores the bool the rig calls return: a refused write is the
@@ -495,22 +566,68 @@ What holds it:
   pure function, so a random op gives the same value after a restore or in a
   replay.
 - Values from outside are canonicalised on the way in.
-- Once the instance is warm, `Tick` allocates nothing
-  (`brainRuntimeNoAlloc` replaces `operator new` to prove it).
-- One `Brain` is used from one thread at a time; separate `Brain`s share
-  nothing mutable. The op registry must be filled before the first program
-  is compiled or loaded.
+- **A NaN has one bit pattern.** Arithmetic that produces a NaN (∞ − ∞,
+  0 × ∞) gives the CPU's default one, and CPUs disagree: x86 makes
+  `0xffc00000`, ARM, RISC-V and WebAssembly make `0x7fc00000`. Left alone,
+  that difference would reach slots, snapshots and the rig. So every float
+  is passed through one test where it enters instance state or leaves the
+  brain: an op's output on its way to a wire, a value written to a slot
+  (merges included), a binding's smoothing state, a layer's level and
+  influence, a locomotion velocity, and every value sent to the host. Any
+  NaN there becomes the quiet NaN `0x7fc00000`; sent as a `double` it is
+  `0x7ff8000000000000`. The bits are written explicitly, not taken from a
+  library constant. A NaN stays a NaN (it is never replaced by 0, which
+  would hide the authoring error that made it), and infinities, which are
+  the same on every CPU, pass through untouched. The test is a few integer
+  operations per float component in use: measured on the determinism
+  tests' program (10 ops, 12 slots, 10 outputs; GCC 13 `-O2`, x86-64) it
+  adds about 30 ns to a tick of about 600 ns.
+- `Tick` allocates nothing, from the first tick on: everything a tick
+  uses, the list of fired transitions included, is sized in `Create`
+  (`brainRuntimeNoAlloc` replaces `operator new` to prove it, with a
+  machine taking its 64 transitions per tick and on the ticks after a
+  `Restore`). Outside `Create` and `Restore` two things allocate, neither
+  in an unrecorded tick: `PushDrag` on the first drag of a rig input no
+  output targets, and a recording, which grows as ticks append to it
+  while `SetRecording(true)` is in effect (`brain_c` does not expose
+  recording, so `brain_tick` never allocates).
+- **Threads.** One `Brain` is used from one thread at a time; separate
+  `Brain`s share nothing mutable, so any number may be created, ticked and
+  destroyed on different threads at once. That includes the first `Create`
+  or `Compile` of a process: the op registry registers its built-in ops
+  once, under a lock, and `RegisterOp`, `FindOp`, `GetOp` and `GetOpCount`
+  may be called from any threads at the same time. Lookups happen only
+  when a program is compiled or an instance is created, never in a tick,
+  so the lock costs a tick nothing. A `Program` is immutable and may be
+  shared. A brain linked to an upstream mind reads the mind inside its own
+  `Tick`: tick both on one thread, or keep the mind still meanwhile.
+  `brainOpsThreadsTest` and `brainE2EThreads` run this under
+  ThreadSanitizer in CI.
 
 What it does not cover: bit-identical results across compilers or CPU
-architectures are expected from the rules above but are not tested in this
-pass; the determinism tests run one build against itself.
+architectures are expected from the rules above, and the golden test
+checks one x86-64 build against itself at several optimisation levels and
+with FMA instructions enabled; no other architecture has been run.
+
+## Limits
+
+A program is bounded, so that a small file cannot ask for unbounded memory
+or an unbounded tick. The limits are constants of
+`libs/brainBinary/program.h`; `ValidateProgram` holds them, and so do
+`ReadProgram`, `WriteProgram`, the compiler (`bad-value`, naming the
+table) and `Brain::Create`. The table is in
+[brainexec-format.md](brainexec-format.md#limits). `Create` also requires
+`opStateWords` to be exactly the sum of the state words of the ops the
+program names, computes every table size in `size_t` with an overflow
+check, and returns null with a reason, instead of throwing, when memory
+runs out.
 
 ## Snapshot and restore
 
 `Snapshot` writes the whole mutable state as bytes that are a pure function
 of that state; `Restore` puts it back. Contents, in order:
 
-- a magic, a layout version (2) and a **program hash**: table sizes,
+- a magic, a layout version (3) and a **program hash**: table sizes,
   `opStateWords`, tick rate, instance seed, slot types, output kinds, rig
   targets, and a **content hash** of the program, the FNV-1a 64 of its
   `.brainexec` bytes as `WriteProgram` gives them, computed once in
@@ -522,32 +639,76 @@ of that state; `Restore` puts it back. Contents, in order:
 - per machine: active state, last state, tick count, cross-fade (from, elapsed, length, curve, interruptible);
 - the transitions fired in the last tick;
 - per output: smoothing spring, held flag and last contributed value, layer
-  influence, locomotion velocity, previous trigger, last fire tick;
+  influence, fade step and level, locomotion velocity, previous trigger,
+  last fire tick, whether its event window is open;
 - per rig input: last written value, drag mode and value, release progress,
   pending drag;
 - drag-only rig inputs;
+- which sources are enabled;
 - pushes not yet sampled, tap accumulators, sensor answers in flight;
 - a trailing FNV-1a 64 of every byte before it.
 
-Not in a snapshot: the recording buffer and flag, upstream links, and the
-host. `Restore` refuses, changing nothing, bytes from another program, seed
-or layout version, damaged or truncated bytes, and any index or value that
-does not fit the program. "Another program" is any difference in content,
-down to one constant or one debug label, even when every table has the same
-size; two `Brain`s made from equal programs (the same file loaded twice, or
-a program and its copy read back from its file) exchange snapshots. Layout
-version 2 added the content hash; snapshots of layout 1 are refused. A
-snapshot is for rollback inside one run, not a save format. The size varies with the state (drag-only inputs,
-fired transitions, pending pushes): ask for it each time by calling
-`Snapshot(nullptr, 0)`.
+Not in a snapshot: the recording buffer and flag, upstream links, the
+host, and the rig resets a `Restore` leaves pending (below). `Restore`
+refuses, changing nothing, bytes from another program, seed or layout
+version, damaged or truncated bytes, and any index or value that does not
+fit the program. "Another program" is any difference in content, down to
+one constant or one debug label, even when every table has the same size;
+two `Brain`s made from equal programs (the same file loaded twice, or a
+program and its copy read back from its file) exchange snapshots. Layout
+version 2 added the content hash and version 3 the layer fade, the event
+window flag and the source enables; snapshots of an older layout are
+refused. A snapshot is for rollback inside one run, not a save format. The
+size varies with the state (drag-only inputs, fired transitions, pending
+pushes): ask for it each time by calling `Snapshot(nullptr, 0)`.
+
+`Restore` also refuses a state the program cannot be in, so that bytes
+edited by hand (the trailing hash is no secret) cannot make a tick walk
+somewhere it should not: the entry machine is active; a nested machine is
+active exactly while its parent state is the active state of its machine;
+a machine the entry machine does not reach is inactive and has no state to
+resume; the fired transitions are no more than the machines allow in one
+tick; a fade step is within its `fadeTicks`; an open event window belongs
+to an event with a window and is not yet due; a disabled source has no
+push pending. `ValidateProgram` holds the other half: no machine is nested
+inside itself, among all machines and not only those the entry machine
+reaches, and a goal enters only a state of a machine the entry machine
+reaches. The walks that enter and exit nested machines are loops, not
+recursion, and stop after as many steps as there are machines.
+
+### The rig after a restore
+
+`Restore` puts the brain's state back and makes no `Host` call. The rig
+still holds every input the abandoned ticks set. What happens to them:
+
+- Each rig input (an output's, or one only a drag targets) that the state
+  being left had set and the restored state has not is **queued for a
+  reset**. `GetPendingRigResets()` is the queue, ascending. It is not part
+  of a snapshot, a second `Restore` before a tick adds to it, and a
+  `Restore` to the state the brain is already in queues nothing.
+- The **next `Tick`** issues `Host::ResetRigInput` for each queued input,
+  in its place in the ascending order of that tick's rig calls. An input
+  the tick itself sets or resets is skipped: no input is touched twice in
+  a tick. The tick then commits, and the queue is empty.
+- Inputs that both states had set need no reset: the tick writes every
+  input the restored state holds, as every tick does, whatever kind of
+  output holds it (an active binding, bindings held on exit, a layer in
+  the middle of a fade, a drag held or being released, a procedural
+  root).
+
+After the first tick following a `Restore`, the inputs the rig holds from
+the brain, and their values, are therefore exactly those of a run in which
+the abandoned ticks never happened. Between the `Restore` and that tick
+the rig is stale; a host that evaluates it in between resets the queued
+inputs itself.
 
 ## Recording and replay
 
 With `SetRecording(true)`, every input a tick consumes is appended as an
 `InputEvent` stamped with the tick that consumed it: channel pushes (those
 from upstream links included) and drag samples when step 1 takes them, tap
-feeds as they arrive (stamped with the next tick), and sensor answers on the
-tick whose query took them. `ReplayNextTick(events)` re-applies the events
+feeds and source enable changes as they arrive (stamped with the next
+tick), and sensor answers on the tick whose query took them. `ReplayNextTick(events)` re-applies the events
 of tick `GetTick() + 1`; call it before each `Tick` to reproduce a run. A
 replayed sensor answer is taken in place of asking the host.
 
@@ -591,6 +752,19 @@ recording alone: clear it, or filter it by tick, after a rollback.
   and the outputs its states name stay off.
 - **Non-finite values are refused only at the boundary.** See
   [non-finite values](#between-ticks-what-the-caller-pushes).
+- **Held controls are indices, not a token array.** The spec's manip
+  section has the host write the held flag "plus the held controls as a
+  token array". Tokens are not a brain value type, so the brain's logic
+  sees the held flag only (the manip held slot), and the held controls
+  are available to the host by rig input index through
+  `Brain::GetHeldRigInputs` / `brain_held_rig_inputs`, not as a
+  blackboard token array.
+- **`timer.elapsed` is a float of seconds.** Its tick count saturates at
+  2³² − 1 instead of wrapping, but past 2²⁴ ticks (77 hours at 60 Hz) a
+  float no longer holds every count, so the output moves in steps of more
+  than one tick.
+- **A layer left through a cross-fade lingers for its fade.** See
+  LayerDrive above: the fade scales whatever level the cross-fade left.
 - **The runtime does not interpret sensors.** A sensor's kind, range, field
   of view and tags mean whatever the host makes of them; the brain only
   schedules the query and stores the answer.

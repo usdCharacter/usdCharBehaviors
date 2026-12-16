@@ -128,10 +128,11 @@ RigHost::QuerySensor(uint32_t sensor, Value *result, float *confidence)
 }
 
 void
-RigHost::EmitEvent(uint32_t output, const Value *payload, size_t payloadCount)
+RigHost::EmitEvent(uint32_t output, EventPhase phase, const Value *payload,
+                   size_t payloadCount)
 {
     if (_other)
-        _other->EmitEvent(output, payload, payloadCount);
+        _other->EmitEvent(output, phase, payload, payloadCount);
 }
 
 void

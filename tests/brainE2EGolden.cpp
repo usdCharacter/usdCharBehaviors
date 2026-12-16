@@ -4,11 +4,13 @@
 // equal a constant checked in below. A second constant pins the bytes of
 // the example's .brainexec, so a change of the file format is deliberate.
 //
-// CMake builds this source several times: at -O0 and at -O2 against the
-// libraries as built, and with brainRuntime's and brainOps's sources
-// compiled into the test at -O0. The same constants hold for all of
-// them; that is the in-tree check that the float math does not depend on
-// the optimisation level.
+// CMake builds this source several times: against the libraries as
+// built, and with every source of brainBinary, brainOps, brainCompile and
+// brainRuntime compiled into the test at -O0, at -O2, at -O3 and, on
+// x86-64, at -O2 with FMA instructions allowed (-mfma). The same
+// constants hold for all of them; that is the in-tree check that the
+// float math depends neither on the optimisation level nor on what the
+// compiler may contract.
 #include "e2eSupport.h"
 #include "exampleBrain.h"
 
@@ -24,7 +26,7 @@ namespace {
 
 // Update these only for a deliberate change of behaviour or format; the
 // test prints the values it computed when they differ.
-const uint64_t kGoldenRunDigest = 0x58cf1f2e43bff532ull;
+const uint64_t kGoldenRunDigest = 0x0f15d0434f205535ull;
 const uint64_t kGoldenBrainexecDigest = 0x6cf285ba4417dba4ull;
 
 const uint64_t kTicks = 600;
@@ -105,8 +107,13 @@ Feed(const ExampleBrain &e, Runner *runner, Xorshift *rng,
 
 } // namespace
 
+// The FMA variant names this function itself and supplies its own main.
+#ifndef BRAIN_E2E_GOLDEN_MAIN
+#define BRAIN_E2E_GOLDEN_MAIN main
+#endif
+
 int
-main()
+BRAIN_E2E_GOLDEN_MAIN()
 {
     const ExampleBrain e = BuildExampleBrain();
     const std::shared_ptr<const Program> program = CompileDesc(e.desc);

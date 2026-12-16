@@ -160,8 +160,12 @@ transition, output and op name index inside its table; value types known,
 a slot's initial value and a channel's default of the declared type (an
 event channel may fill a bool slot); a slot write's source of its slot's
 type; machine and state links that agree in both directions, an initial
-state that is the machine's child, at least one transition per tick; a
-transition that stays in its machine; a guard and an event trigger that are
+state that is the machine's child, between 1 and 64 transitions per tick,
+an entry machine that is top-level, no machine nested inside itself
+(among all machines, whether or not the entry machine reaches them) and
+none nested deeper than 64; a transition that stays in its machine; a
+goal whose enter state belongs to the entry machine or a machine nested
+in it; a guard and an event trigger that are
 bool, a weight and a goal score that are float, a locomotion move that is
 float2 or float3; an output named by a state not marked `always`; a tap
 with a rig op output, a sensor with a non-zero period.
@@ -183,6 +187,36 @@ A file that breaks one of these is refused by `ReadProgram` like any other
 invalid program, and `WriteProgram` does not write one. The format itself
 did not change: these are rules about values the version 1 layout already
 held, so the format version stays 1.
+
+### Limits
+
+`ValidateProgram` checks sizes before anything else, so a program over a
+limit is refused without its tables being walked. The limits are named
+constants of `libs/brainBinary/program.h`. They are **not part of the
+encoding**: counts are still `u32` on disk, the bytes of every program
+within the limits are what they were, and the format version stays 1. A
+file over a limit is an invalid program (step 10 of the reading order),
+for example "the source table has 6000 entries, the limit is 256".
+
+| Limit | Value | Constant |
+|---|---|---|
+| slots, ops, op names, wires, slot writes, states, transitions, outputs | 1,048,576 each | `kMaxSlots`, `kMaxOps`, `kMaxWires`, `kMaxSlotWrites`, `kMaxStates`, `kMaxTransitions`, `kMaxOutputs` |
+| channels | 4,096 | `kMaxChannels` |
+| sources | 256 | `kMaxSources` |
+| machines, taps, sensors, goals | 65,536 each | `kMaxMachines`, `kMaxTaps`, `kMaxSensors`, `kMaxGoals` |
+| `maxTransitionsPerTick` of a machine | 64 | `kMaxTransitionsPerTick` |
+| depth of nested machines (the entry machine is 1) | 64 | `kMaxMachineDepth` |
+| `opStateWords` | 255 × the number of ops | `kMaxOpStateWords` |
+
+Why these: an instance allocates in proportion to the tables, and to
+channels × sources for the pending pushes (at most about a million
+entries), so the limits bound what a file of a few bytes per entry can
+make `Brain::Create` allocate; `maxTransitionsPerTick` and the machine
+count bound the work of one tick; the nesting depth bounds the machine
+walks. `opStateWords` cannot be checked exactly without the op registry
+(an op has at most 255 state words); `Brain::Create`, which has the
+registry, requires it to equal the sum of the state words of the ops the
+program names, and refuses any other value.
 
 It does not consult the op registry. Op arity, input and output types, op
 versions and evaluation order are checked by `Brain::Create`, which is the

@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -71,6 +72,36 @@ IsFinite(const Value &v)
     return true;
 }
 
+/// The one NaN the brain stores and sends. A NaN made by arithmetic has
+/// the CPU's default pattern (0xffc00000 on x86, 0x7fc00000 on ARM, RISC-V
+/// and wasm), so every float is passed through CanonNaN where it enters
+/// instance state or leaves for the host.
+inline constexpr uint32_t kCanonNaNBits = 0x7fc00000u;
+
+/// \p v, or the canonical quiet NaN when \p v is any NaN. Infinities and
+/// every other value pass through bit for bit.
+inline float
+CanonNaN(float v)
+{
+    uint32_t bits;
+    std::memcpy(&bits, &v, sizeof(bits));
+    if ((bits & 0x7fffffffu) > 0x7f800000u) {
+        bits = kCanonNaNBits;
+        std::memcpy(&v, &bits, sizeof(v));
+    }
+    return v;
+}
+
+/// CanonNaN over the float components \p v's type uses; the others are
+/// zero by Value's invariant.
+inline void
+CanonNaNs(Value &v)
+{
+    const int n = ValueTypeFloatCount(v.type);
+    for (int k = 0; k < n; ++k)
+        v.f[k] = CanonNaN(v.f[k]);
+}
+
 /// The host kind a dragged value takes when no output targets its input.
 inline uint8_t
 InferHostKind(ValueType t)
@@ -111,13 +142,16 @@ struct OutputState {
     bool hasLast = false; // lastValue is what it last contributed
     Value lastValue;
     // LayerDrive
-    float influence = 0;
+    float influence = 0;   // what it contributes while writing
     bool writing = false;
+    uint32_t fadeStep = 0; // 0 .. fadeTicks; the fade weight's numerator
+    float level = 0;       // clamped value * activation, last active tick
     // Locomotion
     float velocity[3] = {0, 0, 0};
     // Event
     bool prevTrigger = false;
-    uint64_t lastFire = 0; // tick it last fired; 0 if never
+    uint64_t lastFire = 0; // tick it last fired or opened; 0 if never
+    bool open = false;     // its window is open (windowTicks > 0)
 };
 
 inline constexpr uint8_t kDragNone = 0;
@@ -165,6 +199,7 @@ struct State {
     std::vector<OutputState> outputs;
     std::vector<TargetState> targets;      // program targets, by rigInput
     std::vector<TargetState> extraTargets; // drag-only targets, by rigInput
+    std::vector<uint8_t> sourceEnabled;    // per source, 0 or 1
     std::vector<uint8_t> pushSet;          // [channel * sources + source]
     std::vector<Value> pushValue;
     std::vector<TapState> taps;
@@ -205,6 +240,8 @@ struct Brain::Impl {
     std::vector<const OpInfo *> opInfos;
     std::vector<uint32_t> breakOps;     // ops with breaksCycle, in order
     std::vector<uint32_t> machineOrder; // reachable machines, parents first
+    std::vector<uint8_t> machineReached; // per machine: it is in machineOrder
+    size_t firedMax = 0; // most transitions one tick can take
     std::vector<std::vector<uint32_t>> stateHold; // onEnter + onUpdate, deduped
     std::vector<uint32_t> outputTarget;  // output -> index in state.targets
     std::vector<uint32_t> targetFirst;   // target -> first in targetOutputs
@@ -222,6 +259,10 @@ struct Brain::Impl {
     bool rigTouched = false;
 
     detail::State state;
+
+    /// Rig inputs the host still holds from ticks a Restore abandoned,
+    /// ascending; the next tick resets them. Not instance state.
+    std::vector<uint32_t> pendingResets;
 
     bool recording = false;
     std::vector<InputEvent> events;
@@ -245,7 +286,6 @@ struct Brain::Impl {
     void WriteSlot(uint32_t slot, const Value &value, float confidence,
                    uint32_t source);
     void ExitState(uint32_t state);
-    void Deactivate(uint32_t machine);
     void Activate(uint32_t machine, uint32_t state, bool resumed);
     void TakeTransition(uint32_t machine, uint32_t transition);
     void ForceState(uint32_t state);
@@ -259,7 +299,8 @@ struct Brain::Impl {
     bool BrainValue(uint32_t target, Value *out);
     void UpdateBinding(uint32_t output, detail::Blend *blend, bool *anyHeld);
     bool UpdateLayerDrive(uint32_t output, float *influence);
-    void FinishTarget(detail::TargetState &target, const Value *brainValue);
+    bool FinishTarget(detail::TargetState &target, const Value *brainValue);
+    void EmitEvent(uint32_t output, EventPhase phase);
     void FireEvents();
     void QuerySensors();
 

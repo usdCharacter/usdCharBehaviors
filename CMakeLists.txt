@@ -50,6 +50,9 @@ brain_read_constant(USDBRAIN_C_API_VERSION
 message(STATUS "usdBrain ${PROJECT_VERSION}: .brainexec format "
                "${USDBRAIN_FORMAT_VERSION}, C API ${USDBRAIN_C_API_VERSION}")
 
+# brainOps locks its registry; its users inherit the thread library.
+find_package(Threads REQUIRED)
+
 # The USD-free band. None of these may include an OpenUSD header;
 # cmake/checkNoUsdHeaders.cmake fails the build on one.
 include(cmake/brainFlags.cmake)

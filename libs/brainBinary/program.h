@@ -21,6 +21,33 @@ namespace brain {
 inline constexpr uint32_t kBrainFormatVersion = 1;
 inline constexpr uint32_t kNone = 0xffffffffu;
 
+/// Upper limits of a program, so a small file cannot make an instance
+/// allocate or run without bound. ValidateProgram refuses a program over
+/// any of them (and so do ReadProgram, WriteProgram, the compiler and
+/// Brain::Create). They are not part of the .brainexec encoding.
+inline constexpr uint32_t kMaxSlots = 1u << 20;
+inline constexpr uint32_t kMaxOps = 1u << 20;
+inline constexpr uint32_t kMaxWires = 1u << 20;
+inline constexpr uint32_t kMaxSlotWrites = 1u << 20;
+inline constexpr uint32_t kMaxStates = 1u << 20;
+inline constexpr uint32_t kMaxTransitions = 1u << 20;
+inline constexpr uint32_t kMaxOutputs = 1u << 20;
+/// Channels times sources is the size of the pending push table.
+inline constexpr uint32_t kMaxChannels = 4096;
+inline constexpr uint32_t kMaxSources = 256;
+inline constexpr uint32_t kMaxMachines = 1u << 16;
+inline constexpr uint32_t kMaxTaps = 1u << 16;
+inline constexpr uint32_t kMaxSensors = 1u << 16;
+inline constexpr uint32_t kMaxGoals = 1u << 16;
+/// Most transitions one machine may take in one tick
+/// (MachineDef::maxTransitionsPerTick).
+inline constexpr uint32_t kMaxTransitionsPerTick = 64;
+/// Deepest nesting of state machines: the entry machine is depth 1.
+inline constexpr uint32_t kMaxMachineDepth = 64;
+/// Most state words one op may have (OpInfo::stateWords is a uint8_t), so
+/// Program::opStateWords is at most ops.size() times this.
+inline constexpr uint32_t kMaxOpStateWords = 255;
+
 enum class RefKind : uint8_t { None = 0, Const = 1, Slot = 2, Wire = 3 };
 
 /// Where an input value comes from: nothing, a constant, a blackboard slot
@@ -48,6 +75,8 @@ struct SourceDef {
     SourceKind kind = SourceKind::Player;
     int32_t priority = 0;
     Arbitration arbitration = Arbitration::Override;
+    /// Whether an instance starts with the source on; the runtime's
+    /// SetSourceEnabled switches it afterwards.
     bool enabled = true;
     /// True when the source is fed by another brain's out channels of the
     /// same channel label (a USD-authored mind); bound at run time.
@@ -92,7 +121,7 @@ struct SlotWriteDef {
 struct MachineDef {
     uint32_t initialState = kNone;
     uint32_t parentState = kNone; // kNone for a top-level machine
-    uint32_t maxTransitionsPerTick = 1;
+    uint32_t maxTransitionsPerTick = 1; // 1 .. kMaxTransitionsPerTick
     std::vector<uint32_t> states;
     std::string label;
 };
@@ -153,7 +182,9 @@ struct OutputDef {
     Ref weight; // None means 1
     float smoothing = 0; // seconds, critically damped, in tick time
     bool holdOnExit = false;
-    // LayerDrive
+    // LayerDrive: the source (or `value`) is clamped to the range and
+    // scaled by the activation; the influence then fades in and out over
+    // fadeTicks ticks, linearly, whatever the range.
     float value = 1;
     uint32_t fadeTicks = 0;
     float rangeMin = 0, rangeMax = 1;
@@ -161,6 +192,8 @@ struct OutputDef {
     // Event
     Ref trigger;
     EventEdge edge = EventEdge::Rising;
+    /// 0: the event fires. W > 0: it opens when it triggers and closes W
+    /// ticks later, and cannot open again in between.
     uint32_t windowTicks = 0;
     std::vector<uint32_t> payloadSlots;
 
@@ -231,6 +264,8 @@ struct Program {
     std::vector<std::string> opNames;
     std::vector<OpDef> ops; // evaluation order
     std::vector<ValueType> wires; // type of every wire
+    /// The sum of the ops' OpInfo::stateWords; Brain::Create refuses any
+    /// other value.
     uint32_t opStateWords = 0;
     std::vector<SlotWriteDef> slotWrites;
     std::vector<MachineDef> machines;

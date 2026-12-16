@@ -55,7 +55,7 @@ const Note kNotes[] = {
     {"bool.fromEvent", "true on the tick the event fires"},
     {"timer.elapsed",
      "seconds `a` has been true, counted in ticks (one tick's worth on the "
-     "first true tick); 0 while false"},
+     "first true tick); 0 while false. The count saturates, it does not wrap"},
     {"edge.rising", "true for one tick when `a` goes false to true"},
     {"edge.falling", "true for one tick when `a` goes true to false"},
     {"bool.latch", "`set` turns it on, `reset` turns it off; `reset` wins"},

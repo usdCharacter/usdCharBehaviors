@@ -6,8 +6,11 @@
 #include "brainRuntime/runtime.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <memory>
 #include <new>
 #include <string>
@@ -15,7 +18,8 @@
 
 /// brain_c: the C API over brainRuntime. Every entry point tolerates null
 /// handles and pointers and out-of-range indices, and no C++ exception
-/// leaves it: a body that throws returns the function's failure value.
+/// leaves it: a body that throws returns the function's failure value,
+/// and a brain_tick that throws marks its instance failed.
 
 static_assert(int(BRAIN_BOOL) == int(brain::ValueType::Bool), "value types");
 static_assert(int(BRAIN_INT) == int(brain::ValueType::Int), "value types");
@@ -34,6 +38,11 @@ static_assert(int(BRAIN_OUTPUT_EVENT) == int(brain::OutputKind::Event),
               "output kinds");
 static_assert(int(BRAIN_OUTPUT_LOCOMOTION) == int(brain::OutputKind::Locomotion),
               "output kinds");
+static_assert(int(BRAIN_PHASE_FIRE) == int(brain::EventPhase::Fire), "phases");
+static_assert(int(BRAIN_PHASE_OPEN) == int(brain::EventPhase::Open), "phases");
+static_assert(int(BRAIN_PHASE_CLOSE) == int(brain::EventPhase::Close), "phases");
+static_assert(offsetof(brain_host, struct_size) == 0,
+              "struct_size is the first member of brain_host");
 
 struct brain_program {
     std::shared_ptr<const brain::Program> program;
@@ -103,16 +112,26 @@ SetErrorLiteral(char **error, const char *text) noexcept
 
 const char kThrew[] = "an internal error was thrown";
 
+/// The size of brain_host in API version 1, which ends with move_capsule:
+/// the smallest struct_size brain_create takes. Callbacks appended later
+/// do not change it.
+constexpr size_t kHostSizeV1 =
+    offsetof(brain_host, move_capsule) + sizeof(brain_host::move_capsule);
+
 /// brain::Host over the engine's callbacks. A null callback drops the
 /// call: rig writes report false, a sensor gives no answer.
 class CallbackHost : public brain::Host {
 public:
+    /// Takes the first struct_size bytes of \p host, which the caller
+    /// checked is at least kHostSizeV1; members past them stay null.
     CallbackHost(const brain_host *host, const brain::Program &program)
         : _program(program)
     {
         std::memset(&_host, 0, sizeof(_host));
         if (host)
-            _host = *host;
+            std::memcpy(&_host, host,
+                        std::min(size_t(host->struct_size), sizeof(_host)));
+        _host.struct_size = uint32_t(sizeof(_host));
         size_t payloadMax = 0;
         for (const brain::OutputDef &output : program.outputs)
             payloadMax = std::max(payloadMax, output.payloadSlots.size());
@@ -163,8 +182,8 @@ public:
         return true;
     }
 
-    void EmitEvent(uint32_t output, const brain::Value *payload,
-                   size_t payloadCount) override
+    void EmitEvent(uint32_t output, brain::EventPhase phase,
+                   const brain::Value *payload, size_t payloadCount) override
     {
         if (!_host.emit_event)
             return;
@@ -172,7 +191,7 @@ public:
             _payload.resize(payloadCount);
         for (size_t k = 0; k < payloadCount; ++k)
             FromValue(payload[k], &_payload[k]);
-        _host.emit_event(_host.ctx, output,
+        _host.emit_event(_host.ctx, output, uint8_t(phase),
                          payloadCount ? _payload.data() : nullptr, payloadCount);
     }
 
@@ -215,30 +234,64 @@ Get(const brain_program *program)
 
 } // namespace
 
-struct brain_instance {
+namespace {
+
+/// What a brain_instance handle owns, shared with every instance linked
+/// to it as their upstream mind: a body's brain::Brain reads its mind's
+/// on each tick, so the mind's Core lives until the last of them lets go.
+struct Core {
     // Declared in this order so the brain goes before the host it calls
     // and the program it reads.
     std::shared_ptr<const brain::Program> program;
     std::unique_ptr<CallbackHost> host;
     std::unique_ptr<brain::Brain> brain;
+    /// Per source, the mind brain_set_upstream linked, or null.
+    std::vector<std::shared_ptr<Core>> minds;
+    /// Set when an exception escaped brain_tick; cleared by a restore.
+    bool failed = false;
+    char error[256] = "";
+
+    void Fail(const char *what) noexcept
+    {
+        failed = true;
+        std::snprintf(error, sizeof(error), "brain_tick threw: %s",
+                      what ? what : "an unknown exception");
+    }
+};
+
+/// \p count as the uint32_t a C caller gets, and at most \p cap entries
+/// of \p from copied to \p to.
+uint32_t
+CopyIndices(const uint32_t *from, size_t count, uint32_t *to, uint32_t cap)
+{
+    if (to)
+        for (size_t k = 0; k < count && k < cap; ++k)
+            to[k] = from[k];
+    return Count(count);
+}
+
+} // namespace
+
+struct brain_instance {
+    std::shared_ptr<Core> core;
 };
 
 extern "C" {
 
 uint32_t
-brain_api_version(void)
+BRAIN_C_CALL brain_api_version(void)
 {
     return BRAIN_C_API_VERSION;
 }
 
 uint32_t
-brain_format_version(void)
+BRAIN_C_CALL brain_format_version(void)
 {
     return brain::kBrainFormatVersion;
 }
 
 brain_program *
-brain_load(const uint8_t *bytes, size_t size, char **error)
+BRAIN_C_CALL brain_load(const uint8_t *bytes, size_t size, char **error)
 {
     if (error)
         *error = nullptr;
@@ -263,7 +316,7 @@ brain_load(const uint8_t *bytes, size_t size, char **error)
 }
 
 void
-brain_program_free(brain_program *program)
+BRAIN_C_CALL brain_program_free(brain_program *program)
 {
     try {
         delete program;
@@ -272,48 +325,48 @@ brain_program_free(brain_program *program)
 }
 
 void
-brain_free_string(char *text)
+BRAIN_C_CALL brain_free_string(char *text)
 {
     std::free(text);
 }
 
 uint64_t
-brain_program_rig_hash(const brain_program *program)
+BRAIN_C_CALL brain_program_rig_hash(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? p->rig.tableHash : 0;
 }
 
 uint32_t
-brain_program_rigexec_format(const brain_program *program)
+BRAIN_C_CALL brain_program_rigexec_format(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? p->rig.rigexecFormatVersion : 0;
 }
 
 uint32_t
-brain_program_registry_abi(const brain_program *program)
+BRAIN_C_CALL brain_program_registry_abi(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? p->rig.registryAbiVersion : 0;
 }
 
 double
-brain_program_tick_rate(const brain_program *program)
+BRAIN_C_CALL brain_program_tick_rate(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? p->tickRate : 0.0;
 }
 
 uint64_t
-brain_program_seed(const brain_program *program)
+BRAIN_C_CALL brain_program_seed(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? p->seed : 0;
 }
 
 uint8_t
-brain_program_tap_type(const brain_program *program, uint32_t tap)
+BRAIN_C_CALL brain_program_tap_type(const brain_program *program, uint32_t tap)
 {
     const brain::Program *p = Get(program);
     if (!p || tap >= p->taps.size() || p->taps[tap].slot >= p->slots.size())
@@ -322,7 +375,7 @@ brain_program_tap_type(const brain_program *program, uint32_t tap)
 }
 
 const char *
-brain_program_sensor_label(const brain_program *program, uint32_t sensor)
+BRAIN_C_CALL brain_program_sensor_label(const brain_program *program, uint32_t sensor)
 {
     const brain::Program *p = Get(program);
     return p && sensor < p->sensors.size() ? p->sensors[sensor].label.c_str()
@@ -330,7 +383,7 @@ brain_program_sensor_label(const brain_program *program, uint32_t sensor)
 }
 
 uint8_t
-brain_program_sensor_kind(const brain_program *program, uint32_t sensor)
+BRAIN_C_CALL brain_program_sensor_kind(const brain_program *program, uint32_t sensor)
 {
     const brain::Program *p = Get(program);
     return p && sensor < p->sensors.size() ? uint8_t(p->sensors[sensor].kind)
@@ -338,21 +391,21 @@ brain_program_sensor_kind(const brain_program *program, uint32_t sensor)
 }
 
 float
-brain_program_sensor_range(const brain_program *program, uint32_t sensor)
+BRAIN_C_CALL brain_program_sensor_range(const brain_program *program, uint32_t sensor)
 {
     const brain::Program *p = Get(program);
     return p && sensor < p->sensors.size() ? p->sensors[sensor].range : 0.0f;
 }
 
 float
-brain_program_sensor_fov(const brain_program *program, uint32_t sensor)
+BRAIN_C_CALL brain_program_sensor_fov(const brain_program *program, uint32_t sensor)
 {
     const brain::Program *p = Get(program);
     return p && sensor < p->sensors.size() ? p->sensors[sensor].fov : 0.0f;
 }
 
 uint32_t
-brain_program_sensor_origin_input(const brain_program *program, uint32_t sensor)
+BRAIN_C_CALL brain_program_sensor_origin_input(const brain_program *program, uint32_t sensor)
 {
     const brain::Program *p = Get(program);
     return p && sensor < p->sensors.size() ? p->sensors[sensor].originInput
@@ -360,7 +413,7 @@ brain_program_sensor_origin_input(const brain_program *program, uint32_t sensor)
 }
 
 uint8_t
-brain_program_sensor_result_type(const brain_program *program, uint32_t sensor)
+BRAIN_C_CALL brain_program_sensor_result_type(const brain_program *program, uint32_t sensor)
 {
     const brain::Program *p = Get(program);
     if (!p || sensor >= p->sensors.size() ||
@@ -370,14 +423,14 @@ brain_program_sensor_result_type(const brain_program *program, uint32_t sensor)
 }
 
 uint32_t
-brain_program_sensor_period_ticks(const brain_program *program, uint32_t sensor)
+BRAIN_C_CALL brain_program_sensor_period_ticks(const brain_program *program, uint32_t sensor)
 {
     const brain::Program *p = Get(program);
     return p && sensor < p->sensors.size() ? p->sensors[sensor].periodTicks : 0;
 }
 
 uint32_t
-brain_program_sensor_filter_tag_count(const brain_program *program,
+BRAIN_C_CALL brain_program_sensor_filter_tag_count(const brain_program *program,
                                       uint32_t sensor)
 {
     const brain::Program *p = Get(program);
@@ -387,7 +440,7 @@ brain_program_sensor_filter_tag_count(const brain_program *program,
 }
 
 const char *
-brain_program_sensor_filter_tag(const brain_program *program, uint32_t sensor,
+BRAIN_C_CALL brain_program_sensor_filter_tag(const brain_program *program, uint32_t sensor,
                                 uint32_t tag)
 {
     const brain::Program *p = Get(program);
@@ -400,7 +453,7 @@ brain_program_sensor_filter_tag(const brain_program *program, uint32_t sensor,
 /* 0 when an array is NULL while its count is not; a real hash is never 0.
  * A NULL name hashes as the empty name. */
 uint64_t
-brain_hash_rig_table(const char *const *input_names, const uint8_t *input_kinds,
+BRAIN_C_CALL brain_hash_rig_table(const char *const *input_names, const uint8_t *input_kinds,
                      size_t input_count, const char *const *op_output_names,
                      size_t op_output_count)
 {
@@ -427,7 +480,7 @@ brain_hash_rig_table(const char *const *input_names, const uint8_t *input_kinds,
  * hash already computed. rig_hash 0 says no rig is bound: the program
  * must then be pinned to none, and the versions are not compared. */
 int
-brain_program_check_rig(const brain_program *program, uint64_t rig_hash,
+BRAIN_C_CALL brain_program_check_rig(const brain_program *program, uint64_t rig_hash,
                         uint32_t rigexec_format, uint32_t registry_abi,
                         char **error)
 {
@@ -468,14 +521,14 @@ brain_program_check_rig(const brain_program *program, uint64_t rig_hash,
 }
 
 uint32_t
-brain_program_channel_count(const brain_program *program)
+BRAIN_C_CALL brain_program_channel_count(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? Count(p->channels.size()) : 0;
 }
 
 uint32_t
-brain_program_find_channel(const brain_program *program, const char *label)
+BRAIN_C_CALL brain_program_find_channel(const brain_program *program, const char *label)
 {
     try {
         const brain::Program *p = Get(program);
@@ -487,7 +540,7 @@ brain_program_find_channel(const brain_program *program, const char *label)
 
 /* The string lives as long as the program. */
 const char *
-brain_program_channel_label(const brain_program *program, uint32_t channel)
+BRAIN_C_CALL brain_program_channel_label(const brain_program *program, uint32_t channel)
 {
     const brain::Program *p = Get(program);
     return p && channel < p->channels.size() ? p->channels[channel].label.c_str()
@@ -496,7 +549,7 @@ brain_program_channel_label(const brain_program *program, uint32_t channel)
 
 /* 0xff for a NULL program or a channel out of range. */
 uint8_t
-brain_program_channel_type(const brain_program *program, uint32_t channel)
+BRAIN_C_CALL brain_program_channel_type(const brain_program *program, uint32_t channel)
 {
     const brain::Program *p = Get(program);
     return p && channel < p->channels.size() ? uint8_t(p->channels[channel].type)
@@ -504,7 +557,7 @@ brain_program_channel_type(const brain_program *program, uint32_t channel)
 }
 
 int
-brain_program_channel_is_out(const brain_program *program, uint32_t channel)
+BRAIN_C_CALL brain_program_channel_is_out(const brain_program *program, uint32_t channel)
 {
     const brain::Program *p = Get(program);
     return p && channel < p->channels.size() &&
@@ -512,14 +565,14 @@ brain_program_channel_is_out(const brain_program *program, uint32_t channel)
 }
 
 uint32_t
-brain_program_source_count(const brain_program *program)
+BRAIN_C_CALL brain_program_source_count(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? Count(p->sources.size()) : 0;
 }
 
 uint32_t
-brain_program_find_source(const brain_program *program, const char *label)
+BRAIN_C_CALL brain_program_find_source(const brain_program *program, const char *label)
 {
     try {
         const brain::Program *p = Get(program);
@@ -530,7 +583,7 @@ brain_program_find_source(const brain_program *program, const char *label)
 }
 
 const char *
-brain_program_source_label(const brain_program *program, uint32_t source)
+BRAIN_C_CALL brain_program_source_label(const brain_program *program, uint32_t source)
 {
     const brain::Program *p = Get(program);
     return p && source < p->sources.size() ? p->sources[source].label.c_str()
@@ -538,35 +591,35 @@ brain_program_source_label(const brain_program *program, uint32_t source)
 }
 
 uint32_t
-brain_program_tap_count(const brain_program *program)
+BRAIN_C_CALL brain_program_tap_count(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? Count(p->taps.size()) : 0;
 }
 
 uint32_t
-brain_program_tap_rig_output(const brain_program *program, uint32_t tap)
+BRAIN_C_CALL brain_program_tap_rig_output(const brain_program *program, uint32_t tap)
 {
     const brain::Program *p = Get(program);
     return p && tap < p->taps.size() ? p->taps[tap].rigOpOutput : BRAIN_NONE;
 }
 
 uint32_t
-brain_program_tap_slot(const brain_program *program, uint32_t tap)
+BRAIN_C_CALL brain_program_tap_slot(const brain_program *program, uint32_t tap)
 {
     const brain::Program *p = Get(program);
     return p && tap < p->taps.size() ? p->taps[tap].slot : BRAIN_NONE;
 }
 
 const char *
-brain_program_tap_label(const brain_program *program, uint32_t tap)
+BRAIN_C_CALL brain_program_tap_label(const brain_program *program, uint32_t tap)
 {
     const brain::Program *p = Get(program);
     return p && tap < p->taps.size() ? p->taps[tap].label.c_str() : nullptr;
 }
 
 uint32_t
-brain_program_output_count(const brain_program *program)
+BRAIN_C_CALL brain_program_output_count(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? Count(p->outputs.size()) : 0;
@@ -574,7 +627,7 @@ brain_program_output_count(const brain_program *program)
 
 /* The string lives as long as the program. */
 const char *
-brain_program_output_label(const brain_program *program, uint32_t output)
+BRAIN_C_CALL brain_program_output_label(const brain_program *program, uint32_t output)
 {
     const brain::Program *p = Get(program);
     return p && output < p->outputs.size() ? p->outputs[output].label.c_str()
@@ -582,7 +635,7 @@ brain_program_output_label(const brain_program *program, uint32_t output)
 }
 
 uint8_t
-brain_program_output_kind(const brain_program *program, uint32_t output)
+BRAIN_C_CALL brain_program_output_kind(const brain_program *program, uint32_t output)
 {
     const brain::Program *p = Get(program);
     return p && output < p->outputs.size() ? uint8_t(p->outputs[output].kind)
@@ -590,21 +643,21 @@ brain_program_output_kind(const brain_program *program, uint32_t output)
 }
 
 uint32_t
-brain_program_sensor_count(const brain_program *program)
+BRAIN_C_CALL brain_program_sensor_count(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? Count(p->sensors.size()) : 0;
 }
 
 uint32_t
-brain_program_slot_count(const brain_program *program)
+BRAIN_C_CALL brain_program_slot_count(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? Count(p->slots.size()) : 0;
 }
 
 uint32_t
-brain_program_find_slot(const brain_program *program, const char *label)
+BRAIN_C_CALL brain_program_find_slot(const brain_program *program, const char *label)
 {
     try {
         const brain::Program *p = Get(program);
@@ -615,7 +668,7 @@ brain_program_find_slot(const brain_program *program, const char *label)
 }
 
 uint8_t
-brain_program_slot_type(const brain_program *program, uint32_t slot)
+BRAIN_C_CALL brain_program_slot_type(const brain_program *program, uint32_t slot)
 {
     const brain::Program *p = Get(program);
     return p && slot < p->slots.size() ? uint8_t(p->slots[slot].type)
@@ -623,21 +676,21 @@ brain_program_slot_type(const brain_program *program, uint32_t slot)
 }
 
 const char *
-brain_program_slot_label(const brain_program *program, uint32_t slot)
+BRAIN_C_CALL brain_program_slot_label(const brain_program *program, uint32_t slot)
 {
     const brain::Program *p = Get(program);
     return p && slot < p->slots.size() ? p->slots[slot].label.c_str() : nullptr;
 }
 
 uint32_t
-brain_program_machine_count(const brain_program *program)
+BRAIN_C_CALL brain_program_machine_count(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? Count(p->machines.size()) : 0;
 }
 
 const char *
-brain_program_machine_label(const brain_program *program, uint32_t machine)
+BRAIN_C_CALL brain_program_machine_label(const brain_program *program, uint32_t machine)
 {
     const brain::Program *p = Get(program);
     return p && machine < p->machines.size() ? p->machines[machine].label.c_str()
@@ -645,14 +698,14 @@ brain_program_machine_label(const brain_program *program, uint32_t machine)
 }
 
 uint32_t
-brain_program_state_count(const brain_program *program)
+BRAIN_C_CALL brain_program_state_count(const brain_program *program)
 {
     const brain::Program *p = Get(program);
     return p ? Count(p->states.size()) : 0;
 }
 
 const char *
-brain_program_state_label(const brain_program *program, uint32_t state)
+BRAIN_C_CALL brain_program_state_label(const brain_program *program, uint32_t state)
 {
     const brain::Program *p = Get(program);
     return p && state < p->states.size() ? p->states[state].label.c_str()
@@ -662,7 +715,7 @@ brain_program_state_label(const brain_program *program, uint32_t state)
 /* The instance shares ownership of the program's tables: the
  * brain_program handle may be freed first. */
 brain_instance *
-brain_create(const brain_program *program, const brain_host *host,
+BRAIN_C_CALL brain_create(const brain_program *program, const brain_host *host,
              uint64_t seed, char **error)
 {
     if (error)
@@ -672,17 +725,27 @@ brain_create(const brain_program *program, const brain_host *host,
             SetError(error, "no program");
             return nullptr;
         }
-        auto instance = std::make_unique<brain_instance>();
-        instance->program = program->program;
-        instance->host =
-            std::make_unique<CallbackHost>(host, *instance->program);
+        if (host && host->struct_size < kHostSizeV1) {
+            SetError(error,
+                     "brain_host.struct_size is " +
+                         std::to_string(host->struct_size) +
+                         "; set it to sizeof(brain_host), at least " +
+                         std::to_string(kHostSizeV1));
+            return nullptr;
+        }
+        auto core = std::make_shared<Core>();
+        core->program = program->program;
+        core->host = std::make_unique<CallbackHost>(host, *core->program);
         std::string why;
-        instance->brain = brain::Brain::Create(instance->program,
-                                               instance->host.get(), seed, &why);
-        if (!instance->brain) {
+        core->brain = brain::Brain::Create(core->program, core->host.get(),
+                                           seed, &why);
+        if (!core->brain) {
             SetError(error, why);
             return nullptr;
         }
+        core->minds.resize(core->program->sources.size());
+        auto instance = std::make_unique<brain_instance>();
+        instance->core = std::move(core);
         return instance.release();
     } catch (...) {
         SetErrorLiteral(error, kThrew);
@@ -690,30 +753,42 @@ brain_create(const brain_program *program, const brain_host *host,
     }
 }
 
+/* Nothing ticks this handle's brain again, so its own upstream links go
+ * first: two instances linked to each other then cannot keep each other
+ * alive. Its Core lives on while another instance is linked to it. */
 void
-brain_destroy(brain_instance *brain)
+BRAIN_C_CALL brain_destroy(brain_instance *brain)
 {
     try {
+        if (brain) {
+            Core &core = *brain->core;
+            for (size_t s = 0; s < core.minds.size(); ++s) {
+                if (!core.minds[s])
+                    continue;
+                core.brain->SetUpstream(uint32_t(s), nullptr, nullptr);
+                core.minds[s].reset();
+            }
+        }
         delete brain;
     } catch (...) {
     }
 }
 
 int
-brain_push_input(brain_instance *brain, uint32_t channel,
+BRAIN_C_CALL brain_push_input(brain_instance *brain, uint32_t channel,
                  const brain_value *value)
 {
     return brain_push_input_from(brain, channel, 0, value);
 }
 
 int
-brain_push_input_from(brain_instance *brain, uint32_t channel, uint32_t source,
+BRAIN_C_CALL brain_push_input_from(brain_instance *brain, uint32_t channel, uint32_t source,
                       const brain_value *value)
 {
     try {
         brain::Value v;
-        return brain && ToValue(value, &v) &&
-               brain->brain->PushInput(channel, source, v);
+        return brain && !brain->core->failed && ToValue(value, &v) &&
+               brain->core->brain->PushInput(channel, source, v);
     } catch (...) {
         return 0;
     }
@@ -721,11 +796,11 @@ brain_push_input_from(brain_instance *brain, uint32_t channel, uint32_t source,
 
 /* A release (held 0) carries no value: value may then be NULL. */
 int
-brain_push_drag(brain_instance *brain, uint32_t rig_input,
+BRAIN_C_CALL brain_push_drag(brain_instance *brain, uint32_t rig_input,
                 const brain_value *value, int held)
 {
     try {
-        if (!brain)
+        if (!brain || brain->core->failed)
             return 0;
         brain::Value v;
         if (held) {
@@ -734,25 +809,26 @@ brain_push_drag(brain_instance *brain, uint32_t rig_input,
         } else if (value && !ToValue(value, &v)) {
             return 0;
         }
-        return brain->brain->PushDrag(rig_input, v, held != 0);
+        return brain->core->brain->PushDrag(rig_input, v, held != 0);
     } catch (...) {
         return 0;
     }
 }
 
 int
-brain_feed_tap(brain_instance *brain, uint32_t tap, const brain_value *value)
+BRAIN_C_CALL brain_feed_tap(brain_instance *brain, uint32_t tap, const brain_value *value)
 {
     try {
         brain::Value v;
-        return brain && ToValue(value, &v) && brain->brain->FeedTap(tap, v);
+        return brain && !brain->core->failed && ToValue(value, &v) &&
+               brain->core->brain->FeedTap(tap, v);
     } catch (...) {
         return 0;
     }
 }
 
 int
-brain_set_upstream(brain_instance *brain, uint32_t source,
+BRAIN_C_CALL brain_set_upstream(brain_instance *brain, uint32_t source,
                    const brain_instance *mind, char **error)
 {
     if (error)
@@ -762,16 +838,20 @@ brain_set_upstream(brain_instance *brain, uint32_t source,
             SetError(error, "no brain");
             return 0;
         }
-        if (mind == brain) {
+        Core &core = *brain->core;
+        if (mind && mind->core == brain->core) {
             SetError(error, "a brain cannot be its own upstream mind");
             return 0;
         }
         std::string why;
-        if (!brain->brain->SetUpstream(source, mind ? mind->brain.get() : nullptr,
-                                       &why)) {
+        if (!core.brain->SetUpstream(
+                source, mind ? mind->core->brain.get() : nullptr, &why)) {
             SetError(error, why);
             return 0;
         }
+        // Holding the mind's Core keeps what this brain reads alive after
+        // the mind's own handle is destroyed.
+        core.minds[source] = mind ? mind->core : nullptr;
         return 1;
     } catch (...) {
         SetErrorLiteral(error, kThrew);
@@ -779,70 +859,130 @@ brain_set_upstream(brain_instance *brain, uint32_t source,
     }
 }
 
-void
-brain_tick(brain_instance *brain)
+int
+BRAIN_C_CALL brain_set_source_enabled(brain_instance *brain, uint32_t source, int enabled)
 {
     try {
-        if (brain)
-            brain->brain->Tick();
+        return brain && !brain->core->failed &&
+               brain->core->brain->SetSourceEnabled(source, enabled != 0);
     } catch (...) {
+        return 0;
+    }
+}
+
+int
+BRAIN_C_CALL brain_get_source_enabled(const brain_instance *brain, uint32_t source)
+{
+    return brain && brain->core->brain->GetSourceEnabled(source);
+}
+
+uint32_t
+BRAIN_C_CALL brain_held_rig_inputs(const brain_instance *brain, uint32_t *inputs,
+                      uint32_t cap)
+{
+    if (!brain)
+        return 0;
+    return Count(brain->core->brain->GetHeldRigInputs(inputs, inputs ? cap : 0));
+}
+
+/* A tick allocates nothing and brainRuntime throws nothing in one, so an
+ * exception here came through a host callback. The step is half done:
+ * the instance is failed until a restore replaces its state. */
+void
+BRAIN_C_CALL brain_tick(brain_instance *brain)
+{
+    if (!brain || brain->core->failed)
+        return;
+    try {
+        brain->core->brain->Tick();
+    } catch (const std::exception &e) {
+        brain->core->Fail(e.what());
+    } catch (...) {
+        brain->core->Fail(nullptr);
     }
 }
 
 uint64_t
-brain_tick_count(const brain_instance *brain)
+BRAIN_C_CALL brain_tick_count(const brain_instance *brain)
 {
-    return brain ? brain->brain->GetTick() : 0;
+    return brain ? brain->core->brain->GetTick() : 0;
 }
 
 int
-brain_get_slot(const brain_instance *brain, uint32_t slot, brain_value *value)
+BRAIN_C_CALL brain_is_failed(const brain_instance *brain)
 {
-    if (!brain || !value || slot >= brain->program->slots.size())
+    return brain && brain->core->failed;
+}
+
+const char *
+BRAIN_C_CALL brain_last_error(const brain_instance *brain)
+{
+    return brain ? brain->core->error : nullptr;
+}
+
+int
+BRAIN_C_CALL brain_get_slot(const brain_instance *brain, uint32_t slot, brain_value *value)
+{
+    if (!brain || !value || slot >= brain->core->program->slots.size())
         return 0;
-    FromValue(brain->brain->GetSlot(slot), value);
+    FromValue(brain->core->brain->GetSlot(slot), value);
     return 1;
 }
 
 int
-brain_get_out_channel(const brain_instance *brain, uint32_t channel,
+BRAIN_C_CALL brain_get_out_channel(const brain_instance *brain, uint32_t channel,
                       brain_value *value)
 {
     if (!brain || !value)
         return 0;
     brain::Value v;
-    if (!brain->brain->GetOutChannel(channel, &v))
+    if (!brain->core->brain->GetOutChannel(channel, &v))
         return 0;
     FromValue(v, value);
     return 1;
 }
 
 uint32_t
-brain_get_active_state(const brain_instance *brain, uint32_t machine)
+BRAIN_C_CALL brain_get_active_state(const brain_instance *brain, uint32_t machine)
 {
-    return brain ? brain->brain->GetActiveState(machine) : BRAIN_NONE;
+    return brain ? brain->core->brain->GetActiveState(machine) : BRAIN_NONE;
 }
 
 size_t
-brain_snapshot(const brain_instance *brain, uint8_t *out, size_t cap)
+BRAIN_C_CALL brain_snapshot(const brain_instance *brain, uint8_t *out, size_t cap)
 {
     try {
-        if (!brain)
+        if (!brain || brain->core->failed)
             return 0;
-        return brain->brain->Snapshot(out, out ? cap : 0);
+        return brain->core->brain->Snapshot(out, out ? cap : 0);
     } catch (...) {
         return 0;
     }
 }
 
 int
-brain_restore(brain_instance *brain, const uint8_t *in, size_t size)
+BRAIN_C_CALL brain_restore(brain_instance *brain, const uint8_t *in, size_t size)
 {
     try {
-        return brain && in && brain->brain->Restore(in, size);
+        if (!brain || !in || !brain->core->brain->Restore(in, size))
+            return 0;
+        brain->core->failed = false;
+        brain->core->error[0] = 0;
+        return 1;
     } catch (...) {
         return 0;
     }
+}
+
+uint32_t
+BRAIN_C_CALL brain_pending_rig_resets(const brain_instance *brain, uint32_t *inputs,
+                         uint32_t cap)
+{
+    if (!brain)
+        return 0;
+    const std::vector<uint32_t> &resets =
+        brain->core->brain->GetPendingRigResets();
+    return CopyIndices(resets.data(), resets.size(), inputs, cap);
 }
 
 } // extern "C"

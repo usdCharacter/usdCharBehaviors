@@ -158,10 +158,11 @@ public:
         *confidence = 0.5f;
         return true;
     }
-    void EmitEvent(uint32_t output, const Value *payload,
+    void EmitEvent(uint32_t output, EventPhase phase, const Value *payload,
                    size_t payloadCount) override
     {
         lastEvent = output;
+        lastPhase = phase;
         eventPayload.assign(payload, payload + payloadCount);
     }
     void MoveCapsule(const float velocity[3], float dt) override
@@ -172,6 +173,7 @@ public:
 
     int rigCalls = 0;
     uint32_t lastSensor = kNone, lastEvent = kNone;
+    EventPhase lastPhase = EventPhase::Fire;
     std::vector<Value> eventPayload;
     float capsule[3] = {0, 0, 0};
     float capsuleDt = 0;
@@ -330,8 +332,9 @@ TestForwarding()
     CHECK(other.lastSensor == 4);
 
     const Value payload[2] = {Value::Int(5), Value::Bool(true)};
-    host.EmitEvent(11, payload, 2);
-    CHECK(other.lastEvent == 11 && other.eventPayload.size() == 2 &&
+    host.EmitEvent(11, EventPhase::Close, payload, 2);
+    CHECK(other.lastEvent == 11 && other.lastPhase == EventPhase::Close &&
+          other.eventPayload.size() == 2 &&
           other.eventPayload[0] == payload[0] &&
           other.eventPayload[1] == payload[1]);
 
@@ -350,7 +353,7 @@ TestForwarding()
     // Without another host the three calls are dropped.
     RigHost alone(&mock);
     CHECK(!alone.QuerySensor(3, &result, &confidence));
-    alone.EmitEvent(1, payload, 2);
+    alone.EmitEvent(1, EventPhase::Fire, payload, 2);
     alone.MoveCapsule(velocity, 0.25f);
 }
 

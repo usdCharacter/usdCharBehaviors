@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -343,6 +344,9 @@ public:
         std::vector<double> data;
     };
     std::vector<Call> calls;
+    /// What the rig holds as pushed: an input is here from its last Set
+    /// until its next Reset, with that Set's text.
+    std::map<uint32_t, std::string> rig;
     /// Set by the test before each Tick; sensor answers are a pure
     /// function of it, so a rolled-back run sees the same answers.
     uint64_t now = 0;
@@ -379,11 +383,13 @@ public:
         c.text = "set " + std::to_string(input) + " " + tag;
         for (double v : c.data)
             c.text += " " + Num(v);
+        rig[input] = c.text;
         calls.push_back(c);
         return true;
     }
     bool ResetRigInput(uint32_t input) override
     {
+        rig.erase(input);
         calls.push_back({"reset " + std::to_string(input), {}});
         return true;
     }
@@ -393,10 +399,13 @@ public:
         calls.push_back({"query " + std::to_string(sensor), {}});
         return answer ? answer(now, sensor, result, confidence) : false;
     }
-    void EmitEvent(uint32_t output, const Value *payload, size_t payloadCount) override
+    void EmitEvent(uint32_t output, EventPhase phase, const Value *payload,
+                   size_t payloadCount) override
     {
         Call c;
         c.text = "event " + std::to_string(output);
+        if (phase != EventPhase::Fire)
+            c.text += phase == EventPhase::Open ? " open" : " close";
         for (size_t k = 0; k < payloadCount; ++k) {
             const Value &v = payload[k];
             c.text += std::string(" ") + ValueTypeName(v.type) + "(";
@@ -420,6 +429,15 @@ public:
         c.text = "capsule " + Num(velocity[0]) + " " + Num(velocity[1]) + " " +
                  Num(velocity[2]);
         calls.push_back(c);
+    }
+
+    /// `rig` as one "; "-joined line, in input order.
+    std::string Rig() const
+    {
+        std::string out;
+        for (const auto &entry : rig)
+            out += (out.empty() ? "" : "; ") + entry.second;
+        return out;
     }
 
     /// The calls since the last Take, as one "; "-joined line.

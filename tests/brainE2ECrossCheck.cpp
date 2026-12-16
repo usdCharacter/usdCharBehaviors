@@ -890,6 +890,7 @@ TestSensorRefusals()
     answerConfidence = 0.5f;
     brain_host host;
     std::memset(&host, 0, sizeof(host));
+    host.struct_size = sizeof(host);
     host.query_sensor = [](void *, uint32_t, brain_value *result,
                            float *confidence) -> int {
         // The result arrives as the zero of the slot's type.

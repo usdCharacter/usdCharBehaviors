@@ -944,6 +944,139 @@ TestWarnings()
     }
 }
 
+/// The limits of brainBinary/program.h: over any of them is `bad-value`,
+/// naming the table, and nothing is compiled.
+void
+TestLimits()
+{
+    { // table sizes: at the limit compiles, one more does not
+        Base b;
+        for (uint32_t k = 0; k < kMaxSources; ++k)
+            b.Source("s" + std::to_string(k), SourceKind::Script, 0);
+        Program p;
+        CHECK(EXPECT_OK(b.d, &p));
+        b.Source("extra", SourceKind::Script, 0);
+        EXPECT_ERROR(b.d, "bad-value", "257 entries", "source table", "256");
+    }
+    {
+        Base b;
+        const uint32_t sum = b.Slot("sum", ValueType::Float, MergeRule::Sum);
+        b.Source("pad", SourceKind::Player, 0);
+        for (uint32_t k = 0; k < kMaxChannels + 1; ++k)
+            b.Channel("c" + std::to_string(k), ValueType::Float, sum);
+        EXPECT_ERROR(b.d, "bad-value", "4097 entries", "channel table", "4096");
+        b.d.channels.pop_back();
+        Program p;
+        CHECK(EXPECT_OK(b.d, &p));
+    }
+    { // each of the other tables, by size alone
+        const struct {
+            const char *table;
+            uint32_t limit;
+            void (*grow)(BrainDesc &, size_t);
+        } tables[] = {
+            {"slot", kMaxSlots, [](BrainDesc &d, size_t n) { d.slots.resize(n); }},
+            {"node", kMaxOps, [](BrainDesc &d, size_t n) { d.nodes.resize(n); }},
+            {"slot write", kMaxSlotWrites,
+             [](BrainDesc &d, size_t n) { d.slotWrites.resize(n); }},
+            {"machine", kMaxMachines,
+             [](BrainDesc &d, size_t n) { d.machines.resize(n); }},
+            {"state", kMaxStates, [](BrainDesc &d, size_t n) { d.states.resize(n); }},
+            {"transition", kMaxTransitions,
+             [](BrainDesc &d, size_t n) { d.transitions.resize(n); }},
+            {"output", kMaxOutputs,
+             [](BrainDesc &d, size_t n) { d.outputs.resize(n); }},
+            {"tap", kMaxTaps, [](BrainDesc &d, size_t n) { d.taps.resize(n); }},
+            {"sensor", kMaxSensors,
+             [](BrainDesc &d, size_t n) { d.sensors.resize(n); }},
+            {"goal", kMaxGoals, [](BrainDesc &d, size_t n) { d.goals.resize(n); }},
+        };
+        for (const auto &t : tables) {
+            BrainDesc d;
+            t.grow(d, size_t(t.limit) + 1);
+            const std::string count = std::to_string(t.limit + 1) + " entries";
+            const std::string table = std::string(t.table) + " table";
+            const std::string limit = "limit is " + std::to_string(t.limit);
+            EXPECT_ERROR(d, "bad-value", count.c_str(), table.c_str(),
+                         limit.c_str());
+            // The only diagnostic: the oversized table is not walked.
+            std::vector<Diagnostic> diags;
+            CHECK(!Compile(d, nullptr, &diags));
+            CHECK_EQ(diags.size(), size_t(1));
+        }
+    }
+    { // wires: each vec.break2 has two, so half the node limit plus one
+        Builder b;
+        const size_t nodes = kMaxWires / 2 + 1;
+        NodeDesc n;
+        n.op = "vec.break2";
+        n.inputs = {DescRef::Const(Value::Float2(1, 2))};
+        b.d.nodes.assign(nodes, n);
+        EXPECT_ERROR(b.d, "bad-value", "1048578 entries", "wire table", "1048576");
+    }
+    { // transitions per tick
+        Base b;
+        b.d.machines[b.main].maxTransitionsPerTick = kMaxTransitionsPerTick;
+        Program p;
+        CHECK(EXPECT_OK(b.d, &p));
+        CHECK_EQ(p.machines[b.main].maxTransitionsPerTick, 64u);
+        b.d.machines[b.main].maxTransitionsPerTick = kMaxTransitionsPerTick + 1;
+        EXPECT_ERROR(b.d, "bad-value", "machine 'Main'", "65 transitions per tick",
+                     "at most 64");
+        b.d.machines[b.main].maxTransitionsPerTick = 50000000u;
+        EXPECT_ERROR(b.d, "bad-value", "50000000 transitions per tick");
+    }
+    { // nesting depth: 64 machines deep compiles, 65 does not
+        Base b;
+        uint32_t state = b.run; // Main is depth 1
+        for (uint32_t depth = 2; depth <= kMaxMachineDepth; ++depth) {
+            const uint32_t m = b.Machine("M" + std::to_string(depth), state);
+            state = b.State("S" + std::to_string(depth), m);
+        }
+        Program p;
+        CHECK(EXPECT_OK(b.d, &p));
+        const uint32_t deep = b.Machine("TooDeep", state);
+        b.State("Bottom", deep);
+        EXPECT_ERROR(b.d, "bad-value", "machine 'TooDeep'", "65 machines deep",
+                     "limit is 64");
+    }
+    { // a long loop of machines is a loop, reported once, not a depth
+        Builder b;
+        const uint32_t count = 200;
+        for (uint32_t k = 0; k < count; ++k) {
+            MachineDesc m;
+            m.label = "L" + std::to_string(k);
+            m.initialState = k;
+            m.parentState = (k + 1) % count; // nested in the next one's state
+            b.d.machines.push_back(m);
+            StateDesc s;
+            s.label = "T" + std::to_string(k);
+            s.machine = k;
+            b.d.states.push_back(s);
+        }
+        std::vector<Diagnostic> diags;
+        CHECK(!Compile(b.d, nullptr, &diags));
+        CHECK(Has(diags, kError, "bad-index",
+                  {"machine 'L0'", "nested under one of its own states"}));
+        int loops = 0;
+        for (const Diagnostic &diag : diags)
+            loops += diag.message.find("nested under one of its own") !=
+                     std::string::npos;
+        CHECK_EQ(loops, 1);
+        CHECK(!Has(diags, kError, "bad-value", {"machines deep"}));
+    }
+    { // opStateWords is exactly what the ops use
+        Base b;
+        b.Node("t", "timer.elapsed", {DescRef::Slot(b.flag)});
+        b.Node("e", "edge.rising", {DescRef::Slot(b.flag)});
+        b.Node("n", "bool.not", {DescRef::Slot(b.flag)});
+        b.Node("d", "delay.float", {DescRef::Slot(b.speed)});
+        Program p;
+        CHECK(EXPECT_OK(b.d, &p));
+        CHECK_EQ(p.opStateWords, 3u);
+    }
+}
+
 } // namespace
 
 int
@@ -959,5 +1092,6 @@ main()
     TestTapsSensorsGoalsManip();
     TestManyErrorsTogether();
     TestWarnings();
+    TestLimits();
     return Finish("brainCompileErrors");
 }

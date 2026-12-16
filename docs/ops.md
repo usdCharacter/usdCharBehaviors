@@ -69,7 +69,7 @@ Reading the table:
 | `bool.xor` | 1 | `a`: bool = false<br>`b`: bool = false | `result`: bool | 0 | exactly one of `a`, `b` |
 | `bool.not` | 1 | `a`: bool = false | `result`: bool | 0 | `not a` |
 | `bool.fromEvent` | 1 | `a`: event = not fired | `result`: bool | 0 | true on the tick the event fires |
-| `timer.elapsed` | 1 | `a`: bool = false | `result`: float | 1 | seconds `a` has been true, counted in ticks (one tick's worth on the first true tick); 0 while false |
+| `timer.elapsed` | 1 | `a`: bool = false | `result`: float | 1 | seconds `a` has been true, counted in ticks (one tick's worth on the first true tick); 0 while false. The count saturates, it does not wrap |
 | `edge.rising` | 1 | `a`: bool = false | `result`: bool | 1 | true for one tick when `a` goes false to true |
 | `edge.falling` | 1 | `a`: bool = false | `result`: bool | 1 | true for one tick when `a` goes true to false |
 | `bool.latch` | 1 | `set`: bool = false<br>`reset`: bool = false | `result`: bool | 1 | `set` turns it on, `reset` turns it off; `reset` wins |
@@ -105,7 +105,13 @@ Notes that apply to several ops:
   tick number and the node's index in the program, so it is the same after a
   restore and in a replay, and two random nodes in one brain differ.
 - `timer.elapsed` counts ticks and multiplies by the tick length, so it is
-  exact in ticks and never drifts.
+  exact in ticks and never drifts. The count stops at 2³² − 1 ticks
+  instead of wrapping to 0 (over two years at 60 Hz). The output is a
+  float of seconds, which holds every count up to 2²⁴ ticks (77 hours at
+  60 Hz) and moves in larger steps beyond.
+- A NaN an op returns is stored as the quiet NaN `0x7fc00000`, whatever
+  pattern the CPU produced ([tick.md](tick.md#determinism)); an op that
+  receives a NaN receives that pattern.
 
 ## What an op may do
 
@@ -180,23 +186,31 @@ Rules, as `RegisterOp` enforces them:
 
 - It returns false, registering nothing, when the name is empty or already
   taken, the kernel is null, the op has no output, or the input or output
-  count is over the limit. The built-in names are taken as soon as anything
-  looks an op up, so an external op cannot replace a built-in.
+  count is over the limit. The built-in ops are registered before the
+  first call of any registry function returns, so their names are always
+  taken and an external op cannot replace a built-in.
 - The registry copies the name; the other strings in `OpInfo` (input and
   output names) are kept as pointers and must outlive the registry, so use
   string literals.
 - Set `inputDefaults[k]` to a value of `inputTypes[k]`. A default-constructed
   `Value` is a float 0, which is wrong for a bool or vector input.
-- Registration is not thread-safe against lookups. Register everything at
-  start-up, on one thread, before the first `Compile` or `Brain::Create`.
+- The registry locks itself: `RegisterOp`, `FindOp`, `GetOp` and
+  `GetOpCount` may be called from any threads at once, and a returned
+  `OpInfo` pointer stays valid for the life of the process. Lookups happen
+  when a program is compiled or an instance is created, never in a tick.
+  Still register before the first `Compile`, `brain_load` or
+  `Brain::Create` of a program that uses the op: one compiled or created
+  earlier does not know it.
 
 **The registry must match on both sides.** A program stores op names and
 versions, not kernels. The process that compiles a brain and the process
 that runs it must both register the op, with the same name, version, input
 and output types and state size; `Brain::Create` refuses a program whose op
 the registry lacks, whose op version differs, that feeds an op more inputs
-than it takes, or whose input or output types differ. (A changed state size
-alone is not detected: raise the version with it.) An
+than it takes, whose input or output types differ, or whose total of op
+state words is not the sum of what the registered ops declare (so a
+changed state size is refused too; raise the version with it all the
+same). An
 engine plugin that ships external ops registers them before `brain_load`;
 the C API has no registration call, so that code is C++ linked into the
 plugin beside `usdBrain::brain_c_static`, or into the same binary as the

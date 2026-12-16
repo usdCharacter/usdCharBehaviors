@@ -40,7 +40,7 @@ struct SourceDesc {
     SourceKind kind = SourceKind::Player;
     int32_t priority = 0;
     Arbitration arbitration = Arbitration::Override;
-    bool enabled = true;
+    bool enabled = true; // where it starts; Brain::SetSourceEnabled moves it
     bool upstream = false;
 };
 
@@ -76,7 +76,7 @@ struct MachineDesc {
     std::string label;
     uint32_t initialState = kNone;
     uint32_t parentState = kNone;
-    uint32_t maxTransitionsPerTick = 1;
+    uint32_t maxTransitionsPerTick = 1; // 1 .. kMaxTransitionsPerTick
 };
 
 struct StateDesc {

@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -170,6 +171,8 @@ struct HostLog {
     std::vector<uint64_t> sensorQueries;
     /// What SetRigInput and ResetRigInput answer; the brain ignores it.
     bool acceptRigWrites = true;
+    /// Per rig input, the last value set since its last reset.
+    std::map<uint32_t, std::string> rig;
 
     void
     Bind(const Program &program)
@@ -183,15 +186,29 @@ struct HostLog {
     void
     Set(uint32_t input, uint8_t hostKind, const void *data)
     {
-        lines.push_back("set " + std::to_string(input) + " kind " +
-                        std::to_string(unsigned(hostKind)) + " " +
-                        Hex(data, HostKindSize(hostKind)));
+        const std::string value = "kind " + std::to_string(unsigned(hostKind)) +
+                                  " " + Hex(data, HostKindSize(hostKind));
+        lines.push_back("set " + std::to_string(input) + " " + value);
+        rig[input] = value;
     }
 
     void
     Reset(uint32_t input)
     {
         lines.push_back("reset " + std::to_string(input));
+        rig.erase(input);
+    }
+
+    /// What the rig holds as pushed, one "input kind bytes" entry per
+    /// input that was set and not reset since: the state the brain leaves
+    /// the rig's inputs in.
+    std::string
+    RigState() const
+    {
+        std::string text;
+        for (const auto &entry : rig)
+            text += std::to_string(entry.first) + " " + entry.second + "\n";
+        return text;
     }
 
     void
@@ -217,10 +234,19 @@ struct HostLog {
         return answered;
     }
 
+    /// \p phase is numbered as brain::EventPhase; a plain fire adds
+    /// nothing to the line.
     void
-    Event(uint32_t output, const Value *payload, size_t payloadCount)
+    Event(uint32_t output, uint8_t phase, const Value *payload,
+          size_t payloadCount)
     {
         std::string line = "event " + std::to_string(output);
+        if (phase == uint8_t(EventPhase::Open))
+            line += " open";
+        else if (phase == uint8_t(EventPhase::Close))
+            line += " close";
+        else if (phase != uint8_t(EventPhase::Fire))
+            line += " phase " + std::to_string(unsigned(phase));
         for (size_t k = 0; k < payloadCount; ++k)
             line += " " + ValueText(payload[k]);
         lines.push_back(line);
@@ -266,10 +292,10 @@ public:
     }
 
     void
-    EmitEvent(uint32_t output, const Value *payload,
+    EmitEvent(uint32_t output, EventPhase phase, const Value *payload,
               size_t payloadCount) override
     {
-        _log->Event(output, payload, payloadCount);
+        _log->Event(output, uint8_t(phase), payload, payloadCount);
     }
 
     void

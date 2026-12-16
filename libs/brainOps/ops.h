@@ -55,17 +55,29 @@ struct OpInfo {
     OpKernel emit = nullptr;
 };
 
+/// Thread safety: RegisterOp, RegisterBuiltinOps, FindOp, GetOpCount and
+/// GetOp may be called from any threads at once. The built-in ops are
+/// registered exactly once, before the first call of any of them
+/// returns, so a registered op can never take a built-in's name. A
+/// returned OpInfo pointer stays valid, and its contents unchanged, for
+/// the life of the process. Lookups happen when a program is compiled or
+/// an instance is created, never inside a tick. An op registered after a
+/// program was compiled is simply not known to that compile: register
+/// before compiling or loading what uses it.
+
 /// Adds an op. False when the name is taken or the info is malformed.
-/// Register before any program is compiled or loaded; not thread-safe
-/// against concurrent lookups.
+/// \p info.name is copied.
 bool RegisterOp(const OpInfo &info);
 
-/// Registers the built-in ops once; safe to call again.
+/// Makes sure the built-in ops are registered; every other call here does
+/// the same, so calling it is never required.
 void RegisterBuiltinOps();
 
-/// Null when no op has that name. Calls RegisterBuiltinOps first.
+/// Null when no op has that name.
 const OpInfo *FindOp(std::string_view name);
 
+/// Ops are numbered in registration order, built-ins first. The count
+/// only grows.
 size_t GetOpCount();
 const OpInfo *GetOp(size_t index);
 

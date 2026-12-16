@@ -69,13 +69,13 @@ QuerySensor(void *ctx, uint32_t sensor, brain_value *result, float *confidence)
 }
 
 inline void
-EmitEvent(void *ctx, uint32_t event, const brain_value *payload,
+EmitEvent(void *ctx, uint32_t event, uint8_t phase, const brain_value *payload,
           size_t payloadCount)
 {
     std::vector<Value> values(payloadCount);
     for (size_t k = 0; k < payloadCount; ++k)
         values[k] = FromC(payload[k]);
-    static_cast<HostLog *>(ctx)->Event(event, values.data(), payloadCount);
+    static_cast<HostLog *>(ctx)->Event(event, phase, values.data(), payloadCount);
 }
 
 inline void
@@ -89,6 +89,8 @@ inline brain_host
 Make(HostLog *log)
 {
     brain_host host;
+    std::memset(&host, 0, sizeof(host));
+    host.struct_size = sizeof(host);
     host.ctx = log;
     host.set_rig_input = SetRigInput;
     host.reset_rig_input = ResetRigInput;

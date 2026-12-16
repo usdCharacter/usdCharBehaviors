@@ -162,7 +162,7 @@ CheckExampleRun(const ExampleBrain &e, const Program &program,
 
     const float dt = float(1.0 / 60.0);
     float velocity = 0; // along x; the script never moves in z
-    float influence = 0;
+    float level = 0;    // CrouchLayer's level on its last active tick
     for (uint64_t tick = 1; tick <= kLastTick; ++tick) {
         const std::vector<std::string> &lines = trace.lines[tick];
 
@@ -189,43 +189,51 @@ CheckExampleRun(const ExampleBrain &e, const Program &program,
         // nothing is written. On L + 1 Land -> Ground replaces that
         // fade: Land now fades out from 1 over 15 ticks. PlantFootL
         // writes the contact position (unscaled) while its weight is
-        // above 0, ticks L + 1 .. L + 15, and CrouchLayer moves toward
-        // 0.6 * weight by 1 / 5 per tick. On L + 16 both inputs are
-        // reset.
+        // above 0, ticks L + 1 .. L + 15, and is reset on L + 16.
+        // CrouchLayer's level is 0.6 * weight while Land weighs anything,
+        // and its 5-tick fade scales that by 1/5, 2/5 .. 5/5 on ticks
+        // L + 1 .. L + 5. From L + 16 it is inactive: the fade runs back
+        // 4/5 .. 1/5 over the level tick L + 15 left, and tick L + 20
+        // resets the layer input.
         const uint64_t landed = tick >= 59 ? 59 : 16;
         const bool active = tick > landed && tick <= landed + 15;
-        const bool resets = tick == landed + 16;
-        if (active) {
-            const float progress = float(tick - landed - 1) / 15.0f;
-            const float target = 0.6f * (1.0f * (1.0f - Smoothstep(progress)));
-            const float fade = 1.0f / 5.0f;
-            const float d = target - influence;
-            if (d > fade)
-                influence = influence + fade;
-            else if (d < -fade)
-                influence = influence - fade;
-            else
-                influence = target;
+        const bool fading = tick > landed + 15 && tick < landed + 20;
+        const bool resets = tick == landed + 16 || tick == landed + 20;
+        if (active || fading) {
+            float influence = 0;
+            if (active) {
+                const float progress = float(tick - landed - 1) / 15.0f;
+                level = 0.6f * (1.0f * (1.0f - Smoothstep(progress)));
+                const uint64_t step = tick - landed;
+                influence = step >= 5 ? level : level * (float(step) / 5.0f);
+            } else {
+                influence = level * (float(landed + 20 - tick) / 5.0f);
+            }
             const double crouch = double(influence);
-            const Value pos = ContactPosAt(tick);
-            const double plant[3] = {double(pos.f[0]), double(pos.f[1]),
-                                     double(pos.f[2])};
             CHECK_MSG(HasLine(lines, "set 0 kind 0 " + Hex(&crouch, sizeof(crouch))),
                       "tick %llu: crouch is not %.9g", (unsigned long long)tick,
                       crouch);
-            CHECK_MSG(HasLine(lines, "set 1 kind 6 " + Hex(plant, sizeof(plant))),
-                      "tick %llu: the foot goal is not the contact position",
-                      (unsigned long long)tick);
-            CHECK(CountPrefix(lines, "set ") == 2);
-            CHECK(CountPrefix(lines, "reset ") == 0);
+            if (active) {
+                const Value pos = ContactPosAt(tick);
+                const double plant[3] = {double(pos.f[0]), double(pos.f[1]),
+                                         double(pos.f[2])};
+                CHECK_MSG(HasLine(lines, "set 1 kind 6 " + Hex(plant, sizeof(plant))),
+                          "tick %llu: the foot goal is not the contact position",
+                          (unsigned long long)tick);
+            }
+            CHECK(CountPrefix(lines, "set ") == (active ? 2u : 1u));
+            CHECK(CountPrefix(lines, "reset ") == (tick == landed + 16 ? 1u : 0u));
+            if (tick == landed + 16)
+                CHECK(HasLine(lines, "reset 1"));
+            // Pinned: 0.6 at full weight through one fifth of the fade,
+            // and the whole of 0.6 * weight once the fade has run.
             if (tick == landed + 1)
-                CHECK(influence == 0.2f);
-            if (tick == landed + 3)
-                CHECK(influence > 0.5f && influence < 0.6f);
-        } else if (resets) {
-            influence = 0;
-            CHECK(HasLine(lines, "reset 0") && HasLine(lines, "reset 1"));
-            CHECK(CountPrefix(lines, "reset ") == 2);
+                CHECK(influence == 0.6f * (1.0f / 5.0f));
+            if (tick == landed + 5)
+                CHECK(influence == level && influence > 0.45f && influence < 0.5f);
+        } else if (tick == landed + 20) {
+            CHECK(HasLine(lines, "reset 0"));
+            CHECK(CountPrefix(lines, "reset ") == 1);
             CHECK(CountPrefix(lines, "set ") == 0);
         } else {
             CHECK_MSG(CountPrefix(lines, "set ") == 0 &&
@@ -235,8 +243,9 @@ CheckExampleRun(const ExampleBrain &e, const Program &program,
         }
         // One commit on a tick that touched the rig, none otherwise, and
         // it follows the writes.
-        CHECK(CountPrefix(lines, "commit") == (active || resets ? 1u : 0u));
-        if (active || resets) {
+        CHECK(CountPrefix(lines, "commit") ==
+              (active || fading || resets ? 1u : 0u));
+        if (active || fading || resets) {
             size_t commitAt = 0, lastWrite = 0;
             for (size_t i = 0; i < lines.size(); ++i) {
                 if (lines[i] == "commit")
@@ -637,6 +646,7 @@ CheckCApiTables(const ExampleBrain &e, const Program &program,
         HostLog log;
         brain_host host;
         std::memset(&host, 0, sizeof(host));
+        host.struct_size = sizeof(host);
         host.ctx = &log;
         host.commit_rig_inputs = cHost::CommitRigInputs;
         brain_instance *partial = brain_create(p, &host, 42, nullptr);

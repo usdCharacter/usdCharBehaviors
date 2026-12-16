@@ -726,6 +726,128 @@ TestFreshNeverWritten()
     }
 }
 
+/// IntentSource brain:enabled at run time: SourceDef::enabled is where a
+/// source starts, SetSourceEnabled moves it, and the next tick samples
+/// with the new setting.
+void
+TestSourceEnabled()
+{
+    Builder m;
+    const uint32_t count = m.Slot(Value::Float(100));
+    m.OutChannel(count, "move");
+    auto mind = Make(m.Done(), nullptr);
+
+    Builder b;
+    const uint32_t moveSlot = b.Slot(Value::Float(0));
+    const uint32_t player = b.Source(1);
+    const uint32_t ai = b.Source(5);
+    const uint32_t spare = b.Source(9, Arbitration::Override, false); // authored off
+    const uint32_t link = b.Source(7, Arbitration::Override, true, true);
+    const uint32_t move = b.Channel(moveSlot, Value::Float(-1), "move");
+    const auto program = b.Done();
+    auto brain = Make(program, nullptr);
+    auto value = [&] { return brain->GetSlot(moveSlot).f[0]; };
+
+    CHECK(brain->GetSourceEnabled(player) && brain->GetSourceEnabled(ai));
+    CHECK(!brain->GetSourceEnabled(spare));
+    CHECK(!brain->GetSourceEnabled(99) && !brain->SetSourceEnabled(99, true));
+    CHECK(!brain->PushInput(move, spare, Value::Float(9)));
+
+    CHECK(brain->PushInput(move, player, Value::Float(1)));
+    CHECK(brain->PushInput(move, ai, Value::Float(5)));
+    brain->Tick();
+    CHECK(value() == 5 && brain->GetSlotMeta(moveSlot).source == ai);
+
+    // Off: its pushes are refused, and the player is the top source.
+    CHECK(brain->SetSourceEnabled(ai, false));
+    CHECK(!brain->GetSourceEnabled(ai));
+    CHECK(!brain->PushInput(move, ai, Value::Float(5)));
+    CHECK(brain->PushInput(move, player, Value::Float(1)));
+    brain->Tick();
+    CHECK(value() == 1 && brain->GetSlotMeta(moveSlot).source == player);
+    brain->Tick();
+    CHECK(value() == -1); // nobody pushed: the default
+
+    // A push accepted while the source was on is dropped when the source
+    // goes off before the tick, and does not come back with it.
+    CHECK(brain->SetSourceEnabled(ai, true));
+    CHECK(brain->PushInput(move, ai, Value::Float(5)));
+    CHECK(brain->SetSourceEnabled(ai, false));
+    CHECK(brain->SetSourceEnabled(ai, true));
+    CHECK(brain->SetSourceEnabled(ai, true)); // setting what is set is fine
+    brain->Tick();
+    CHECK(value() == -1);
+
+    // A source authored off can be switched on.
+    CHECK(brain->SetSourceEnabled(spare, true));
+    CHECK(brain->PushInput(move, spare, Value::Float(9)));
+    CHECK(brain->PushInput(move, ai, Value::Float(5)));
+    brain->Tick();
+    CHECK(value() == 9 && brain->GetSlotMeta(moveSlot).source == spare);
+
+    // An upstream link is read only while its source is on.
+    std::string error;
+    CHECK(brain->SetUpstream(link, mind.get(), &error));
+    CHECK(brain->SetSourceEnabled(spare, false));
+    brain->Tick();
+    CHECK(value() == 100 && brain->GetSlotMeta(moveSlot).source == link);
+    CHECK(brain->SetSourceEnabled(link, false));
+    brain->Tick();
+    CHECK(value() == -1);
+    CHECK(brain->SetSourceEnabled(link, true));
+    brain->Tick();
+    CHECK(value() == 100);
+    CHECK(brain->SetUpstream(link, nullptr, &error));
+
+    // The setting is instance state: a snapshot carries it.
+    CHECK(brain->SetSourceEnabled(ai, false));
+    const std::vector<uint8_t> aiOff = Snap(*brain);
+    CHECK(brain->SetSourceEnabled(ai, true));
+    CHECK(Snap(*brain) != aiOff);
+    CHECK(brain->Restore(aiOff.data(), aiOff.size()));
+    CHECK(!brain->GetSourceEnabled(ai) && !brain->GetSourceEnabled(spare));
+    CHECK(!brain->PushInput(move, ai, Value::Float(5)));
+    // A fresh instance starts as authored again.
+    CHECK(!Make(program, nullptr)->GetSourceEnabled(spare));
+
+    // Recorded and replayed: a run that toggles sources replays exactly.
+    auto recorded = Make(program, nullptr);
+    recorded->SetRecording(true);
+    std::vector<std::vector<uint8_t>> snaps;
+    for (uint64_t t = 1; t <= 60; ++t) {
+        Rng r(t);
+        if (r.Chance(0.2f))
+            recorded->SetSourceEnabled(ai, r.Chance(0.5f));
+        if (r.Chance(0.2f))
+            recorded->SetSourceEnabled(spare, r.Chance(0.5f));
+        recorded->PushInput(move, player, Value::Float(float(t)));
+        recorded->PushInput(move, ai, Value::Float(float(t) + 0.25f));
+        if (r.Chance(0.3f))
+            recorded->SetSourceEnabled(ai, r.Chance(0.5f));
+        recorded->PushInput(move, spare, Value::Float(float(t) + 0.5f));
+        recorded->Tick();
+        snaps.push_back(Snap(*recorded));
+    }
+    size_t toggles = 0;
+    for (const InputEvent &e : recorded->GetRecording()) {
+        if (e.kind != InputEvent::Kind::SourceEnabled)
+            continue;
+        ++toggles;
+        CHECK((e.index == ai || e.index == spare) && e.source <= 1);
+        CHECK(e.tick >= 1 && e.tick <= 60);
+    }
+    CHECK(toggles > 5);
+    auto replayed = Make(program, nullptr);
+    for (uint64_t t = 1; t <= 60; ++t) {
+        replayed->ReplayNextTick(recorded->GetRecording());
+        replayed->Tick();
+        if (Snap(*replayed) != snaps[t - 1]) {
+            CHECK_MSG(false, "the replay diverges on tick %d", int(t));
+            break;
+        }
+    }
+}
+
 } // namespace
 
 int
@@ -742,5 +864,6 @@ main()
     TestNonFinite();
     TestOutChannelType();
     TestFreshNeverWritten();
+    TestSourceEnabled();
     return Finish("brainRuntimeInputs");
 }

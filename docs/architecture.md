@@ -54,7 +54,8 @@ Stage by stage:
    [brainexec-format.md](brainexec-format.md).
 4. **`Program` to `Brain`** (`Brain::Create`). The instance binds each op to
    the registry, checks what validation cannot see without it (arity, input
-   and output types, op version, evaluation order), and starts at the
+   and output types, op version, evaluation order, and that the program's
+   op state words are exactly what its ops use), and starts at the
    program's initial state.
 5. **`Brain` to rig, through `Host`**. The runtime never includes a rigExec
    header. Everything outside the brain is the `Host` interface of
