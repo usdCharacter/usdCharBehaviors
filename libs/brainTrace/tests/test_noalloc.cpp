@@ -92,11 +92,13 @@ main()
         options.keyframeInterval = interval;
         options.ringBytes = 128 * 1024;
         CHECK(recorder.Attach(brain.get(), &host, options, &error));
-        RunTicks(*brain, quiet, recorder, 1, 400, false);
-        const size_t made = RunTicks(*brain, quiet, recorder, 401, 3000, true);
+        // The warm-up is as long as the counted run, so every buffer has
+        // met its largest frame whatever the library's growth factor.
+        RunTicks(*brain, quiet, recorder, 1, 3000, false);
+        const size_t made = RunTicks(*brain, quiet, recorder, 3001, 6000, true);
         CHECK_MSG(made == 0, "interval %u: %zu allocation(s) while recording", interval,
                   made);
-        CHECK(recorder.GetRingFirstTick() > 400 && recorder.GetRingLastTick() == 3000);
+        CHECK(recorder.GetRingFirstTick() > 3000 && recorder.GetRingLastTick() == 6000);
 
         // The ring still saves and verifies.
         TraceMemoryOutput out;

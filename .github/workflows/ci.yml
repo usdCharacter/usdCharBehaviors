@@ -86,7 +86,7 @@ jobs:
           python-version: '3.12'
       - name: Install usd-core
         if: runner.os == 'Linux'
-        run: python -m pip install usd-core jinja2
+        run: python -m pip install usd-core jinja2 pyyaml
 
       # bin/build.sh configures with USDBRAIN_WITH_RIGEXEC=OFF when it is
       # given no rigExec prefix, builds, runs ctest, then installs to a
@@ -138,7 +138,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install usd-core
-        run: python -m pip install usd-core jinja2
+        run: python -m pip install usd-core jinja2 pyyaml
 
       # The cache is keyed on a commit. A full commit id is used as it is;
       # a tag or a branch is resolved to the commit it names today (for an
@@ -277,7 +277,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install usd-core
-        run: python -m pip install usd-core jinja2
+        run: python -m pip install usd-core jinja2 pyyaml
 
       - name: Configure, build and test with library assertions
         run: bin/build.sh --build-dir build-checked --build-type RelWithDebInfo
@@ -452,7 +452,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install usd-core
-        run: python -m pip install usd-core jinja2
+        run: python -m pip install usd-core jinja2 pyyaml
 
       - name: Resolve the usdRig commit
         id: usdrig
