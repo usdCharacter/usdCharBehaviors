@@ -25,12 +25,19 @@ const char kTable[] = R"({
     { "name": "/Rig/Controls/Hips.avars:tx", "kind": "double" },
     { "name": "/Rig/Controls/Hips.avars:ty", "kind": "double" },
     { "name": "/Rig/Layers/Crouch.rigExec:influence", "kind": "float" },
-    { "name": "/Rig/Root_ctrl", "kind": "matrix4d" },
+    { "name": "/Rig/Root_ctrl.posed:space", "kind": "matrix4d" },
     { "name": "/Rig/Movers/Bend.inputs:angle", "kind": "float" }
   ],
   "opOutputs": [
     { "name": "/Rig/Foot.outputs:contact", "types": ["bool", "int", "float"] },
-    { "name": "/Rig/Foot.outputs:position", "type": "float3" }
+    { "name": "/Rig/Foot.outputs:position", "type": "float3" },
+    { "name": "/Rig/Arm/Solver.out", "type": "float3" }
+  ],
+  "joints": [
+    { "name": "/Rig/Joints/Hip" },
+    { "name": "/Rig/Joints/Hip/Knee" },
+    { "name": "/Rig/Joints/Hip/Knee/Ankle" },
+    { "name": "/Rig/Joints/Spine" }
   ]
 })";
 
@@ -61,8 +68,11 @@ main(int argc, char **argv)
     RigTableFile file;
     CHECK(ParseRigTable(kTable, &file, &error));
     CHECK_EQ(file.table.inputs.size(), 5u);
-    CHECK_EQ(file.table.opOutputs.size(), 2u);
-    CHECK(file.table.inputs[3].name == "/Rig/Root_ctrl");
+    CHECK_EQ(file.table.opOutputs.size(), 3u);
+    CHECK(file.joints == (std::vector<std::string>{
+                             "/Rig/Joints/Hip", "/Rig/Joints/Hip/Knee",
+                             "/Rig/Joints/Hip/Knee/Ankle", "/Rig/Joints/Spine"}));
+    CHECK(file.table.inputs[3].name == "/Rig/Root_ctrl.posed:space");
     CHECK_EQ(file.table.inputs[3].hostKind, kHostKindMatrix4d);
     CHECK_EQ(file.rigexecFormatVersion, 77u);
     CHECK_EQ(file.registryAbiVersion, 16u);
@@ -75,6 +85,7 @@ main(int argc, char **argv)
     CHECK(ParseRigTable(written, &again, &error));
     CHECK(HashRigTable(again.table) == HashRigTable(file.table));
     CHECK(again.opOutputTypes == file.opOutputTypes);
+    CHECK(again.joints == file.joints);
     CHECK(WriteRigTable(again) == written);
 
     CHECK(Refused("[]", "not a JSON object"));
@@ -92,6 +103,10 @@ main(int argc, char **argv)
                   "not one of bool"));
     CHECK(Refused(R"({"rigTable": 1, "rigexecFormatVersion": -1})",
                   "not an unsigned integer"));
+    CHECK(Refused(R"({"rigTable": 1, "joints": [{"path": "/A"}]})",
+                  "joints[0] has no \"name\""));
+    CHECK(Refused(R"({"rigTable": 1, "joints": [{"name": "/A"}, {"name": "/A"}]})",
+                  "repeats joint"));
     CHECK(!TableResolver::Open("/no/such/table.json", &error));
     CHECK(error.find("cannot open") != std::string::npos);
 
@@ -115,18 +130,25 @@ main(int argc, char **argv)
                                  RigTargetHint::LayerInfluence, &index, &kind,
                                  &why));
     CHECK(index == 2 && kind == kHostKindFloat);
-    // Any other prim: the transform input named by its path.
+    // Any other prim is a control or joint: its posed:space transform.
     CHECK(resolver.FindHostInput(SdfPath("/Rig/Root_ctrl"),
                                  RigTargetHint::LocomotionRoot, &index, &kind,
                                  &why));
     CHECK(index == 3 && kind == kHostKindMatrix4d);
-    // A control prim with per-avar inputs only: refused, naming them.
+    CHECK(resolver.FindHostInput(SdfPath("/Rig/Root_ctrl"),
+                                 RigTargetHint::IkGoal, &index, &kind, &why));
+    CHECK(index == 3);
+    // A control prim with per-avar inputs only: refused, naming them and
+    // the per-avar route.
     CHECK(!resolver.FindHostInput(SdfPath("/Rig/Controls/Hips"),
                                   RigTargetHint::Control, &index, &kind, &why));
-    CHECK(why.find("no host input named '/Rig/Controls/Hips'") !=
+    CHECK(why.find("no host input named '/Rig/Controls/Hips.posed:space'") !=
           std::string::npos);
-    CHECK(why.find("'/Rig/Controls/Hips.avars:tx'") != std::string::npos);
-    CHECK(why.find("target one of them") != std::string::npos);
+    CHECK(why.find("'/Rig/Controls/Hips.avars:tx', "
+                   "'/Rig/Controls/Hips.avars:ty'") != std::string::npos);
+    CHECK(why.find("2 avar host inputs") != std::string::npos);
+    CHECK(why.find("a RigBinding per avar") != std::string::npos);
+    CHECK(why.find("vec.break2") != std::string::npos);
     // A misspelled property: the nearest names.
     CHECK(!resolver.FindHostInput(SdfPath("/Rig/Controls/Hips.avars:tz"),
                                   RigTargetHint::HostInput, &index, &kind, &why));
@@ -155,12 +177,39 @@ main(int argc, char **argv)
                                  ValueType::Bool, &index, &type, &why));
     CHECK(index == kNone);
     CHECK(why.find("nearest: '/Rig/Foot.outputs:contact'") != std::string::npos);
+    // A bake that publishes "<prim>.<port>": the stage's outputs:<port>.
+    CHECK(resolver.FindOpOutput(SdfPath("/Rig/Arm/Solver.outputs:out"),
+                                ValueType::Float3, &index, &type, &why));
+    CHECK(index == 2);
+
+    // --- joints: parents by namespace nesting --------------------------
+    CHECK_EQ(resolver.GetJoints().size(), 4u);
+    uint32_t parent = 0;
+    std::string jointName;
+    CHECK(resolver.FindJoint(SdfPath("/Rig/Joints/Hip/Knee/Ankle"), &index,
+                             &parent, &jointName, &why));
+    CHECK(index == 2 && parent == 1 &&
+          jointName == "/Rig/Joints/Hip/Knee/Ankle");
+    CHECK(resolver.FindJoint(SdfPath("/Rig/Joints/Hip"), &index, &parent,
+                             &jointName, &why));
+    CHECK(index == 0 && parent == kNone);
+    CHECK(resolver.FindJoint(SdfPath("/Rig/Joints/Spine"), &index, &parent,
+                             &jointName, &why));
+    CHECK(index == 3 && parent == kNone); // "/Rig/Joints/Hip" is no prefix
+    CHECK(!resolver.FindJoint(SdfPath("/Rig/Joints/Hip/Knea"), &index,
+                              &parent, &jointName, &why));
+    CHECK(why.find("nearest: '/Rig/Joints/Hip/Knee'") != std::string::npos);
+    CHECK(NamedRigResolver::JointsFromNames({"/A/B", "/A", "/A/BC"})[2].parent ==
+          1u);
 
     // --- prefix mapping ---------------------------------------------------
     // The rig referenced at /Guard/Rig on the stage, baked at /Rig.
     resolver.MapPrefix(SdfPath("/Guard/Rig"), SdfPath("/Rig"));
     resolver.MapPrefix(SdfPath("/Guard"), SdfPath("/Elsewhere"));
     CHECK(resolver.GetName(SdfPath("/Guard/Rig/Root_ctrl")) == "/Rig/Root_ctrl");
+    CHECK(resolver.FindHostInput(SdfPath("/Guard/Rig/Root_ctrl"),
+                                 RigTargetHint::Control, &index, &kind, &why));
+    CHECK(index == 3);
     CHECK(resolver.GetName(SdfPath("/Guard/Prop.x")) == "/Elsewhere/Prop.x");
     CHECK(resolver.GetName(SdfPath("/Other/Rig")) == "/Other/Rig");
     CHECK(resolver.FindHostInput(SdfPath("/Guard/Rig/Controls/Hips.avars:tx"),
@@ -179,6 +228,8 @@ main(int argc, char **argv)
     CHECK(!empty.FindOpOutput(SdfPath("/A.b"), ValueType::Bool, &index, &type,
                               &why));
     CHECK(why.find("publishes no op outputs") != std::string::npos);
+    CHECK(!empty.FindJoint(SdfPath("/A"), &index, &parent, &jointName, &why));
+    CHECK(why.find("no joint table") != std::string::npos);
 
     CHECK(NearestNames("/A/B", {"/A/B.x", "/A/Bc", "/A/B/C", "/Z"}, 5) ==
           (std::vector<std::string>{"/A/B.x", "/A/B/C"}));
@@ -211,16 +262,23 @@ main(int argc, char **argv)
                 SdfPath("/BallAsset/Rig/Movers/RollFromTravelX.inputs:value"),
                 RigTargetHint::MoverInput, &index, &kind, &why));
             CHECK(kind == kHostKindFloat);
-            // The Controls scope is a transform input, named by prim path.
-            CHECK(rigexec->FindHostInput(SdfPath("/BallAsset/Rig/Controls"),
+            // The Move control prim is its posed:space transform input.
+            size_t posed = 0;
+            CHECK(reader.FindHostInput(
+                "/BallAsset/Rig/Controls/Move.posed:space", &posed));
+            CHECK(rigexec->FindHostInput(SdfPath("/BallAsset/Rig/Controls/Move"),
                                          RigTargetHint::Control, &index, &kind,
                                          &why));
-            CHECK(kind == kHostKindMatrix4d);
-            // The Move control prim is not: its inputs are per avar.
-            CHECK(!rigexec->FindHostInput(SdfPath("/BallAsset/Rig/Controls/Move"),
+            CHECK(index == posed && kind == kHostKindMatrix4d);
+            // The Controls scope's prim-path transform input is anchored
+            // to the asset root and moves no control: refused, saying so.
+            CHECK(!rigexec->FindHostInput(SdfPath("/BallAsset/Rig/Controls"),
                                           RigTargetHint::Control, &index, &kind,
                                           &why));
-            CHECK(why.find("Move.avars:") != std::string::npos);
+            CHECK(why.find("anchored to the asset root") != std::string::npos);
+            // The rig's joints, in pose matrix order.
+            CHECK_EQ(rigexec->GetJoints().size(),
+                     reader.GetJointRestMatrices().size());
             // The same rig under another prim path on the stage.
             rigexec->MapPrefix(SdfPath("/World/Ball"), SdfPath("/BallAsset"));
             CHECK(rigexec->FindHostInput(
@@ -247,6 +305,38 @@ main(int argc, char **argv)
                   rigexec->GetRigPin().rigexecFormatVersion);
         }
         CHECK(!RigexecResolver::Open("/no/such/file.rigexec", &error));
+        // The two-bone IK rig with two published op outputs (a bake with
+        // rigExec:bake:opOutputs): "<prim>.<port>" names, matched to the
+        // stage's outputs:<port> properties.
+        if (argc > 2) {
+            std::unique_ptr<RigexecResolver> ik =
+                RigexecResolver::Open(argv[2], &error);
+            CHECK(ik);
+            if (ik) {
+                CHECK(ik->FindOpOutput(
+                    SdfPath("/IkAsset/Rig/Solvers/ArmIK.outputs:out"),
+                    ValueType::Float3, &index, &type, &why));
+                CHECK(index == 0);
+                CHECK(ik->FindOpOutput(
+                    SdfPath("/IkAsset/Rig/Movers/Signals/HandReach.outputs:out"),
+                    ValueType::Float, &index, &type, &why));
+                CHECK(index == 1);
+                CHECK(!ik->FindOpOutput(
+                    SdfPath("/IkAsset/Rig/Movers/Signals/HandReach.outputs:out"),
+                    ValueType::Bool, &index, &type, &why));
+                CHECK(index == 1); // it exists; std:Float is not a bool
+                // The effector control's posed:space; the elbow joint's
+                // parent is the shoulder.
+                CHECK(ik->FindHostInput(
+                    SdfPath("/IkAsset/Rig/Controls/HandIK"),
+                    RigTargetHint::IkGoal, &index, &kind, &why));
+                CHECK(ik->GetRigTable().inputs[index].name ==
+                      "/IkAsset/Rig/Controls/HandIK.posed:space");
+                CHECK(ik->FindJoint(SdfPath("/IkAsset/Rig/Joints/Shoulder/Elbow"),
+                                    &index, &parent, &jointName, &why));
+                CHECK(index == 1 && parent == 0);
+            }
+        }
         std::string notRigexec = argv[0];
         CHECK(!RigexecResolver::Open(notRigexec, &error)); // this executable
     }

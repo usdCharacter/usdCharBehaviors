@@ -53,6 +53,8 @@ namespace brainLoader {
     X(manipCommit, "brain:manip:commit")                                     \
     X(manipLayer, "brain:manip:layer")                                       \
     X(manipHeldSlot, "brain:manip:heldSlot")                                 \
+    X(manipPauseWhileHeld, "brain:manip:pauseWhileHeld")                     \
+    X(inertializers, "brain:inertializers")                                  \
     X(sourceKind, "brain:sourceKind")                                        \
     X(priority, "brain:priority")                                            \
     X(arbitration, "brain:arbitration")                                      \
@@ -122,7 +124,16 @@ namespace brainLoader {
     X(payload, "brain:payload")                                              \
     X(safety, "brain:safety")                                                \
     X(joints, "brain:joints")                                                \
-    X(hardwareJoints, "brain:hardwareJoints")
+    X(hardwareJoints, "brain:hardwareJoints")                                \
+    X(hardwareAxes, "brain:hardwareAxes")                                    \
+    X(bridgeKind, "brain:bridgeKind")                                        \
+    X(guards, "brain:guards")                                                \
+    X(maxVelocity, "brain:maxVelocity")                                      \
+    X(maxTorque, "brain:maxTorque")                                          \
+    X(limits, "brain:limits")                                                \
+    X(watchdog, "brain:watchdog")                                            \
+    X(estop, "brain:estop")                                                  \
+    X(onTrip, "brain:onTrip")
 
 /// Values of a schema attribute's allowedTokens.
 #define BRAINLOADER_VALUE_TOKENS(X)                                          \
@@ -175,7 +186,20 @@ namespace brainLoader {
     X(rising, "rising")                                                      \
     X(falling, "falling")                                                    \
     X(level, "level")                                                        \
-    X(none, "none")
+    X(none, "none")                                                          \
+    X(animation, "animation")                                                \
+    X(default_, "default")                                                   \
+    X(layer_, "layer")                                                       \
+    X(loop_, "loop")                                                         \
+    X(once, "once")                                                          \
+    X(pingPong, "pingPong")                                                  \
+    X(auto_, "auto")                                                         \
+    X(leader, "leader")                                                      \
+    X(follower, "follower")                                                  \
+    X(holdPose, "holdPose")                                                  \
+    X(damp, "damp")                                                          \
+    X(zeroTorque, "zeroTorque")                                              \
+    X(ros2Control, "ros2_control")
 
 /// Conventions documented in libs/usdBrain/README.md ("Conventions that
 /// are not schema properties"); no schema declares them.
@@ -203,8 +227,39 @@ namespace brainLoader {
 /// Not usdBrain schema names; checked by nothing here.
 ///   rigInfluence: RigExecAnimLayer's weight attribute, the host input a
 ///     LayerDrive writes.
+///   rigPosedSpace: the single transform host input a bake gives every
+///     RigExecControl and RigExecJoint, <prim>.posed:space (matrix4d, the
+///     posed transform in asset space); rigAvarsPrefix: the namespace of
+///     its scalar avar inputs (avars:tx ... avars:sz, rotations degrees).
+///   rigInputsTime ... rigInputsDuration: the driven inputs of the four
+///     proposed blend ops (libs/brainRigOps/schema.usda, a proposal):
+///     a clip player's or blend space's time, weight and parameters, an
+///     inertializer's trigger and duration.
+///   rigLength: the clip length attribute of RigExecClipPlayer and
+///     RigExecBlendSpace in the same proposal, seconds.
+///   RigExec*: the rig prim types a target is checked against when the
+///     prim is typed (the examples' rig prims are typeless stand-ins).
+///   physicsLowerLimit, physicsUpperLimit: UsdPhysicsRevoluteJoint's limit
+///     attributes (degrees), which a Safety's brain:limits reads from the
+///     bridge's joint prims: RigExecJoint has no limit attributes.
 #define BRAINLOADER_RIG_TOKENS(X)                                            \
-    X(rigInfluence, "rigExec:influence")
+    X(rigInfluence, "rigExec:influence")                                     \
+    X(rigPosedSpace, "posed:space")                                          \
+    X(rigAvarsPrefix, "avars:")                                              \
+    X(rigInputsTime, "inputs:time")                                          \
+    X(rigInputsWeight, "inputs:weight")                                      \
+    X(rigInputsParamX, "inputs:paramX")                                      \
+    X(rigInputsParamY, "inputs:paramY")                                      \
+    X(rigInputsTrigger, "inputs:trigger")                                    \
+    X(rigInputsDuration, "inputs:duration")                                  \
+    X(rigLength, "rigExec:length")                                           \
+    X(RigExecClipPlayer, "RigExecClipPlayer")                                \
+    X(RigExecBlendSpace, "RigExecBlendSpace")                                \
+    X(RigExecInertialize, "RigExecInertialize")                              \
+    X(RigExecAnimLayer, "RigExecAnimLayer")                                  \
+    X(RigExecJoint, "RigExecJoint")                                          \
+    X(physicsLowerLimit, "physics:lowerLimit")                               \
+    X(physicsUpperLimit, "physics:upperLimit")
 
 struct SchemaTokensType {
 #define BRAINLOADER_TOKEN_MEMBER(identifier, text)                           \

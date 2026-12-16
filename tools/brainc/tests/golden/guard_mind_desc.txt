@@ -1,7 +1,8 @@
 brain /Guard/Mind
   tickRate 60 seed 0 entry 0
-  rig rigexecFormat 77 registryAbi 16 tableHash 0x07cd179d71bee3ce inputs 4 opOutputs 4
-  manip releaseBlend 0.2 heldSlot -
+  rig rigexecFormat 77 registryAbi 16 tableHash 0xf7e282573dd79d4b inputs 4 opOutputs 4
+  manip releaseBlend 0.2 heldSlot - commit none layerInput -
+  innerRate 0 rigJoints 0 upAxis Y metersPerUnit 1
 slot 0 Memory.slot:move float2 initial float2(0, 0) merge none
 slot 1 Memory.slot:patrolScore float initial float(0.5) merge none
 slot 2 Memory.slot:seat float3 initial float3(0, 0, 0) merge none

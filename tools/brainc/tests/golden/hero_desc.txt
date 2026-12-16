@@ -1,7 +1,8 @@
 brain /Hero/Brain
   tickRate 60 seed 0 entry 0
-  rig rigexecFormat 77 registryAbi 16 tableHash 0xf97779cbad16c81b inputs 3 opOutputs 4
-  manip releaseBlend 0.2 heldSlot -
+  rig rigexecFormat 77 registryAbi 16 tableHash 0x449a24e9ca8ee8d5 inputs 3 opOutputs 4
+  manip releaseBlend 0.2 heldSlot - commit none layerInput -
+  innerRate 0 rigJoints 0 upAxis Y metersPerUnit 1
 slot 0 Memory.slot:footL:contact bool initial bool(1) merge none
 slot 1 Memory.slot:footL:contactPos float3 initial float3(0, 0, 0) merge none
 slot 2 Memory.slot:footR:contact bool initial bool(1) merge none
@@ -18,7 +19,7 @@ machine 0 Main initial 0 parentState - maxTransitionsPerTick 1
 state 0 Main/Ground machine 0 minDuration 0 resetOnEnter onEnter [] onUpdate [] onExit []
 state 1 Main/Jump machine 0 minDuration 0.15 resetOnEnter onEnter [] onUpdate [] onExit []
 state 2 Main/Land machine 0 minDuration 0 resetOnEnter onEnter [0 1] onUpdate [] onExit []
-transition 0 Main/Ground/ToJump from 0 to 1 guard [slot 3] priority 0 blend 0.1 smoothstep inertialize interruptible
+transition 0 Main/Ground/ToJump from 0 to 1 guard [slot 3] priority 0 blend 0.1 smoothstep inertialize interruptible inertializers []
 transition 1 Main/Jump/ToLand from 1 to 2 guard [node 1.0] priority 0 blend 0.2 smoothstep crossfade interruptible
 transition 2 Main/Land/ToGround from 2 to 0 guard [none] priority 0 blend 0.25 smoothstep crossfade interruptible
 output 0 CrouchLayer layerDrive source [none] input 0:float value 0.6 fadeTime 0.08 range 0 1

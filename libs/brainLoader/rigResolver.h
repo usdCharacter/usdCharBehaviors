@@ -37,6 +37,22 @@ enum class RigTargetHint : uint8_t {
     LayerInfluence, // LayerDrive brain:layer
     LocomotionRoot, // Locomotion brain:root
     SensorOrigin,   // Sensor brain:origin
+    ClipInput,      // LayerDrive brain:clip: <clip>.inputs:time and the rest
+    InertializerInput, // BrainRoot brain:inertializers: <op>.inputs:trigger
+                       // and inputs:duration
+    ManipLayer,     // BrainRoot brain:manip:layer (the layer's influence)
+    BridgeJoint,    // HardwareBridge brain:joints, a property target the
+                    // brain writes (JointSource::RigInput)
+};
+
+/// One joint of the rig's joint pose matrices, in the rig's joint order
+/// (RigExecRuntimeReader::GetJointPoseMatrices, path order): its name as
+/// the rig gives it, and the index of its nearest ancestor joint, kNone
+/// for a root joint. A joint's parent is found by namespace nesting, as
+/// usdRig's RigExecJoint defines the hierarchy.
+struct RigJointInfo {
+    std::string name;
+    uint32_t parent = brain::kNone;
 };
 
 const char *RigTargetHintName(RigTargetHint hint);
@@ -65,6 +81,20 @@ public:
     /// against them carries.
     virtual const brain::RigTable &GetRigTable() const = 0;
     virtual brain::RigPin GetRigPin() const = 0;
+
+    /// The rig's joints, for HardwareBridge joints read from pose
+    /// matrices. Not part of the pin: a program records each such joint's
+    /// name and the adapter checks it at bind time. The default has none.
+    virtual const std::vector<RigJointInfo> &GetJoints() const;
+
+    /// The joint at prim \p prim: its index into GetJoints(), its parent
+    /// joint's index (kNone for a root joint) and the name the rig gives
+    /// it. False with the reason in \p why, naming the joints the rig
+    /// does have near the target. The default reports that the resolver
+    /// has no joint table.
+    virtual bool FindJoint(const pxr::SdfPath &prim, uint32_t *index,
+                           uint32_t *parent, std::string *name,
+                           std::string *why);
 };
 
 /// Resolves by name against a RigTable, the way a .rigexec names things:
@@ -73,10 +103,16 @@ public:
 ///       the host input named "/Rig/Controls/Hips.avars:tx"
 ///   a prim target </Rig/Layers/Crouch> with hint LayerInfluence
 ///       the host input "/Rig/Layers/Crouch.rigExec:influence"
-///   any other prim target </Rig/Root_ctrl>
-///       the host input named "/Rig/Root_ctrl" (a transform input)
+///   any other prim target </Rig/Root_ctrl>, a control or joint
+///       the host input "/Rig/Root_ctrl.posed:space" (matrix4d), the single
+///       transform input a usdRig bake gives every control and joint. A
+///       prim-path transform input (a bake gives some scopes one, anchored
+///       to the asset root) is never used.
 ///   a tapped property </Rig/Legs/ContactL.outputs:contact>
-///       the op output published as "/Rig/Legs/ContactL.outputs:contact"
+///       the op output published as "/Rig/Legs/ContactL.outputs:contact",
+///       else as "/Rig/Legs/ContactL.contact" (a bake's "<prim>.<port>")
+///   a joint prim </Rig/Hip/Knee> (FindJoint)
+///       the joint of that name; its parent the nearest ancestor joint
 ///
 /// MapPrefix rewrites stage paths before the lookup, for a rig that was
 /// baked at another prim path than the one the brain's stage has it at.
@@ -97,10 +133,24 @@ public:
                       uint32_t *index, brain::ValueType *type,
                       std::string *why) override;
     const brain::RigTable &GetRigTable() const override { return _table; }
+    const std::vector<RigJointInfo> &GetJoints() const override
+    {
+        return _joints;
+    }
+    bool FindJoint(const pxr::SdfPath &prim, uint32_t *index, uint32_t *parent,
+                   std::string *name, std::string *why) override;
+
+    /// The rig's joints with parents found by namespace nesting: the
+    /// parent of a joint is the longest other joint name that is a prefix
+    /// of it followed by '/'.
+    static std::vector<RigJointInfo>
+    JointsFromNames(const std::vector<std::string> &names);
 
 protected:
     /// Takes the table; call once, before any lookup.
     void _SetTable(brain::RigTable table);
+    /// Takes the joint names, in the rig's joint order.
+    void _SetJoints(const std::vector<std::string> &names);
 
     /// Whether op output \p index can be read as \p wanted; the reason
     /// in \p why when not.
@@ -112,7 +162,8 @@ protected:
 
 private:
     brain::RigTable _table;
-    std::map<std::string, uint32_t> _inputs, _opOutputs;
+    std::vector<RigJointInfo> _joints;
+    std::map<std::string, uint32_t> _inputs, _opOutputs, _jointIndex;
     std::vector<std::pair<pxr::SdfPath, pxr::SdfPath>> _prefixes;
 };
 
@@ -121,6 +172,9 @@ struct RigTableFile {
     brain::RigTable table;
     /// Per op output, the accepted types; never empty.
     std::vector<std::vector<brain::ValueType>> opOutputTypes;
+    /// The rig's joint names in the rig's joint order (optional; needed
+    /// for HardwareBridge joints read from pose matrices).
+    std::vector<std::string> joints;
     uint32_t rigexecFormatVersion = 0;
     uint32_t registryAbiVersion = 0;
 };
@@ -131,11 +185,14 @@ struct RigTableFile {
 ///     "rigexecFormatVersion": 77, "registryAbiVersion": 16,
 ///     "inputs":    [ { "name": "/Rig/Hips.avars:tx", "kind": "double" } ],
 ///     "opOutputs": [ { "name": "/Rig/Foot.outputs:contact",
-///                      "types": ["bool"] } ] }
+///                      "types": ["bool"] } ],
+///     "joints":    [ { "name": "/Rig/Hip_jnt" },
+///                    { "name": "/Rig/Hip_jnt/Knee_jnt" } ] }
 ///
 /// "kind" is a host kind name of brainBinary/hostKinds.h; "types" (or a
 /// single "type") are brain value type names. The two versions default
-/// to 0. False with the reason on anything else.
+/// to 0; "joints" is optional (the rig's joints in joint order; parents
+/// by namespace nesting). False with the reason on anything else.
 bool ParseRigTable(const std::string &json, RigTableFile *out,
                    std::string *error);
 

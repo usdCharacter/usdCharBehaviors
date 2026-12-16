@@ -1,0 +1,183 @@
+#usda 1.0
+(
+    """
+    The hero with the spec's "Blended animation" table at work, layered over
+    hero_brain.usda (which stays the simple worked example):
+
+      blend space   WalkRun plays a walk/run blend space whose parameter is
+                    the stick's length (slot:speed) and whose rate follows
+                    it (the Cadence node), in sync group "gait" as leader;
+      sync group    ArmSwing, a clip player of another length, follows the
+                    same phase, so arms and feet stay in step;
+      additive      Lean drives a combine layer's influence from the stick's
+                    x, in (-1, 1);
+      crossfade     Land -> Ground still cross-fades by brain:blendTime;
+      inertialize   ToJump switches at once and pulses the rig's
+                    RigExecInertialize op Body, named by the BrainRoot's
+                    brain:inertializers and by the transition.
+
+    It also sets the direct manipulation options: a released drag is keyed
+    into the Pose layer (brain:manip:commit = "layer"), and outputs stand
+    still while a drag holds their input (brain:manip:pauseWhileHeld).
+
+    The new rig prims are typeless stand-ins for the proposed blend ops of
+    docs/rigexec-additions.md. Each clip carries the length the scene walk
+    reads, rigExec:length, and the inputs the brain drives; the rig table
+    hero_blend_rig_table.json names their host inputs as a bake would.
+
+        brainc examples/hero/hero_blend.usda --rig-table examples/hero/hero_blend_rig_table.json
+    """
+    defaultPrim = "Hero"
+    metersPerUnit = 1
+    subLayers = [
+        @./hero_brain.usda@
+    ]
+    upAxis = "Y"
+)
+
+over "Hero"
+{
+    over "Rig"
+    {
+        over "Layers"
+        {
+            # A replace layer fed by the blend space.
+            def "Locomotion"
+            {
+            }
+
+            # A combine (additive) layer.
+            def "Lean"
+            {
+            }
+
+            # Where a released drag is keyed.
+            def "Pose"
+            {
+            }
+        }
+
+        def "Clips"
+        {
+            # A RigExecBlendSpace: walk at 0, run at 1.
+            def "WalkRun"
+            {
+                uniform double rigExec:length = 1
+                custom double inputs:time = 0
+                custom double inputs:weight = 1
+                custom double inputs:paramX = 0
+            }
+
+            # A RigExecClipPlayer.
+            def "ArmSwing"
+            {
+                uniform double rigExec:length = 0.8
+                custom double inputs:time = 0
+                custom double inputs:weight = 1
+            }
+        }
+
+        def "Inertialize"
+        {
+            # A RigExecInertialize over the body's avars.
+            def "Body"
+            {
+                custom int inputs:trigger = 0
+                custom double inputs:duration = 0.2
+            }
+        }
+    }
+
+    over "Brain"
+    {
+        rel brain:inertializers = </Hero/Rig/Inertialize/Body>
+        uniform token brain:manip:commit = "layer"
+        rel brain:manip:layer = </Hero/Rig/Layers/Pose>
+        uniform bool brain:manip:pauseWhileHeld = true
+        rel brain:manip:heldSlot = </Hero/Brain/Memory.slot:held>
+
+        over "Memory"
+        {
+            float slot:speed = 0
+            float slot:speed.connect = </Hero/Brain/Speed.outputs:result>
+            float slot:lean = 0
+            float slot:lean.connect = </Hero/Brain/Steer.outputs:x>
+            bool slot:held = false
+        }
+
+        def BrainLogicNode "Speed"
+        {
+            uniform string brain:id = "hero.node.speed"
+            uniform token brain:op = "vec.length2"
+            float2 inputs:a.connect = </Hero/Brain/Memory.slot:move>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Steer"
+        {
+            uniform string brain:id = "hero.node.steer"
+            uniform token brain:op = "vec.break2"
+            float2 inputs:a.connect = </Hero/Brain/Memory.slot:move>
+            float outputs:x
+            float outputs:y
+        }
+
+        # Playback rate: 0.8 when walking, 1.4 at a full run.
+        def BrainLogicNode "Cadence"
+        {
+            uniform string brain:id = "hero.node.cadence"
+            uniform token brain:op = "math.lerp"
+            float inputs:a = 0.8
+            float inputs:b = 1.4
+            float inputs:t.connect = </Hero/Brain/Speed.outputs:result>
+            float outputs:result
+        }
+
+        over "Main"
+        {
+            over "Ground"
+            {
+                rel brain:onEnter = [
+                    </Hero/Brain/WalkRun>,
+                    </Hero/Brain/ArmSwing>,
+                ]
+
+                over "ToJump"
+                {
+                    rel brain:inertializers = </Hero/Rig/Inertialize/Body>
+                }
+            }
+        }
+
+        def BrainLayerDrive "WalkRun"
+        {
+            uniform string brain:id = "hero.out.walkRun"
+            rel brain:layer = </Hero/Rig/Layers/Locomotion>
+            rel brain:clip = </Hero/Rig/Clips/WalkRun>
+            rel brain:param = </Hero/Brain/Memory.slot:speed>
+            double brain:rate.connect = </Hero/Brain/Cadence.outputs:result>
+            uniform token brain:loop = "loop"
+            uniform token brain:syncGroup = "gait"
+            uniform token brain:syncRole = "leader"
+            uniform double brain:fadeTime = 0.15
+        }
+
+        def BrainLayerDrive "ArmSwing"
+        {
+            uniform string brain:id = "hero.out.armSwing"
+            rel brain:clip = </Hero/Rig/Clips/ArmSwing>
+            double brain:value = 0.5
+            uniform token brain:syncGroup = "gait"
+            uniform token brain:syncRole = "follower"
+        }
+
+        def BrainLayerDrive "Lean"
+        {
+            uniform string brain:id = "hero.out.lean"
+            rel brain:layer = </Hero/Rig/Layers/Lean>
+            rel brain:source = </Hero/Brain/Memory.slot:lean>
+            uniform double2 brain:range = (-1, 1)
+            uniform double brain:fadeTime = 0.1
+        }
+    }
+}

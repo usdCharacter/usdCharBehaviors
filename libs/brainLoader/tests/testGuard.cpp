@@ -1,8 +1,8 @@
 // Several brains on one stage: examples/guard has a mind and a body, the
 // body's Ai source naming the mind with brain:upstream. LoadBrains orders
 // the mind first and reports the link; the two compiled programs are then
-// run linked. An upstream cycle is refused. examples/robot compiles with
-// its robot prims reported as not compiled.
+// run linked. An upstream cycle is refused. examples/robot compiles, with
+// its Safety and HardwareBridge in the program.
 #include "testSupport.h"
 
 #include "brainBinary/binary.h"
@@ -324,7 +324,7 @@ main(int argc, char **argv)
                               "/World/Body/Ai.brain:upstream"));
     }
 
-    // --- the robot --------------------------------------------------------
+    // --- the robot (brainLoaderRobot checks it in detail) ---------------
     {
         const UsdStageRefPtr stage = UsdStage::Open(argv[3]);
         const std::unique_ptr<TableResolver> resolver =
@@ -338,23 +338,17 @@ main(int argc, char **argv)
                             &diags, &paths));
             CHECK(desc.tickRate == 50);
             CHECK(desc.entryMachine == kNone);
-            CHECK_EQ(desc.outputs.size(), 2u);
+            CHECK_EQ(desc.outputs.size(), 3u);
             CHECK(desc.outputs[0].targetKind == TargetKind::IkGoal);
-            CHECK(desc.outputs[0].smoothing == 0.1);
-            CHECK_EQ(desc.outputs[0].rigInput, 0u);
-            CHECK_EQ(desc.outputs[1].rigInput, 1u);
-            // What the program cannot hold yet is said, prim by prim.
-            CHECK(loaderTest::Has(diags, Severity::Warning, "not-compiled",
-                                  "/G1/Brain/Safety", "BrainSafety"));
-            CHECK(loaderTest::Has(diags, Severity::Warning, "not-compiled",
-                                  "/G1/Brain/Ros2", "BrainHardwareBridge"));
-            CHECK(loaderTest::Has(diags, Severity::Warning, "not-compiled",
-                                  "/G1/Brain.brain:innerRate"));
+            CHECK_EQ(desc.safeties.size(), 1u);
+            CHECK_EQ(desc.bridges.size(), 1u);
+            CHECK(!loaderTest::Has(diags, Severity::Warning, "not-compiled"));
             Program program;
             std::vector<LoadDiagnostic> compileDiags;
             CHECK(CompileBrain(desc, paths, &program, &compileDiags));
             CHECK_EQ(loaderTest::Count(compileDiags, Severity::Error), 0u);
-            CHECK(program.outputs.size() == 2 && program.outputs[0].always);
+            CHECK(program.outputs.size() == 3 && program.outputs[0].always);
+            CHECK_EQ(program.bridges.size(), 1u);
         }
     }
     return loaderTest::Finish("brainLoaderGuard");

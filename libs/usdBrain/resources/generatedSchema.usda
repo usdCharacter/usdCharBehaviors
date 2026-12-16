@@ -37,6 +37,11 @@ class BrainRoot "BrainRoot" (
             string userDocBrief = "Stable id."
         }
     )
+    rel brain:inertializers (
+        customData = {
+            string userDocBrief = "The rig's RigExecInertialize op prims this brain drives, in the order the program lists them."
+        }
+    )
     uniform double brain:innerRate = 0 (
         customData = {
             string userDocBrief = "Hz of the robot joint loop; 0 means none."
@@ -56,6 +61,11 @@ class BrainRoot "BrainRoot" (
     rel brain:manip:layer (
         customData = {
             string userDocBrief = "The RigExecAnimLayer for layer commits."
+        }
+    )
+    uniform bool brain:manip:pauseWhileHeld = 0 (
+        customData = {
+            string userDocBrief = "Direct manipulation: whether the outputs that write a rig input stand still while a drag holds it (a RigBinding's spring and a LayerDrive's fade), so the release blend runs from the dragged value to the value the brain had when the drag began."
         }
     )
     uniform double brain:manip:releaseBlend = 0.2 (
@@ -356,6 +366,11 @@ class BrainTransition "BrainTransition" (
             string userDocBrief = "Stable id."
         }
     )
+    rel brain:inertializers (
+        customData = {
+            string userDocBrief = "For brain:blendMode = inertialize: the RigExecInertialize ops this transition pulses, each one of the BrainRoot's brain:inertializers."
+        }
+    )
     uniform bool brain:interruptible = 1 (
         customData = {
             string userDocBrief = "Can another transition cut the blend."
@@ -625,7 +640,7 @@ class BrainLayerDrive "BrainLayerDrive" (
     )
     double brain:rate = 1 (
         customData = {
-            string userDocBrief = "Playback rate; can connect to a slot."
+            string userDocBrief = "Playback rate; can connect to a float slot or LogicNode output."
         }
     )
     rel brain:source (
@@ -767,7 +782,7 @@ class BrainSafety "BrainSafety" (
     )
     rel brain:limits (
         customData = {
-            string userDocBrief = "Joint-limit source, for example RigExecJoint limits."
+            string userDocBrief = "Joint-limit source: a rig prim at or above every joint of the bridges that name this Safety."
         }
     )
     uniform double brain:maxTorque = 0 (
@@ -805,6 +820,11 @@ class BrainHardwareBridge "BrainHardwareBridge" (
             string userDocBrief = "The hardware interface behind the bridge."
         }
     )
+    uniform float3[] brain:hardwareAxes = [] (
+        customData = {
+            string userDocBrief = "One hinge axis per brain:joints target, in the joint's rest frame, same order."
+        }
+    )
     uniform token[] brain:hardwareJoints = [] (
         customData = {
             string userDocBrief = "Hardware interface ids, same order as brain:joints."
@@ -817,7 +837,7 @@ class BrainHardwareBridge "BrainHardwareBridge" (
     )
     rel brain:joints (
         customData = {
-            string userDocBrief = "RigExecJoint prims in hardware order."
+            string userDocBrief = "The joint targets in hardware order."
         }
     )
     uniform double brain:rate = 1000 (

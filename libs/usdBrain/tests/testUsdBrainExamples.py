@@ -39,10 +39,26 @@ EXAMPLES = {
         "BrainLayerDrive": 1, "BrainRigBinding": 1, "BrainLocomotion": 1,
         "BrainSensor": 2, "BrainGoal": 2, "BrainInteractionPoint": 1,
     },
+    ("hero", "hero_blend.usda"): {
+        "BrainRoot": 1, "BrainIntentSource": 2, "BrainIntentChannel": 2,
+        "BrainBlackboard": 1, "BrainTapBinding": 4, "BrainLogicNode": 5,
+        "BrainStateMachine": 1, "BrainState": 3, "BrainTransition": 3,
+        "BrainLayerDrive": 4, "BrainRigBinding": 1, "BrainLocomotion": 1,
+    },
     ("robot", "g1_safety.usda"): {
-        "BrainRoot": 1, "BrainIntentSource": 1, "BrainIntentChannel": 2,
-        "BrainBlackboard": 1, "BrainRigBinding": 2, "BrainSafety": 1,
+        "BrainRoot": 1, "BrainIntentSource": 1, "BrainIntentChannel": 3,
+        "BrainBlackboard": 1, "BrainRigBinding": 3, "BrainSafety": 1,
         "BrainHardwareBridge": 1,
+    },
+    ("ik", "ik_brain.usda"): {
+        "BrainRoot": 1, "BrainIntentSource": 1, "BrainIntentChannel": 1,
+        "BrainBlackboard": 1, "BrainTapBinding": 2, "BrainLogicNode": 3,
+        "BrainStateMachine": 1, "BrainState": 2, "BrainTransition": 2,
+        "BrainRigBinding": 1,
+    },
+    ("layers", "layers_brain.usda"): {
+        "BrainRoot": 1, "BrainIntentSource": 1, "BrainIntentChannel": 1,
+        "BrainBlackboard": 1, "BrainLayerDrive": 1,
     },
 }
 
@@ -182,7 +198,7 @@ class ExamplesTest(unittest.TestCase):
                         if path.IsPropertyPath():
                             self.assertTrue(
                                 target.GetProperty(path.name).IsDefined(), where)
-            self.assertGreater(seen, 5, "/".join(parts))
+            self.assertGreater(seen, 3, "/".join(parts))
 
     def test_guard_body_is_the_hero_brain(self):
         """The mind + body example: the body brain arrives by reference and

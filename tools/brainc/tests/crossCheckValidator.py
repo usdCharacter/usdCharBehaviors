@@ -85,6 +85,8 @@ def main():
     examples = args.examples
     for name, table in (("hero/hero_brain.usda", "hero/hero_rig_table.json"),
                         ("hero/hero_dcc.usda", "hero/hero_rig_table.json"),
+                        ("hero/hero_blend.usda",
+                         "hero/hero_blend_rig_table.json"),
                         ("guard/guard.usda", "guard/guard_rig_table.json"),
                         ("robot/g1_safety.usda", "robot/g1_rig_table.json")):
         layers.append((name, os.path.join(examples, name),
@@ -94,6 +96,13 @@ def main():
         layers.append(("ball/ball_brain.usda", ball,
                        ["--rigexec", args.ball_rigexec] if args.ball_rigexec
                        else ["--no-rig"]))
+    # The examples against real bakes, which ship beside them.
+    for name, rigexec in (("ik/ik_brain.usda", "ik/two_bone_ik_taps.rigexec"),
+                          ("layers/layers_brain.usda",
+                           "layers/anim_layers.rigexec")):
+        layers.append((name, os.path.join(examples, name),
+                       ["--rigexec", os.path.join(examples, rigexec)]
+                       if args.ball_rigexec else ["--no-rig"]))
     index = os.path.join(args.cases, "cases.tsv")
     if not os.path.isfile(index):
         print("crossCheckValidator: %s is missing; run "

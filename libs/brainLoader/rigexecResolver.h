@@ -6,11 +6,14 @@
 /// (BRAINLOADER_HAS_RIGEXEC is then defined for users of brainLoader).
 ///
 /// Host inputs are found by the names the bake gives them: an attribute's
-/// path ("/Rig/Controls/Hips.avars:tx"), or a prim's path for a transform
-/// input. Op outputs are found by the name they were published under,
-/// which the scene walk takes to be the tapped property's path. No usdRig
-/// bake publishes op outputs yet, so a TapBinding against a baked file
-/// fails here with that reason until the bake does.
+/// path ("/Rig/Controls/Hips.avars:tx"), and for a control or joint prim
+/// its "<prim>.posed:space" transform. Op outputs are found by the name
+/// they were published under: the tapped property's path, or
+/// "<prim>.<port>" for a stage property outputs:<port>, which is how a
+/// bake asked by rigExec:bake:opOutputs (a proposed usdRig patch) names
+/// them. Upstream usdRig publishes none, and a TapBinding against such a
+/// file fails here with that reason. Joints are the reader's joint pose
+/// matrices, in their order.
 
 #include "brainLoader/rigResolver.h"
 

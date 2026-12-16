@@ -7,6 +7,14 @@ brain adds"; Direct manipulation, "BrainRoot properties for manipulation";
 the IntentChannel paragraph for brain:range and brain:direction; and
 "Stable ids" for brain:id). It is written independently of schema.usda, so a
 slip in either shows up as a difference here.
+
+Four properties go beyond the spec's tables, each one of the spec additions
+numbered in libs/usdBrain/SPEC_NOTES.md: BrainRoot brain:manip:pauseWhileHeld
+(the spec's open question on held drags, answered as an option), BrainRoot
+and BrainTransition brain:inertializers (which RigExecInertialize ops an
+inertialize transition pulses), and BrainHardwareBridge brain:hardwareAxes
+(the hinge axis of each joint). They are transcribed from SPEC_NOTES.md, as
+are the relationship target kinds in REL_TARGETS.
 """
 
 import os
@@ -30,6 +38,8 @@ ATTRIBUTES = {
         "brain:manip:releaseBlend": ("double", U, 0.2, None),
         "brain:manip:commit": ("token", U, "none",
                                ["none", "animation", "default", "layer"]),
+        # Spec addition (SPEC_NOTES.md).
+        "brain:manip:pauseWhileHeld": ("bool", U, False, None),
     },
     "BrainIntentSource": {
         "brain:sourceKind": ("token", U, "player",
@@ -139,6 +149,8 @@ ATTRIBUTES = {
         "brain:bridgeKind": ("token", U, "ros2_control",
                              ["ros2_control", "custom"]),
         "brain:hardwareJoints": ("token[]", U, [], None),
+        # Spec addition (SPEC_NOTES.md).
+        "brain:hardwareAxes": ("float3[]", U, [], None),
         "brain:rate": ("double", U, 1000.0, None),
     },
     "BrainInteractionPoint": {
@@ -152,14 +164,14 @@ ATTRIBUTES = {
 
 RELATIONSHIPS = {
     "BrainRoot": ["brain:rig", "brain:entry", "brain:manip:layer",
-                  "brain:manip:heldSlot"],
+                  "brain:manip:heldSlot", "brain:inertializers"],
     "BrainIntentSource": ["brain:upstream"],
     "BrainIntentChannel": ["brain:slot"],
     "BrainInputMap": [],
     "BrainInputContext": ["brain:activeWhen"],
     "BrainStateMachine": ["brain:initial"],
     "BrainState": ["brain:onEnter", "brain:onUpdate", "brain:onExit"],
-    "BrainTransition": ["brain:to", "brain:guard"],
+    "BrainTransition": ["brain:to", "brain:guard", "brain:inertializers"],
     "BrainLogicNode": [],
     "BrainBlackboard": [],
     "BrainTapBinding": ["brain:tap", "brain:slot"],
@@ -173,6 +185,21 @@ RELATIONSHIPS = {
     "BrainSafety": ["brain:guards", "brain:limits"],
     "BrainHardwareBridge": ["brain:safety", "brain:joints"],
     "BrainInteractionPoint": ["brain:approach"],
+}
+
+# (type, relationship) -> (target kinds, several targets?) for the
+# relationships the scene walk resolves to rig op prims, joints and limits:
+# what the schema's customData annotations must say.
+REL_TARGETS = {
+    ("BrainRoot", "brain:inertializers"): (["rigPrim"], True),
+    ("BrainTransition", "brain:inertializers"): (["rigPrim"], True),
+    ("BrainRoot", "brain:manip:layer"): (["rigPrim"], False),
+    ("BrainLayerDrive", "brain:clip"): (["rigPrim"], False),
+    ("BrainLayerDrive", "brain:param"): (["slot"], False),
+    ("BrainSafety", "brain:guards"): (["BrainRigBinding"], True),
+    ("BrainSafety", "brain:limits"): (["rigPrim"], False),
+    ("BrainHardwareBridge", "brain:joints"): (["rigPrim", "rigProperty"], True),
+    ("BrainHardwareBridge", "brain:safety"): (["BrainSafety"], False),
 }
 
 # Every brain prim carries it (spec: Stable ids).
@@ -325,6 +352,25 @@ class RegistryTest(unittest.TestCase):
                 sorted(definition.GetPropertyNames()),
                 sorted(list(attributes) + RELATIONSHIPS[name]),
                 "property set of " + name)
+
+    def test_relationship_targets(self):
+        """The customData target annotations of schema.usda, as the plugin
+        ships it, for the relationships the walk resolves into the robot
+        and blend fields."""
+        path = support.PLUGIN.FindPluginResource("usdBrain/schema.usda")
+        layer = Sdf.Layer.FindOrOpen(path)
+        self.assertTrue(layer)
+        for (typeName, relName), (kinds, multiple) in REL_TARGETS.items():
+            spec = layer.GetPrimAtPath("/" + typeName)
+            self.assertTrue(spec, typeName)
+            prop = spec.properties.get(relName)
+            self.assertTrue(prop, "%s.%s" % (typeName, relName))
+            custom = dict(prop.customData)
+            self.assertEqual(list(custom.get("brainTargets", [])), kinds,
+                             "%s.%s brainTargets" % (typeName, relName))
+            self.assertEqual(bool(custom.get("brainMultiple", False)),
+                             multiple, "%s.%s brainMultiple"
+                             % (typeName, relName))
 
     def test_api_schemas(self):
         for name, (kind, attributes, relationships) in APIS.items():

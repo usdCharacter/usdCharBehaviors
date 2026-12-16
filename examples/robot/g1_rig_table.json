@@ -1,11 +1,17 @@
 {
   "rigTable": 1,
-  "comment": "A stand-in for the tables of the G1 rig's .rigexec: /G1/Rig in g1_safety.usda is typeless prims. The two IK effector controls are transform host inputs, named by prim path.",
+  "comment": "A stand-in for the tables of the G1 rig's .rigexec: /G1/Rig in g1_safety.usda is typeless prims. The two IK effector controls are written through their posed:space transform inputs, as a usdRig bake names them; the ankle mover's input is a float host input. The joints are the rig's joint pose matrices in path order.",
   "rigexecFormatVersion": 77,
   "registryAbiVersion": 16,
   "inputs": [
-    { "name": "/G1/Rig/LArmIk_ctrl", "kind": "matrix4d" },
-    { "name": "/G1/Rig/LLegIk_ctrl", "kind": "matrix4d" }
+    { "name": "/G1/Rig/LArmIk_ctrl.posed:space", "kind": "matrix4d" },
+    { "name": "/G1/Rig/LLegIk_ctrl.posed:space", "kind": "matrix4d" },
+    { "name": "/G1/Rig/Movers/AnklePitch.inputs:value", "kind": "float" }
   ],
-  "opOutputs": []
+  "opOutputs": [],
+  "joints": [
+    { "name": "/G1/Rig/Pelvis_jnt" },
+    { "name": "/G1/Rig/Pelvis_jnt/LHip_jnt" },
+    { "name": "/G1/Rig/Pelvis_jnt/LHip_jnt/LKnee_jnt" }
+  ]
 }

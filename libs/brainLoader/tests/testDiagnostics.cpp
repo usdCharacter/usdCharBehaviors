@@ -42,6 +42,43 @@ def Xform "C"
             custom bool outputs:contact
             custom bool outputs:unpublished
         }
+        def "Clip"
+        {
+            uniform double rigExec:length = 2
+            custom double inputs:time = 0
+        }
+        def "Space"
+        {
+            uniform double rigExec:length = 1
+        }
+        def "Orphan"
+        {
+            uniform double rigExec:length = 1
+        }
+        def Scope "Typed"
+        {
+            uniform double rigExec:length = 1
+        }
+        def "Inert"
+        {
+        }
+        def "Spare"
+        {
+            custom float inputs:angle = 0
+        }
+        def "J"
+        {
+            custom float physics:lowerLimit = -90
+            custom float physics:upperLimit = 90
+            def "K"
+            {
+                custom double physics:lowerLimit = 0
+                custom double physics:upperLimit = 150
+                def "L"
+                {
+                }
+            }
+        }
     }
 
     def BrainRoot "Brain"
@@ -157,10 +194,23 @@ const char kTable[] = R"({
   "inputs": [
     { "name": "/C/Rig/Ctl.avars:tx", "kind": "double" },
     { "name": "/C/Rig/Layer.rigExec:influence", "kind": "float" },
-    { "name": "/C/Rig/Root", "kind": "matrix4d" }
+    { "name": "/C/Rig/Root.posed:space", "kind": "matrix4d" },
+    { "name": "/C/Rig/Clip.inputs:time", "kind": "double" },
+    { "name": "/C/Rig/Clip.inputs:weight", "kind": "double" },
+    { "name": "/C/Rig/Space.inputs:time", "kind": "double" },
+    { "name": "/C/Rig/Space.inputs:paramX", "kind": "double" },
+    { "name": "/C/Rig/Inert.inputs:trigger", "kind": "int" },
+    { "name": "/C/Rig/Inert.inputs:duration", "kind": "double" },
+    { "name": "/C/Rig/Spare.inputs:angle", "kind": "float" },
+    { "name": "/C/Rig/Typed.inputs:time", "kind": "double" }
   ],
   "opOutputs": [
     { "name": "/C/Rig/Foot.outputs:contact", "types": ["bool"] }
+  ],
+  "joints": [
+    { "name": "/C/Rig/J" },
+    { "name": "/C/Rig/J/K" },
+    { "name": "/C/Rig/J/K/L" }
   ]
 }
 )";
@@ -184,6 +234,28 @@ Edit
 InBrain(const std::string &text)
 {
     return {"        def BrainEvent \"Ev\"", text + "\n        def BrainEvent \"Ev\""};
+}
+
+/// A Safety and a HardwareBridge naming it, with the joints, hardware
+/// ids and axes given (an empty \p axes or \p limits is left out).
+std::string
+Robot(const std::string &joints, const std::string &ids,
+      const std::string &axes, const std::string &limits = "</C/Rig>",
+      const std::string &safetyExtra = "")
+{
+    std::string text = "        def BrainSafety \"Safe\"\n        {\n";
+    if (safetyExtra.find("brain:guards") == std::string::npos)
+        text += "            rel brain:guards = </C/Brain/Bind>\n";
+    if (!limits.empty())
+        text += "            rel brain:limits = " + limits + "\n";
+    text += safetyExtra + "        }\n";
+    text += "        def BrainHardwareBridge \"Hw\"\n        {\n"
+            "            rel brain:safety = </C/Brain/Safe>\n"
+            "            rel brain:joints = " + joints + "\n"
+            "            uniform token[] brain:hardwareJoints = " + ids + "\n";
+    if (!axes.empty())
+        text += "            uniform float3[] brain:hardwareAxes = " + axes + "\n";
+    return text + "        }";
 }
 
 const std::vector<Case> &
@@ -557,38 +629,229 @@ Cases()
                   "            rel brain:safety = </C/Brain/Safe>\n"
                   "            rel brain:joints = </C/Rig/Ctl>\n        }")},
          Severity::Error, "structure", "/C/Brain/Hw", "they pair up in order"},
-        {"bridgeNotCompiled",
-         {InBrain("        def BrainSafety \"Safe\"\n        {\n        }\n"
-                  "        def BrainHardwareBridge \"Hw\"\n        {\n"
-                  "            rel brain:safety = </C/Brain/Safe>\n        }")},
-         Severity::Warning, "not-compiled", "/C/Brain/Hw", "BrainHardwareBridge"},
+        {"bridgeJointNotAJoint",
+         {InBrain(Robot("</C/Rig/Ctl>", "[\"c\"]", "[(0, 0, 1)]"))},
+         Severity::Error, "rig-target", "/C/Brain/Hw.brain:joints",
+         "the rig has no joint named '/C/Rig/Ctl'"},
+        {"bridgeAxesMissing",
+         {InBrain(Robot("[</C/Rig/J>, </C/Rig/J/K>]", "[\"j\", \"k\"]", ""))},
+         Severity::Error, "structure", "/C/Brain/Hw.brain:hardwareAxes",
+         "gives no axis"},
+        {"bridgeAxesCount",
+         {InBrain(Robot("[</C/Rig/J>, </C/Rig/J/K>]", "[\"j\", \"k\"]",
+                        "[(0, 0, 1)]"))},
+         Severity::Error, "structure", "/C/Brain/Hw.brain:hardwareAxes",
+         "they pair up in order"},
+        {"bridgeZeroAxis",
+         {InBrain(Robot("[</C/Rig/J>, </C/Rig/J/K>]", "[\"j\", \"k\"]",
+                        "[(0, 0, 1), (0, 0, 0)]"))},
+         Severity::Error, "bad-value", "/C/Brain/Hw.brain:hardwareAxes",
+         "not zero"},
+        {"bridgeJointProperty",
+         {InBrain(Robot("</C/Rig/Foot.outputs:unpublished>", "[\"f\"]", ""))},
+         Severity::Error, "rig-target", "/C/Brain/Hw.brain:joints",
+         "neither publishes as an op output nor takes as a host input"},
+        {"bridgeJointUnwritten",
+         {InBrain(Robot("</C/Rig/Spare.inputs:angle>", "[\"s\"]", "", ""))},
+         Severity::Warning, "joint-unwritten", "/C/Brain/Hw.brain:joints",
+         "written by no RigBinding"},
+        {"bridgesShareSafety",
+         {InBrain(Robot("</C/Rig/J>", "[\"j\"]", "[(0, 0, 1)]") +
+                  "\n        def BrainHardwareBridge \"Hw2\"\n        {\n"
+                  "            rel brain:safety = </C/Brain/Safe>\n"
+                  "            rel brain:joints = </C/Rig/J/K>\n"
+                  "            uniform token[] brain:hardwareJoints = [\"k\"]\n"
+                  "            uniform float3[] brain:hardwareAxes = [(0, 0, 1)]\n"
+                  "        }")},
+         Severity::Error, "structure", "/C/Brain/Safe.brain:limits",
+         "list different joints"},
+        {"safetyLimitsMissing",
+         {InBrain(Robot("[</C/Rig/J>, </C/Rig/J/K/L>]", "[\"j\", \"l\"]",
+                        "[(0, 0, 1), (0, 0, 1)]"))},
+         Severity::Error, "joint-limits", "/C/Brain/Safe.brain:limits",
+         "physics:lowerLimit (float or double, degrees) from the joint "
+         "</C/Rig/J/K/L>"},
+        {"safetyLimitsNotAbove",
+         {InBrain(Robot("</C/Rig/J>", "[\"j\"]", "[(0, 0, 1)]",
+                        "</C/Rig/J/K>"))},
+         Severity::Error, "structure", "/C/Brain/Safe.brain:limits",
+         "is not at or under it"},
+        {"safetyVelocity",
+         {InBrain(Robot("</C/Rig/J>", "[\"j\"]", "[(0, 0, 1)]", "</C/Rig>",
+                        "            uniform double brain:maxVelocity = 0\n"))},
+         Severity::Error, "bad-value", "/C/Brain/Safe.brain:maxVelocity",
+         "above 0"},
+        {"safetyGuardsNotABinding",
+         {InBrain(Robot("</C/Rig/J>", "[\"j\"]", "[(0, 0, 1)]", "</C/Rig>",
+                        "            rel brain:guards = </C/Brain/Drive>\n"))},
+         Severity::Error, "wrong-target", "/C/Brain/Safe.brain:guards",
+         "it takes a BrainRigBinding"},
+        {"safetyNoLimits",
+         {InBrain(Robot("</C/Rig/J>", "[\"j\"]", "[(0, 0, 1)]", ""))},
+         Severity::Warning, "no-limits", "/C/Brain/Safe.brain:limits",
+         "clamps no joint position"},
+        {"innerRateMismatch",
+         {InBrain(Robot("</C/Rig/J>", "[\"j\"]", "[(0, 0, 1)]")),
+          {"uniform double brain:tickRate = 60",
+           "uniform double brain:tickRate = 60\n"
+           "        uniform double brain:innerRate = 500"}},
+         Severity::Warning, "inner-rate", "/C/Brain/Hw.brain:rate",
+         "the joint loop steps at the bridge's rate"},
+        {"innerRateNegative",
+         {{"uniform double brain:tickRate = 60",
+           "uniform double brain:tickRate = 60\n"
+           "        uniform double brain:innerRate = -1"}},
+         Severity::Error, "bad-value", "/C/Brain.brain:innerRate", "above 0"},
 
-        // --- authored, valid, and not compiled yet ----------------------------
-        {"clipNotCompiled",
+        // --- clips --------------------------------------------------------
+        {"clipNoLength",
+         {{"rel brain:layer = </C/Rig/Layer>", "rel brain:clip = </C/Rig/Inert>"}},
+         Severity::Error, "clip-length", "/C/Brain/Drive.brain:clip",
+         "has no rigExec:length value"},
+        {"clipNoTimeInput",
+         {{"rel brain:layer = </C/Rig/Layer>", "rel brain:clip = </C/Rig/Orphan>"}},
+         Severity::Error, "rig-target", "/C/Brain/Drive.brain:clip",
+         "whose inputs:time the brain drives, and the rig has no host input "
+         "named '/C/Rig/Orphan.inputs:time'"},
+        {"clipWrongType",
+         {{"rel brain:layer = </C/Rig/Layer>", "rel brain:clip = </C/Rig/Typed>"}},
+         Severity::Error, "wrong-target", "/C/Brain/Drive.brain:clip",
+         "it takes a RigExecClipPlayer or a RigExecBlendSpace"},
+        {"clipOnceInSyncGroup",
+         {{"rel brain:layer = </C/Rig/Layer>",
+           "rel brain:clip = </C/Rig/Clip>\n"
+           "            uniform token brain:loop = \"once\"\n"
+           "            uniform token brain:syncGroup = \"gait\""}},
+         Severity::Error, "structure", "/C/Brain/Drive.brain:syncGroup",
+         "loops or ping-pongs"},
+        {"clipParamNoInput",
+         {{"rel brain:layer = </C/Rig/Layer>",
+           "rel brain:clip = </C/Rig/Clip>\n"
+           "            rel brain:param = </C/Brain/Mem.slot:speed>"}},
+         Severity::Error, "rig-target", "/C/Brain/Drive.brain:param",
+         "'/C/Rig/Clip.inputs:paramX'"},
+        {"clipParamFloat2",
+         {{"rel brain:layer = </C/Rig/Layer>",
+           "rel brain:clip = </C/Rig/Space>\n"
+           "            rel brain:param = </C/Brain/Mem.slot:move>"}},
+         Severity::Error, "rig-target", "/C/Brain/Drive.brain:param",
+         "'/C/Rig/Space.inputs:paramY'"},
+        {"clipParamType",
+         {{"rel brain:layer = </C/Rig/Layer>",
+           "rel brain:clip = </C/Rig/Space>\n"
+           "            rel brain:param = </C/Brain/Mem.slot:go>"}},
+         Severity::Error, "value-type", "/C/Brain/Drive.brain:param",
+         "it takes float or float2"},
+        {"clipRateType",
+         {{"rel brain:layer = </C/Rig/Layer>",
+           "rel brain:clip = </C/Rig/Clip>\n"
+           "            double brain:rate.connect = </C/Brain/Mem.slot:go>"}},
+         Severity::Error, "value-type", "/C/Brain/Drive.brain:rate",
+         "it takes float"},
+        {"paramWithoutClip",
          {{"rel brain:layer = </C/Rig/Layer>",
            "rel brain:layer = </C/Rig/Layer>\n"
-           "            rel brain:clip = </C/Rig/Root>\n"
+           "            rel brain:param = </C/Brain/Mem.slot:speed>"}},
+         Severity::Error, "structure", "/C/Brain/Drive.brain:param",
+         "has no brain:clip"},
+        {"syncGroupWithoutClip",
+         {{"rel brain:layer = </C/Rig/Layer>",
+           "rel brain:layer = </C/Rig/Layer>\n"
+           "            uniform token brain:syncGroup = \"gait\""}},
+         Severity::Error, "structure", "/C/Brain/Drive.brain:syncGroup",
+         "has no brain:clip"},
+        {"rateWithoutClip",
+         {{"rel brain:layer = </C/Rig/Layer>",
+           "rel brain:layer = </C/Rig/Layer>\n"
            "            double brain:rate = 2"}},
-         Severity::Warning, "not-compiled", "/C/Brain/Drive.brain:clip",
-         "not compiled in this version: brain:clip"},
-        {"clipOnlyLeftOut",
-         {{"rel brain:layer = </C/Rig/Layer>", "rel brain:clip = </C/Rig/Root>"}},
-         Severity::Warning, "not-compiled", "/C/Brain/Main/Run.brain:onEnter",
-         "left out of the program"},
-        {"manipCommit",
+         Severity::Warning, "unused-property", "/C/Brain/Drive.brain:rate",
+         "it is ignored"},
+        {"syncRoleWithoutGroup",
+         {{"rel brain:layer = </C/Rig/Layer>",
+           "rel brain:clip = </C/Rig/Clip>\n"
+           "            uniform token brain:syncRole = \"leader\""}},
+         Severity::Warning, "unused-property", "/C/Brain/Drive.brain:syncRole",
+         "in no sync group"},
+        {"sharedClipInput",
+         {{"rel brain:layer = </C/Rig/Layer>", "rel brain:clip = </C/Rig/Clip>"},
+          {"rel brain:target = </C/Rig/Ctl.avars:tx>",
+           "rel brain:target = </C/Rig/Clip.inputs:time>"}},
+         Severity::Error, "shared-rig-input", "/C/Brain/Bind",
+         "a clip input of output 'Drive'"},
+        {"unusedSafety",
+         {InBrain("        def BrainSafety \"Safe\"\n        {\n"
+                  "            rel brain:guards = </C/Brain/Bind>\n        }")},
+         Severity::Warning, "unused-safety", "/C/Brain/Safe",
+         "named by no hardware bridge"},
+
+        // --- inertializers ----------------------------------------------------
+        {"inertializerNoInputs",
+         {{"rel brain:entry = </C/Brain/Main>",
+           "rel brain:entry = </C/Brain/Main>\n"
+           "        rel brain:inertializers = </C/Rig/Layer>"}},
+         Severity::Error, "rig-target", "/C/Brain.brain:inertializers",
+         "'/C/Rig/Layer.inputs:trigger'"},
+        {"inertializerWrongTarget",
+         {{"rel brain:entry = </C/Brain/Main>",
+           "rel brain:entry = </C/Brain/Main>\n"
+           "        rel brain:inertializers = </C/Brain/Mem>"}},
+         Severity::Error, "wrong-target", "/C/Brain.brain:inertializers",
+         "RigExecInertialize"},
+        {"inertializersOnCrossfade",
+         {{"rel brain:entry = </C/Brain/Main>",
+           "rel brain:entry = </C/Brain/Main>\n"
+           "        rel brain:inertializers = </C/Rig/Inert>"},
+          {"rel brain:to = </C/Brain/Main/Run>",
+           "rel brain:to = </C/Brain/Main/Run>\n"
+           "                    rel brain:inertializers = </C/Rig/Inert>"}},
+         Severity::Error, "structure", "/C/Brain/Main/Idle/ToRun.brain:inertializers",
+         "is not \"inertialize\""},
+        {"inertializerNotListed",
+         {{"rel brain:entry = </C/Brain/Main>",
+           "rel brain:entry = </C/Brain/Main>\n"
+           "        rel brain:inertializers = </C/Rig/Inert>"},
+          {"rel brain:to = </C/Brain/Main/Run>",
+           "rel brain:to = </C/Brain/Main/Run>\n"
+           "                    uniform token brain:blendMode = \"inertialize\"\n"
+           "                    rel brain:inertializers = </C/Rig/Spare>"}},
+         Severity::Error, "structure", "/C/Brain/Main/Idle/ToRun.brain:inertializers",
+         "not one of the BrainRoot's brain:inertializers (</C/Rig/Inert>)"},
+        {"noInertializer",
+         {{"rel brain:to = </C/Brain/Main/Run>",
+           "rel brain:to = </C/Brain/Main/Run>\n"
+           "                    uniform token brain:blendMode = \"inertialize\""}},
+         Severity::Warning, "no-inertializer",
+         "/C/Brain/Main/Idle/ToRun.brain:blendMode", "switches at once"},
+
+        // --- direct manipulation ---------------------------------------------
+        {"manipLayerMissing",
+         {{"uniform double brain:tickRate = 60",
+           "uniform double brain:tickRate = 60\n"
+           "        uniform token brain:manip:commit = \"layer\""}},
+         Severity::Error, "missing-target", "/C/Brain.brain:manip:layer",
+         "names none"},
+        {"manipLayerUnresolved",
          {{"uniform double brain:tickRate = 60",
            "uniform double brain:tickRate = 60\n"
            "        uniform token brain:manip:commit = \"layer\"\n"
+           "        rel brain:manip:layer = </C/Rig/Ctl>"}},
+         Severity::Error, "rig-target", "/C/Brain.brain:manip:layer",
+         "'/C/Rig/Ctl.rigExec:influence'"},
+        {"manipLayerUnused",
+         {{"uniform double brain:tickRate = 60",
+           "uniform double brain:tickRate = 60\n"
            "        rel brain:manip:layer = </C/Rig/Layer>"}},
-         Severity::Warning, "not-compiled", "/C/Brain.brain:manip:commit",
-         "brain:manip:commit = \"layer\""},
+         Severity::Warning, "unused-manip-layer", "/C/Brain.brain:manip:layer",
+         "dropped"},
+
+        // --- authored, valid, and not carried ---------------------------------
         {"gaitOp",
          {InBrain("        def BrainLocomotion \"Walk\"\n        {\n"
                   "            rel brain:move = </C/Brain/Mem.slot:move>\n"
                   "            rel brain:root = </C/Rig/Root>\n"
                   "            rel brain:gaitOp = </C/Rig/Foot>\n        }")},
          Severity::Warning, "not-compiled", "/C/Brain/Walk.brain:gaitOp",
-         "brain:gaitOp"},
+         "has no field for a gait op"},
         {"eventLabel",
          {{"rel brain:trigger = </C/Brain/Fast.outputs:result>",
            "rel brain:trigger = </C/Brain/Fast.outputs:result>\n"

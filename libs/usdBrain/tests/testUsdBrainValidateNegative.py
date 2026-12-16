@@ -19,6 +19,7 @@ HERO = ("hero", "hero_brain.usda")
 PAD = ("hero", "hero_dcc.usda")
 GUARD = ("guard", "guard.usda")
 ROBOT = ("robot", "g1_safety.usda")
+BLEND = ("hero", "hero_blend.usda")
 
 # (case, layer, text to find, replacement, expected code,
 #  path the finding is on or None, extra codes the edit may also raise)
@@ -139,8 +140,8 @@ CASES = [
      "",
      "missing-target", "/G1/Brain/Ros2.brain:safety", ()),
     ("joints and hardware ids do not pair up", ROBOT,
+     '["left_hip_pitch_joint", "left_knee_joint", "left_ankle_pitch_joint"]',
      '["left_hip_pitch_joint", "left_knee_joint"]',
-     '["left_hip_pitch_joint"]',
      "structure", "/G1/Brain/Ros2", ()),
     ("Safety guarding something that is not a RigBinding", ROBOT,
      "</G1/Brain/LegTargets>,",
@@ -244,6 +245,63 @@ CASES = [
      "uniform float2 brain:range = (-1, 1)",
      "uniform float2 brain:range = (1, -1)",
      "structure", "/Hero/Brain/Move.brain:range", ()),
+
+    # --- the blend and robot authoring rules (README, "Blend and robot
+    # authoring rules"), which the scene walk shares ---------------------
+    ("a clip that plays once in a sync group", BLEND,
+     'uniform token brain:loop = "loop"',
+     'uniform token brain:loop = "once"',
+     "structure", "/Hero/Brain/WalkRun.brain:syncGroup", ()),
+    ("a clip without a length", BLEND,
+     "uniform double rigExec:length = 0.8\n",
+     "",
+     "clip-length", "/Hero/Brain/ArmSwing.brain:clip", ()),
+    ("a clip length of zero", BLEND,
+     "uniform double rigExec:length = 0.8",
+     "uniform double rigExec:length = 0",
+     "clip-length", "/Hero/Rig/Clips/ArmSwing.rigExec:length", ()),
+    ("a param without a clip", BLEND,
+     "rel brain:source = </Hero/Brain/Memory.slot:lean>",
+     "rel brain:source = </Hero/Brain/Memory.slot:lean>\n"
+     "            rel brain:param = </Hero/Brain/Memory.slot:speed>",
+     "structure", "/Hero/Brain/Lean.brain:param", ()),
+    ("a sync group without a clip", BLEND,
+     "rel brain:source = </Hero/Brain/Memory.slot:lean>",
+     "rel brain:source = </Hero/Brain/Memory.slot:lean>\n"
+     '            uniform token brain:syncGroup = "gait"',
+     "structure", "/Hero/Brain/Lean.brain:syncGroup", ()),
+    ("a transition pulsing an op the BrainRoot does not list", BLEND,
+     "                    rel brain:inertializers = </Hero/Rig/Inertialize/Body>",
+     "                    rel brain:inertializers = </Hero/Rig/Layers/Pose>",
+     "structure", "/Hero/Brain/Main/Ground/ToJump.brain:inertializers", ()),
+    ("a layer commit without a layer", BLEND,
+     "        rel brain:manip:layer = </Hero/Rig/Layers/Pose>\n",
+     "",
+     "missing-target", "/Hero/Brain.brain:manip:layer", ()),
+    ("hinge axes that do not pair with the joints", ROBOT,
+     "[(0, 1, 0), (0, 1, 0), (0, 1, 0)]",
+     "[(0, 1, 0)]",
+     "structure", "/G1/Brain/Ros2.brain:hardwareAxes", ()),
+    ("a zero hinge axis", ROBOT,
+     "[(0, 1, 0), (0, 1, 0), (0, 1, 0)]",
+     "[(0, 1, 0), (0, 0, 0), (0, 1, 0)]",
+     "bad-value", "/G1/Brain/Ros2.brain:hardwareAxes", ()),
+    ("joint prims without hinge axes", ROBOT,
+     "            uniform float3[] brain:hardwareAxes = [(0, 1, 0), (0, 1, 0), (0, 1, 0)]\n",
+     "",
+     "structure", "/G1/Brain/Ros2.brain:hardwareAxes", ()),
+    ("a joint without a limit", ROBOT,
+     "                    custom float physics:upperLimit = 165\n",
+     "",
+     "joint-limits", "/G1/Brain/Safety.brain:limits", ()),
+    ("limits read from below the joints", ROBOT,
+     "rel brain:limits = </G1/Rig>",
+     "rel brain:limits = </G1/Rig/Movers>",
+     "structure", "/G1/Brain/Safety.brain:limits", ()),
+    ("a velocity cap of zero", ROBOT,
+     "uniform double brain:maxVelocity = 1.2",
+     "uniform double brain:maxVelocity = 0",
+     "bad-value", "/G1/Brain/Safety.brain:maxVelocity", ()),
 ]
 
 # Edits that must stay valid: the validator is not just refusing everything.

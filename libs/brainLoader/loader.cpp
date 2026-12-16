@@ -18,6 +18,8 @@
 #include <pxr/usd/usd/primDefinition.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/relationship.h>
+#include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/tokens.h>
 
 #include <algorithm>
 #include <cmath>
@@ -40,6 +42,8 @@ using brain::ValueType;
 /// An output prim that exists but cannot be expressed yet: references to
 /// it are dropped, with the warning its own prim got.
 constexpr uint32_t kSkipped = 0xfffffffeu;
+
+constexpr double kRadiansPerDegree = 3.14159265358979323846 / 180.0;
 
 Usd_PrimFlagsPredicate
 ChildPredicate()
@@ -136,6 +140,7 @@ public:
         _Channels();
         _Nodes();
         _SlotWrites();
+        _Inertializers();
         _Outputs();
         _Machines();
         _States();
@@ -145,6 +150,7 @@ public:
         _Sensors();
         _Goals();
         _SafetyAndBridges();
+        _CheckJointInputs();
         _CheckWriters();
         return !_failed;
     }
@@ -529,7 +535,9 @@ private:
                       name.GetString() + " carries " +
                           std::to_string(times.size()) +
                           " time sample(s); time samples are not compiled in "
-                          "this version, and the value at " +
+                          "this version (the program holds one constant per "
+                          "property; a timeline source is the way to animate "
+                          "an input), and the value at " +
                           (_HasDefault(attr) ? std::string("the default time")
                                              : "the earliest sample") +
                           " is used");
@@ -591,8 +599,11 @@ private:
             _Warn("id-not-compiled", _At(_root, t.id),
                   "not compiled in this version: brain:id (authored on " +
                       std::to_string(authored) +
-                      " prim(s) of this brain); a compiled program carries "
-                      "indices and debug labels only");
+                      " prim(s) of this brain) is checked for uniqueness "
+                      "and not carried: a compiled program carries indices "
+                      "and debug labels (prim paths relative to the "
+                      "BrainRoot) only, so a phase 2 re-export cannot match "
+                      "engine assets by id from a .brainexec");
     }
 
     void _NoteInputProfile()
@@ -1084,10 +1095,24 @@ private:
         if (!(d.tickRate > 0))
             _Error("structure", _At(_root, t.tickRate),
                    "brain:tickRate must be above zero");
-        const double innerRate = _Double(_root, t.innerRate, 0);
-        if (innerRate != 0)
-            _NotCompiled(_At(_root, t.innerRate),
-                         "brain:innerRate (the robot joint loop rate)");
+        d.innerRate = _Double(_root, t.innerRate, 0);
+        if (!std::isfinite(d.innerRate) || d.innerRate < 0)
+            _Error("bad-value", _At(_root, t.innerRate),
+                   "brain:innerRate is " + TfStringify(d.innerRate) +
+                       " Hz; it is 0 (no joint loop) or above 0");
+        // The stage's conventions, recorded in the program for importers.
+        // The brain converts nothing.
+        d.upAxis = UsdGeomGetStageUpAxis(_stage) == UsdGeomTokens->z
+                       ? brain::UpAxis::Z
+                       : brain::UpAxis::Y;
+        d.metersPerUnit = UsdGeomGetStageMetersPerUnit(_stage);
+        if (!std::isfinite(d.metersPerUnit) || !(d.metersPerUnit > 0)) {
+            _Error("bad-value", _rootPath,
+                   "the stage's metersPerUnit is " +
+                       TfStringify(d.metersPerUnit) +
+                       "; it must be finite and above 0");
+            d.metersPerUnit = brain::kFallbackMetersPerUnit;
+        }
         // The seed's 32 bits as authored; a negative seed keeps its bit
         // pattern.
         d.seed = uint64_t(uint32_t(_Int(_root, t.seed, 0)));
@@ -1120,17 +1145,123 @@ private:
             const brain::RigTable &table = _resolver->GetRigTable();
             d.rigInputCount = uint32_t(table.inputs.size());
             d.rigOpOutputCount = uint32_t(table.opOutputs.size());
+            d.rigJointCount = uint32_t(_resolver->GetJoints().size());
         }
 
-        TfToken commit;
-        if (_Authored(_root, t.manipCommit) &&
-            _Read(_root, t.manipCommit, &commit) && commit != t.none)
-            _NotCompiled(_At(_root, t.manipCommit),
-                         "brain:manip:commit = \"" + commit.GetString() +
-                             "\" (what a released drag keeps is the host's "
-                             "business so far)");
-        if (!_Targets(_root, t.manipLayer).empty())
-            _NotCompiled(_At(_root, t.manipLayer), t.manipLayer.GetString());
+        d.manipCommit = _Enum<brain::ManipCommit>(
+            _root, t.manipCommit,
+            {{t.none, brain::ManipCommit::None},
+             {t.animation, brain::ManipCommit::Animation},
+             {t.default_, brain::ManipCommit::Default},
+             {t.layer_, brain::ManipCommit::Layer}},
+            brain::ManipCommit::None);
+        d.manipPauseWhileHeld = _Bool(_root, t.manipPauseWhileHeld, false);
+        const SdfPath layerAt = _At(_root, t.manipLayer);
+        const SdfPathVector layers = _Targets(_root, t.manipLayer);
+        if (!layers.empty()) {
+            // Resolved whatever the commit; the compiler drops it with
+            // "unused-manip-layer" when the commit is not layer.
+            uint8_t kind = 0;
+            _RigInput(_root, t.manipLayer, layers.front(), false,
+                      RigTargetHint::ManipLayer, &d.manipLayerInput, &kind);
+            _CheckRigType(layerAt, t.manipLayer, layers.front(),
+                          {t.RigExecAnimLayer});
+        } else if (d.manipCommit == brain::ManipCommit::Layer &&
+                   !_HasLost(layerAt)) {
+            _Error("missing-target", layerAt,
+                   "brain:manip:commit = \"layer\" keys a released drag "
+                   "into an anim layer, and brain:manip:layer names none");
+        }
+    }
+
+    /// A typed rig prim must be one of \p types; a typeless one (the
+    /// examples' stand-in rigs) is taken on trust. The proposed blend ops'
+    /// types are registered by no plugin yet.
+    void _CheckRigType(const SdfPath &at, const TfToken &name,
+                       const SdfPath &path,
+                       std::initializer_list<TfToken> types)
+    {
+        const UsdPrim prim = _stage->GetPrimAtPath(path.GetPrimPath());
+        if (!prim || prim.GetTypeName().IsEmpty())
+            return;
+        std::string list;
+        for (const TfToken &type : types) {
+            if (prim.GetTypeName() == type)
+                return;
+            list += (list.empty() ? "a " : " or a ") + type.GetString();
+        }
+        _Error("wrong-target", at,
+               name.GetString() + " targets <" + path.GetString() +
+                   ">, which is a " + prim.GetTypeName().GetString() +
+                   " prim; it takes " + list);
+    }
+
+    // --- inertializers -------------------------------------------------------
+
+    /// BrainRoot brain:inertializers: the rig's RigExecInertialize ops, each
+    /// resolved to the host inputs of its inputs:trigger and
+    /// inputs:duration. Nothing is looked up by name: the relationship
+    /// names the op prims, and the walk appends the input names.
+    void _Inertializers()
+    {
+        const SdfPath at = _At(_root, t.inertializers);
+        for (const SdfPath &path : _Targets(_root, t.inertializers, false)) {
+            const Target target = _Describe(path);
+            if (target.kind == TargetKind::Missing) {
+                _Unresolved(at, t.inertializers, "targets", path, target);
+                continue;
+            }
+            if (target.kind != TargetKind::RigPrim) {
+                _WrongTarget(at, t.inertializers, "targets", path, target,
+                             "a RigExecInertialize op prim of the rig");
+                continue;
+            }
+            if (_inertializerIndex.count(path)) {
+                _Error("structure", at,
+                       "brain:inertializers names <" + path.GetString() +
+                           "> twice");
+                continue;
+            }
+            _CheckRigType(at, t.inertializers, path, {t.RigExecInertialize});
+            brain::InertializeDesc in;
+            in.label = path.GetString();
+            if (!_RigBound(at, t.inertializers, path))
+                continue;
+            _RigOpInput(at, t.inertializers, path, t.rigInputsTrigger,
+                        RigTargetHint::InertializerInput, true,
+                        &in.triggerInput, &in.triggerHostKind);
+            _RigOpInput(at, t.inertializers, path, t.rigInputsDuration,
+                        RigTargetHint::InertializerInput, true,
+                        &in.durationInput, &in.durationHostKind);
+            _inertializerIndex[path] = uint32_t(d.inertializers.size());
+            d.inertializers.push_back(std::move(in));
+            _paths.inertializers.push_back(at);
+            _paths.inertializerOps.push_back(path);
+        }
+    }
+
+    /// The host input of op input \p input (an "inputs:" name of the
+    /// proposed blend ops) on rig op prim \p op. False, with an error when
+    /// \p required, when the rig has no such host input.
+    bool _RigOpInput(const SdfPath &at, const TfToken &name, const SdfPath &op,
+                     const TfToken &input, RigTargetHint hint, bool required,
+                     uint32_t *index, uint8_t *hostKind)
+    {
+        const SdfPath property = op.AppendProperty(input);
+        std::string why;
+        if (_resolver->FindHostInput(property, hint, index, hostKind, &why))
+            return true;
+        *index = kNone;
+        const std::string message =
+            name.GetString() + " targets <" + op.GetString() + ">, whose " +
+            input.GetString() + " the brain drives, and " + why;
+        if (required)
+            _Error("rig-target", at, message);
+        else
+            _Warn("rig-target", at,
+                  message + "; the brain writes nothing there (the op takes "
+                            "its authored value)");
+        return false;
     }
 
     /// brain:entry and brain:manip:heldSlot, which need the machine and
@@ -1726,24 +1857,13 @@ private:
         output->holdOnExit = _Bool(prim, t.holdOnExit, false);
     }
 
-    /// False when the drive cannot be expressed yet and is left out.
+    /// False when the drive names neither a layer nor a clip: it is then
+    /// left out of the program, with every reference to it.
     bool _LayerDrive(const UsdPrim &prim, brain::OutputDesc *output)
     {
         output->kind = brain::OutputKind::LayerDrive;
         const SdfPathVector layers = _Targets(prim, t.layer);
         const SdfPathVector clips = _Targets(prim, t.clip);
-        if (!clips.empty())
-            _NotCompiled(_At(prim, t.clip),
-                         "brain:clip (the brain driving a clip player's or "
-                         "blend space's time and weight)");
-        const UsdAttribute rate = prim.GetAttribute(t.rate);
-        if (rate && (rate.HasAuthoredValue() || rate.HasAuthoredConnections()))
-            _NotCompiled(rate.GetPath(), t.rate.GetString());
-        if (!_Targets(prim, t.param).empty())
-            _NotCompiled(_At(prim, t.param), t.param.GetString());
-        for (const TfToken &name : {t.loop, t.syncGroup, t.syncRole})
-            if (_Authored(prim, name))
-                _NotCompiled(_At(prim, name), name.GetString());
         _RelRef(prim, t.source, true, {ValueType::Float}, false, &output->source);
         output->value = _Double(prim, t.value, 1);
         output->fadeTime = _Double(prim, t.fadeTime, 0.15);
@@ -1754,24 +1874,198 @@ private:
         if (range[0] > range[1])
             _Error("structure", _At(prim, t.range),
                    "brain:range is (min, max) and min is above max");
+        if (clips.empty())
+            _NoClip(prim);
+        else
+            _Clip(prim, clips.front(), output);
         if (layers.empty()) {
             if (clips.empty()) {
                 if (!_HasLost(_At(prim, t.layer)) &&
                     !_HasLost(_At(prim, t.clip)))
                     _Error("missing-target", prim.GetPath(),
                            "a LayerDrive needs a brain:layer or a brain:clip");
-            } else {
-                _NotCompiled(prim.GetPath(),
-                             "a BrainLayerDrive with a brain:clip and no "
-                             "brain:layer; the prim is left out of the "
-                             "program, and so is every reference to it");
+                return false;
             }
-            return false;
+            return true; // a clip drive may drive its clip alone
         }
         _RigInput(prim, t.layer, layers.front(), false,
                   RigTargetHint::LayerInfluence, &output->rigInput,
                   &output->hostKind);
+        _CheckRigType(_At(prim, t.layer), t.layer, layers.front(),
+                      {t.RigExecAnimLayer});
         return true;
+    }
+
+    /// The clip properties of a LayerDrive with no brain:clip: a param or
+    /// a sync group has nothing to act on (an error, as the compiler
+    /// says); a rate, loop mode or sync role is ignored (a warning).
+    void _NoClip(const UsdPrim &prim)
+    {
+        if (!_Targets(prim, t.param).empty())
+            _Error("structure", _At(prim, t.param),
+                   "brain:param writes a blend space's parameter, and this "
+                   "LayerDrive has no brain:clip");
+        if (_Authored(prim, t.syncGroup))
+            _Error("structure", _At(prim, t.syncGroup),
+                   "brain:syncGroup shares a clip's phase, and this "
+                   "LayerDrive has no brain:clip");
+        const UsdAttribute rate = prim.GetAttribute(t.rate);
+        const bool rateAuthored =
+            rate && (rate.HasAuthoredValue() || rate.HasAuthoredConnections());
+        for (const TfToken &name : {t.rate, t.loop, t.syncRole})
+            if (name == t.rate ? rateAuthored : _Authored(prim, name))
+                _Warn("unused-property", _At(prim, name),
+                      name.GetString() + " is a clip property and this "
+                      "LayerDrive has no brain:clip; it is ignored");
+    }
+
+    /// LayerDrive brain:clip: the clip player's or blend space's host
+    /// inputs, its length, and the drive's rate, param, loop and sync.
+    void _Clip(const UsdPrim &prim, const SdfPath &clip,
+               brain::OutputDesc *output)
+    {
+        const SdfPath at = _At(prim, t.clip);
+        const Target target = _Describe(clip);
+        if (target.kind == TargetKind::Missing) {
+            _Unresolved(at, t.clip, "targets", clip, target);
+            return;
+        }
+        if (target.kind != TargetKind::RigPrim) {
+            _WrongTarget(at, t.clip, "targets", clip, target,
+                         "a RigExecClipPlayer or RigExecBlendSpace prim of "
+                         "the rig");
+            return;
+        }
+        _CheckRigType(at, t.clip, clip,
+                      {t.RigExecClipPlayer, t.RigExecBlendSpace});
+        output->loop = _Enum<brain::LoopMode>(
+            prim, t.loop,
+            {{t.loop_, brain::LoopMode::Loop},
+             {t.once, brain::LoopMode::Once},
+             {t.pingPong, brain::LoopMode::PingPong}},
+            brain::LoopMode::Loop);
+        output->syncRole = _Enum<brain::SyncRole>(
+            prim, t.syncRole,
+            {{t.auto_, brain::SyncRole::Auto},
+             {t.leader, brain::SyncRole::Leader},
+             {t.follower, brain::SyncRole::Follower}},
+            brain::SyncRole::Auto);
+        TfToken group;
+        if (_Authored(prim, t.syncGroup) && _Read(prim, t.syncGroup, &group))
+            output->syncGroup = group.GetString();
+        if (!output->syncGroup.empty() && output->loop == brain::LoopMode::Once)
+            _Error("structure", _At(prim, t.syncGroup),
+                   "brain:loop is \"once\" and brain:syncGroup is \"" +
+                       output->syncGroup +
+                       "\": a clip in a sync group shares a repeating phase, "
+                       "so it loops or ping-pongs");
+        else if (output->syncRole != brain::SyncRole::Auto &&
+                 output->syncGroup.empty())
+            _Warn("unused-property", _At(prim, t.syncRole),
+                  "brain:syncRole is set and the clip is in no sync group; "
+                  "it is ignored");
+        // The rate: a connection to a float slot or node output, or a value.
+        const UsdAttribute rate = prim.GetAttribute(t.rate);
+        SdfPathVector sources;
+        if (rate)
+            rate.GetConnections(&sources);
+        if (sources.size() > 1) {
+            _Error("connection", rate.GetPath(),
+                   "brain:rate has " + std::to_string(sources.size()) +
+                       " connections; it takes one");
+            sources.resize(1);
+        }
+        if (!sources.empty())
+            _ValueRef(rate.GetPath(), t.rate, "connects to", sources.front(),
+                      false, {ValueType::Float}, &output->rate, nullptr);
+        output->rateValue = _Double(prim, t.rate, 1);
+        if (!std::isfinite(output->rateValue))
+            _Error("bad-value", _At(prim, t.rate),
+                   "brain:rate is not a finite number");
+        // The param: a float or float2 slot, one or two parameter inputs.
+        ValueType paramType = ValueType::Float;
+        const bool hasParam = _RelRef(prim, t.param, true,
+                                      {ValueType::Float, ValueType::Float2},
+                                      false, &output->param, &paramType);
+        if (hasParam) {
+            const UsdPrim clipPrim = _stage->GetPrimAtPath(clip);
+            if (clipPrim && clipPrim.GetTypeName() == t.RigExecClipPlayer)
+                _Error("wrong-target", _At(prim, t.param),
+                       "brain:param writes a blend space's parameter, and <" +
+                           clip.GetString() + "> is a RigExecClipPlayer");
+        }
+        _ClipLength(at, clip, output);
+        if (!_RigBound(at, t.clip, clip))
+            return;
+        _RigOpInput(at, t.clip, clip, t.rigInputsTime, RigTargetHint::ClipInput,
+                    true, &output->clipTimeInput, &output->clipTimeHostKind);
+        // The weight is optional on the op: a rig that does not feed it
+        // from a host input mixes the clip by its layer alone.
+        std::string why;
+        if (!_resolver->FindHostInput(clip.AppendProperty(t.rigInputsWeight),
+                                      RigTargetHint::ClipInput,
+                                      &output->clipWeightInput,
+                                      &output->clipWeightHostKind, &why)) {
+            output->clipWeightInput = kNone;
+            output->clipWeightHostKind = 0;
+            if (_Targets(prim, t.layer).empty())
+                _Warn("rig-target", at,
+                      "brain:clip targets <" + clip.GetString() +
+                          ">, whose inputs:weight the brain drives, and " +
+                          why +
+                          "; this LayerDrive has no brain:layer either, so "
+                          "its influence is written nowhere");
+        }
+        if (hasParam) {
+            _RigOpInput(_At(prim, t.param), t.param, clip, t.rigInputsParamX,
+                        RigTargetHint::ClipInput, true,
+                        &output->clipParamInput, &output->clipParamHostKind);
+            if (paramType == ValueType::Float2)
+                _RigOpInput(_At(prim, t.param), t.param, clip,
+                            t.rigInputsParamY, RigTargetHint::ClipInput, true,
+                            &output->clipParamInputY,
+                            &output->clipParamYHostKind);
+        }
+    }
+
+    /// The clip's length in seconds: the rigExec:length attribute of the
+    /// clip prim (the proposed RigExecClipPlayer and RigExecBlendSpace
+    /// declare it), a double or a float above 0.
+    void _ClipLength(const SdfPath &at, const SdfPath &clip,
+                     brain::OutputDesc *output)
+    {
+        const UsdPrim clipPrim = _stage->GetPrimAtPath(clip);
+        const UsdAttribute attr =
+            clipPrim ? clipPrim.GetAttribute(t.rigLength) : UsdAttribute();
+        VtValue held;
+        if (!attr || !attr.Get(&held, _ReadTime(attr))) {
+            _Error("clip-length", at,
+                   "brain:clip targets <" + clip.GetString() +
+                       ">, which has no " + t.rigLength.GetString() +
+                       " value: the clip's length in seconds is read from "
+                       "it at the scene walk (author uniform double " +
+                       t.rigLength.GetString() + " on the clip prim)");
+            return;
+        }
+        double length = 0;
+        if (held.IsHolding<double>()) {
+            length = held.UncheckedGet<double>();
+        } else if (held.IsHolding<float>()) {
+            length = held.UncheckedGet<float>();
+        } else {
+            _Error("clip-length", attr.GetPath(),
+                   t.rigLength.GetString() + " is " +
+                       attr.GetTypeName().GetAsToken().GetString() +
+                       "; the clip length is a double (or float) in seconds");
+            return;
+        }
+        if (!std::isfinite(length) || !(length > 0)) {
+            _Error("clip-length", attr.GetPath(),
+                   t.rigLength.GetString() + " is " + TfStringify(length) +
+                       "; a clip needs a finite length above 0 seconds");
+            return;
+        }
+        output->clipLength = length;
     }
 
     void _Locomotion(const UsdPrim &prim, brain::OutputDesc *output)
@@ -1795,10 +2089,25 @@ private:
         output->maxAccel = _Double(prim, t.maxAccel, 10);
         output->turnRate = _Double(prim, t.turnRate, 540);
         output->deterministic = _Bool(prim, t.deterministic, true);
-        if (!_Targets(prim, t.gaitOp).empty())
-            _NotCompiled(_At(prim, t.gaitOp),
-                         "brain:gaitOp (a rigExec op for procedural or "
-                         "learned gaits)");
+        const SdfPathVector gaits = _Targets(prim, t.gaitOp);
+        for (const SdfPath &path : gaits) {
+            const Target target = _Describe(path);
+            if (target.kind == TargetKind::Missing)
+                _Unresolved(_At(prim, t.gaitOp), t.gaitOp, "targets", path,
+                            target);
+            else if (target.kind != TargetKind::RigPrim)
+                _WrongTarget(_At(prim, t.gaitOp), t.gaitOp, "targets", path,
+                             target, "a rig op prim outside the brain");
+            else
+                _NotCompiled(
+                    _At(prim, t.gaitOp),
+                    "brain:gaitOp <" + path.GetString() +
+                        "> is checked to be a rig prim and not carried: the "
+                        "program records the locomotion mode, the move slot, "
+                        "the root input and the limits, and has no field for "
+                        "a gait op, which the rig evaluates as one of its "
+                        "own ops");
+        }
     }
 
     void _Event(const UsdPrim &prim, brain::OutputDesc *output)
@@ -1824,8 +2133,10 @@ private:
             !label.IsEmpty())
             _Info("label-not-carried", _At(prim, t.label),
                   "brain:label \"" + label.GetString() +
-                      "\" is not carried into the program; the output's "
-                      "debug label is its prim path, " +
+                      "\" is not carried into the program: an engine gets "
+                      "the event's output index, and the program's debug "
+                      "label for it is its prim path relative to the "
+                      "BrainRoot, " +
                       _Label(prim.GetPath()));
     }
 
@@ -1912,10 +2223,9 @@ private:
                 continue;
             }
             if (found->second == kSkipped) {
-                _NotCompiled(at, name.GetString() + " target <" +
-                                     path.GetString() +
-                                     ">, an output that is left out of the "
-                                     "program");
+                // A LayerDrive with neither a layer nor a clip: reported
+                // on its own prim.
+                _failed = true;
                 continue;
             }
             outputs->push_back(found->second);
@@ -1967,8 +2277,57 @@ private:
                  {t.inertialize, brain::BlendMode::Inertialize}},
                 brain::BlendMode::Crossfade);
             transition.interruptible = _Bool(prim, t.interruptible, true);
+            _TransitionInertializers(prim, &transition);
             d.transitions.push_back(std::move(transition));
             _paths.transitions.push_back(prim.GetPath());
+        }
+    }
+
+    /// Transition brain:inertializers: a subset of the BrainRoot's, for an
+    /// inertialize transition. Empty pulses all of them.
+    void _TransitionInertializers(const UsdPrim &prim,
+                                  brain::TransitionDesc *transition)
+    {
+        const SdfPath at = _At(prim, t.inertializers);
+        const SdfPathVector targets = _Targets(prim, t.inertializers, false);
+        if (targets.empty())
+            return;
+        if (transition->mode != brain::BlendMode::Inertialize) {
+            _Error("structure", at,
+                   "brain:inertializers names the ops an inertialize "
+                   "transition pulses, and this transition's brain:blendMode "
+                   "is not \"inertialize\"");
+            return;
+        }
+        for (const SdfPath &path : targets) {
+            const auto found = _inertializerIndex.find(path);
+            if (found != _inertializerIndex.end()) {
+                if (std::find(transition->inertializers.begin(),
+                              transition->inertializers.end(),
+                              found->second) != transition->inertializers.end())
+                    _Error("structure", at,
+                           "brain:inertializers names <" + path.GetString() +
+                               "> twice");
+                else
+                    transition->inertializers.push_back(found->second);
+                continue;
+            }
+            const Target target = _Describe(path);
+            if (target.kind == TargetKind::Missing) {
+                _Unresolved(at, t.inertializers, "targets", path, target);
+                continue;
+            }
+            std::string listed;
+            for (const SdfPath &op : _paths.inertializerOps)
+                listed += (listed.empty() ? "<" : ", <") + op.GetString() + ">";
+            _Error("structure", at,
+                   "brain:inertializers targets <" + path.GetString() +
+                       ">, which is not one of the BrainRoot's "
+                       "brain:inertializers (" +
+                       (listed.empty() ? std::string("it names none")
+                                       : listed) +
+                       "); the BrainRoot lists every inertialize op the "
+                       "brain drives");
         }
     }
 
@@ -2087,36 +2446,97 @@ private:
         }
     }
 
-    // --- robot prims: checked, not compiled ----------------------------------
+    // --- robot prims ---------------------------------------------------------
 
     void _SafetyAndBridges()
     {
-        for (const UsdPrim &prim : _safeties)
-            _NotCompiled(prim.GetPath(),
-                         "BrainSafety (velocity and torque limits, the "
-                         "watchdog and the e-stop are not applied by the "
-                         "runtime)");
-        for (const UsdPrim &prim : _bridges) {
-            const SdfPath at = _At(prim, t.safety);
-            const SdfPathVector targets = _Targets(prim, t.safety);
-            for (const SdfPath &path : targets) {
+        std::map<SdfPath, uint32_t> safetyIndex;
+        std::vector<SdfPath> limitSources; // per safety: brain:limits, or empty
+        for (const UsdPrim &prim : _safeties) {
+            brain::SafetyDesc safety;
+            safety.label = _Label(prim.GetPath());
+            const SdfPath guardsAt = _At(prim, t.guards);
+            for (const SdfPath &path : _Targets(prim, t.guards, false)) {
+                const uint32_t output =
+                    _PrimRef(guardsAt, t.guards, path, t.BrainRigBinding,
+                             _outputIndex);
+                if (output == kNone || output == kSkipped)
+                    continue;
+                if (std::find(safety.guards.begin(), safety.guards.end(),
+                              output) != safety.guards.end())
+                    _Error("structure", guardsAt,
+                           "brain:guards names <" + path.GetString() +
+                               "> twice");
+                else
+                    safety.guards.push_back(output);
+            }
+            safety.maxVelocity = _Double(prim, t.maxVelocity, 1.5);
+            safety.maxTorque = _Double(prim, t.maxTorque, 0);
+            safety.watchdog = _Double(prim, t.watchdog, 0.1);
+            if (!std::isfinite(safety.maxVelocity) || !(safety.maxVelocity > 0))
+                _Error("bad-value", _At(prim, t.maxVelocity),
+                       "brain:maxVelocity must be finite and above 0 rad/s");
+            if (!std::isfinite(safety.maxTorque) || safety.maxTorque < 0)
+                _Error("bad-value", _At(prim, t.maxTorque),
+                       "brain:maxTorque must be finite and not negative (0: "
+                       "not checked)");
+            if (!std::isfinite(safety.watchdog) || !(safety.watchdog > 0))
+                _Error("bad-value", _At(prim, t.watchdog),
+                       "brain:watchdog must be finite and above 0 seconds");
+            safety.estop = _Bool(prim, t.estop, false);
+            safety.onTrip = _Enum<brain::OnTrip>(
+                prim, t.onTrip,
+                {{t.holdPose, brain::OnTrip::HoldPose},
+                 {t.damp, brain::OnTrip::Damp},
+                 {t.zeroTorque, brain::OnTrip::ZeroTorque}},
+                brain::OnTrip::HoldPose);
+            SdfPath limits;
+            const SdfPath limitsAt = _At(prim, t.limits);
+            for (const SdfPath &path : _Targets(prim, t.limits)) {
                 const Target target = _Describe(path);
                 if (target.kind == TargetKind::Missing)
-                    _Unresolved(at, t.safety, "targets", path, target);
-                else if (target.kind != TargetKind::BrainPrim ||
-                         target.prim.GetTypeName() != t.BrainSafety)
-                    _WrongTarget(at, t.safety, "targets", path, target,
-                                 "a BrainSafety");
+                    _Unresolved(limitsAt, t.limits, "targets", path, target);
+                else if (target.kind != TargetKind::RigPrim)
+                    _WrongTarget(limitsAt, t.limits, "targets", path, target,
+                                 "a rig prim at or above the bridge's joints");
                 else
-                    _SameBrain(at, t.safety, "targets", path, target);
+                    limits = path;
             }
-            if (targets.empty())
+            safetyIndex[prim.GetPath()] = uint32_t(d.safeties.size());
+            limitSources.push_back(limits);
+            d.safeties.push_back(std::move(safety));
+            _paths.safeties.push_back(prim.GetPath());
+        }
+
+        // Per bridge: the prims its joints' limits are read from.
+        std::vector<std::vector<SdfPath>> jointPrims;
+        for (const UsdPrim &prim : _bridges) {
+            brain::BridgeDesc bridge;
+            bridge.label = _Label(prim.GetPath());
+            bridge.kind = _Enum<brain::BridgeKind>(
+                prim, t.bridgeKind,
+                {{t.ros2Control, brain::BridgeKind::Ros2Control},
+                 {t.custom, brain::BridgeKind::Custom}},
+                brain::BridgeKind::Ros2Control);
+            bridge.rate = _Double(prim, t.rate, 1000);
+            if (!std::isfinite(bridge.rate) || !(bridge.rate > 0))
+                _Error("bad-value", _At(prim, t.rate),
+                       "brain:rate must be finite and above 0 Hz");
+            const SdfPath at = _At(prim, t.safety);
+            const SdfPathVector targets = _Targets(prim, t.safety);
+            for (const SdfPath &path : targets)
+                bridge.safety =
+                    _PrimRef(at, t.safety, path, t.BrainSafety, safetyIndex);
+            if (targets.empty() && !_HasLost(at))
                 _Error("bridge-without-safety", at,
                        "a HardwareBridge without Safety does not compile: "
                        "brain:safety must name the BrainSafety every "
                        "hardware write passes");
             VtTokenArray ids;
             _Read(prim, t.hardwareJoints, &ids);
+            VtVec3fArray axes;
+            const bool axesAuthored = _Authored(prim, t.hardwareAxes);
+            _Read(prim, t.hardwareAxes, &axes);
             const SdfPathVector joints = _Targets(prim, t.joints, false);
             if (joints.size() != ids.size())
                 _Error("structure", prim.GetPath(),
@@ -2124,9 +2544,250 @@ private:
                            " targets and brain:hardwareJoints " +
                            std::to_string(ids.size()) +
                            " ids; they pair up in order");
-            _NotCompiled(prim.GetPath(),
-                         "BrainHardwareBridge (the joint loop and its "
-                         "hardware interface are outside the brain program)");
+            if (axesAuthored && axes.size() != joints.size())
+                _Error("structure", _At(prim, t.hardwareAxes),
+                       "brain:hardwareAxes has " +
+                           std::to_string(axes.size()) +
+                           " axes and brain:joints " +
+                           std::to_string(joints.size()) +
+                           " targets; they pair up in order");
+            std::vector<SdfPath> prims;
+            for (size_t j = 0; j < joints.size(); ++j) {
+                brain::BridgeJointDef joint;
+                if (j < ids.size())
+                    joint.hardwareJoint = ids[j].GetString();
+                const GfVec3f *axis =
+                    axesAuthored && j < axes.size() ? &axes[j] : nullptr;
+                _BridgeJoint(prim, joints[j], axis, axesAuthored, &joint);
+                bridge.joints.push_back(std::move(joint));
+                prims.push_back(joints[j].GetPrimPath());
+            }
+            jointPrims.push_back(std::move(prims));
+            d.bridges.push_back(std::move(bridge));
+            _paths.bridges.push_back(prim.GetPath());
+        }
+
+        // Limits: read from the joints of the bridges that name the
+        // Safety, in their joint order. Bridges sharing one Safety with
+        // limits list the same joints.
+        for (size_t s = 0; s < d.safeties.size(); ++s) {
+            if (limitSources[s].IsEmpty()) {
+                for (const brain::BridgeDesc &bridge : d.bridges)
+                    if (bridge.safety == s) {
+                        _Warn("no-limits", _At(_safeties[s], t.limits),
+                              "this Safety names no brain:limits, so the joint "
+                              "loop clamps no joint position; only the "
+                              "velocity and torque caps hold");
+                        break;
+                    }
+                continue;
+            }
+            const SdfPath at = _At(_safeties[s], t.limits);
+            size_t first = d.bridges.size();
+            for (size_t b = 0; b < d.bridges.size(); ++b) {
+                if (d.bridges[b].safety != s)
+                    continue;
+                if (first == d.bridges.size()) {
+                    first = b;
+                    continue;
+                }
+                if (jointPrims[b] != jointPrims[first])
+                    _Error("structure", at,
+                           "bridges <" + _paths.bridges[first].GetString() +
+                               "> and <" + _paths.bridges[b].GetString() +
+                               "> name this Safety and list different joints; "
+                               "one Safety's limits follow one joint list");
+            }
+            if (first == d.bridges.size()) {
+                _Warn("unused-property", at,
+                      "brain:limits is authored and no HardwareBridge names "
+                      "this Safety, so no joint limit is read");
+                continue;
+            }
+            std::vector<double> lower, upper;
+            bool complete = true;
+            for (const SdfPath &joint : jointPrims[first]) {
+                double lo = 0, hi = 0;
+                if (!_JointLimits(at, limitSources[s], joint, &lo, &hi)) {
+                    complete = false;
+                    continue;
+                }
+                lower.push_back(lo);
+                upper.push_back(hi);
+            }
+            if (complete) {
+                d.safeties[s].lowerLimits = std::move(lower);
+                d.safeties[s].upperLimits = std::move(upper);
+            }
+        }
+    }
+
+    /// One HardwareBridge joint target: a rig joint prim (read from the
+    /// pose matrices about \p axis), or a property: a published op output,
+    /// else a host input the brain writes.
+    void _BridgeJoint(const UsdPrim &prim, const SdfPath &path,
+                      const GfVec3f *axis, bool axesAuthored,
+                      brain::BridgeJointDef *joint)
+    {
+        const SdfPath at = _At(prim, t.joints);
+        const Target target = _Describe(path);
+        if (target.kind == TargetKind::Missing) {
+            _Unresolved(at, t.joints, "targets", path, target);
+            return;
+        }
+        if (target.kind != TargetKind::RigPrim &&
+            target.kind != TargetKind::RigProperty) {
+            _WrongTarget(at, t.joints, "targets", path, target,
+                         "a rig joint prim, or a rig property read as an "
+                         "angle in radians");
+            return;
+        }
+        if (!_RigBound(at, t.joints, path))
+            return;
+        std::string why;
+        if (target.kind == TargetKind::RigPrim) {
+            joint->source = brain::JointSource::PoseMatrix;
+            _CheckRigType(at, t.joints, path, {t.RigExecJoint});
+            if (!_resolver->FindJoint(path, &joint->index, &joint->parent,
+                                      &joint->rigJoint, &why)) {
+                joint->index = kNone;
+                _Error("rig-target", at,
+                       "brain:joints targets <" + path.GetString() +
+                           ">, read from the rig's joint pose matrices, and " +
+                           why);
+            }
+            if (!axesAuthored) {
+                _Error("structure", _At(prim, t.hardwareAxes),
+                       "brain:joints targets the joint prim <" +
+                           path.GetString() +
+                           ">, read as a hinge, and brain:hardwareAxes gives "
+                           "no axis: author one float3 per joint, in the "
+                           "joint's rest frame");
+            } else if (axis) {
+                const GfVec3f &a = *axis;
+                if (!std::isfinite(a[0]) || !std::isfinite(a[1]) ||
+                    !std::isfinite(a[2]) || a.GetLengthSq() == 0)
+                    _Error("bad-value", _At(prim, t.hardwareAxes),
+                           "the hinge axis of <" + path.GetString() +
+                               "> is (" + TfStringify(a[0]) + ", " +
+                               TfStringify(a[1]) + ", " + TfStringify(a[2]) +
+                               "); it must be finite and not zero");
+                joint->axis[0] = a[0];
+                joint->axis[1] = a[1];
+                joint->axis[2] = a[2];
+            }
+            return;
+        }
+        // A property: a published op output first, else a host input.
+        joint->rigJoint = path.GetString();
+        brain::ValueType type = ValueType::Float;
+        std::string outputWhy;
+        uint32_t index = kNone;
+        if (_resolver->FindOpOutput(path, ValueType::Float, &index, &type,
+                                    &outputWhy)) {
+            joint->source = brain::JointSource::OpOutput;
+            joint->index = index;
+            return;
+        }
+        if (index != kNone) {
+            _Error("rig-target", at,
+                   "brain:joints targets <" + path.GetString() +
+                       ">, a published op output that is not a scalar "
+                       "angle: " + outputWhy);
+            return;
+        }
+        uint8_t hostKind = 0;
+        if (!_resolver->FindHostInput(path, RigTargetHint::BridgeJoint,
+                                      &joint->index, &hostKind, &why)) {
+            joint->index = kNone;
+            _Error("rig-target", at,
+                   "brain:joints targets <" + path.GetString() +
+                       ">, which the rig neither publishes as an op output "
+                       "nor takes as a host input: " + why);
+            return;
+        }
+        joint->source = brain::JointSource::RigInput;
+        if (hostKind != brain::kHostKindDouble &&
+            hostKind != brain::kHostKindFloat) {
+            _Error("type-mismatch", at,
+                   "brain:joints targets <" + path.GetString() +
+                       ">, a host input of kind " +
+                       brain::HostKindName(hostKind) +
+                       "; a joint angle read from a host input is a double "
+                       "or float the brain writes, in radians");
+            return;
+        }
+        _rigInputJoints.emplace_back(at, joint->index);
+    }
+
+    /// The limits of joint prim \p joint, from its physics:lowerLimit and
+    /// physics:upperLimit (degrees, as UsdPhysicsRevoluteJoint has them),
+    /// in radians. \p source is the Safety's brain:limits: the joint must
+    /// be at or under it.
+    bool _JointLimits(const SdfPath &at, const SdfPath &source,
+                      const SdfPath &joint, double *lower, double *upper)
+    {
+        if (!joint.HasPrefix(source)) {
+            _Error("structure", at,
+                   "brain:limits targets <" + source.GetString() +
+                       ">, and the bridge joint <" + joint.GetString() +
+                       "> is not at or under it");
+            return false;
+        }
+        const UsdPrim prim = _stage->GetPrimAtPath(joint);
+        bool ok = true;
+        for (const TfToken &name : {t.physicsLowerLimit, t.physicsUpperLimit}) {
+            const UsdAttribute attr = prim ? prim.GetAttribute(name)
+                                           : UsdAttribute();
+            VtValue held;
+            double degrees = 0;
+            if (attr && attr.Get(&held, _ReadTime(attr)) &&
+                held.IsHolding<float>())
+                degrees = held.UncheckedGet<float>();
+            else if (!held.IsEmpty() && held.IsHolding<double>())
+                degrees = held.UncheckedGet<double>();
+            else {
+                _Error("joint-limits", at,
+                       "brain:limits reads " + name.GetString() +
+                           " (float or double, degrees) from the joint <" +
+                           joint.GetString() + ">, which has " +
+                           (attr && attr.HasAuthoredValue()
+                                ? "it as " + attr.GetTypeName()
+                                                 .GetAsToken()
+                                                 .GetString()
+                                : std::string("none")));
+                ok = false;
+                continue;
+            }
+            (name == t.physicsLowerLimit ? *lower : *upper) =
+                degrees * kRadiansPerDegree;
+        }
+        if (ok && !(*lower <= *upper && std::isfinite(*lower) &&
+                    std::isfinite(*upper))) {
+            _Error("joint-limits", at,
+                   "the joint <" + joint.GetString() +
+                       "> has limits that are not finite and ordered");
+            return false;
+        }
+        return ok;
+    }
+
+    /// Host inputs read as bridge joint angles must be written by an
+    /// output, or the joint never has a target.
+    void _CheckJointInputs()
+    {
+        for (const auto &entry : _rigInputJoints) {
+            bool written = false;
+            for (const brain::OutputDesc &output : d.outputs)
+                written = written ||
+                          (output.kind == brain::OutputKind::RigBinding &&
+                           output.rigInput == entry.second);
+            if (!written)
+                _Warn("joint-unwritten", entry.first,
+                      "bridge joint host input " +
+                          std::to_string(entry.second) +
+                          " is written by no RigBinding of this brain, so the "
+                          "joint never has a target and the watchdog trips");
         }
     }
 
@@ -2152,11 +2813,13 @@ private:
     std::vector<uint32_t> _stateChild;    // per state: its nested machine
     std::vector<uint32_t> _transitionFrom; // per transition: its state
     std::vector<UsdAttribute> _slotAttrs;
+    /// Bridge joints read from host inputs: (brain:joints, input).
+    std::vector<std::pair<SdfPath, uint32_t>> _rigInputJoints;
     std::vector<std::vector<std::string>> _slotWriters; // per slot
     std::vector<const brain::OpInfo *> _nodeOps;
     std::vector<std::string> _nodeOpNames;
     std::map<SdfPath, uint32_t> _slotIndex, _nodeIndex, _machineIndex,
-        _stateIndex, _outputIndex;
+        _stateIndex, _outputIndex, _inertializerIndex;
 };
 
 } // namespace

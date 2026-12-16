@@ -65,13 +65,15 @@ bool HasErrors(const std::vector<LoadDiagnostic> &diagnostics);
 /// Where each element of a BrainDesc came from: one path per element of
 /// the array of the same name. A slot's and a slot write's path is the
 /// slot attribute. \p upstream is parallel to \p sources: the BrainRoot a
-/// source's brain:upstream names, or the empty path.
+/// source's brain:upstream names, or the empty path. An inertializer's
+/// path is the BrainRoot's brain:inertializers property, where it was
+/// named; \p inertializerOps is parallel to it: the rig op prim.
 struct BrainPaths {
     pxr::SdfPath root;
     pxr::SdfPath rig;
     std::vector<pxr::SdfPath> slots, sources, upstream, channels, nodes,
         slotWrites, machines, states, transitions, outputs, taps, sensors,
-        goals;
+        goals, inertializers, inertializerOps, safeties, bridges;
 };
 
 /// Walks the brain at \p brainRoot and fills \p desc.

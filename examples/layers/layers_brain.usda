@@ -1,0 +1,70 @@
+#usda 1.0
+(
+    """
+    A LayerDrive against a REAL baked rig: usdRig's anim layers test stage
+    (tests/fixtures/anim_layers.usda), baked to
+    examples/layers/anim_layers.rigexec.
+
+        brainc examples/layers/layers_brain.usda --rigexec examples/layers/anim_layers.rigexec
+
+    The rig has two RigExecAnimLayers over a control Ctrl: Base (replace)
+    and Fix (combine: adds 2 to avars:tx and doubles avars:sx). The FixDrive
+    LayerDrive writes Fix's influence, the float host input
+    Fix.rigExec:influence, from the Amount channel, fading over 0.1 s. At
+    influence 1 the rig gives tx 4 and sx 2; at 0, tx 2 and sx 1.
+
+    /LayerAsset/Rig is a typeless stand-in for the rig's source stage, as
+    in examples/ball.
+    """
+    defaultPrim = "LayerAsset"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "LayerAsset"
+{
+    def RigExecRoot "Rig"
+    {
+        def "AnimLayers"
+        {
+            def "Fix"
+            {
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "layers.brain"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </LayerAsset/Rig>
+
+        def BrainIntentSource "Director"
+        {
+            uniform string brain:id = "layers.source.director"
+            uniform token brain:sourceKind = "timeline"
+        }
+
+        def BrainIntentChannel "Amount"
+        {
+            uniform string brain:id = "layers.channel.amount"
+            uniform token brain:valueType = "float"
+            uniform float2 brain:range = (0, 1)
+            rel brain:slot = </LayerAsset/Brain/Memory.slot:amount>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "layers.memory"
+            float slot:amount = 0
+        }
+
+        def BrainLayerDrive "FixDrive"
+        {
+            uniform string brain:id = "layers.out.fixDrive"
+            rel brain:layer = </LayerAsset/Rig/AnimLayers/Fix>
+            rel brain:source = </LayerAsset/Brain/Memory.slot:amount>
+            uniform double brain:fadeTime = 0.1
+        }
+    }
+}

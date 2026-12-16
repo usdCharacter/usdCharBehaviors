@@ -5,7 +5,7 @@
       "prim": "/Guard/Mind",
       "tickRate": 60,
       "formatVersion": N,
-      "rigTableHash": "0x07cd179d71bee3ce",
+      "rigTableHash": "0xf7e282573dd79d4b",
       "rigexecFormatVersion": 77,
       "registryAbiVersion": 16,
       "upstream": []
@@ -15,7 +15,7 @@
       "prim": "/Guard/Brain",
       "tickRate": 60,
       "formatVersion": N,
-      "rigTableHash": "0x07cd179d71bee3ce",
+      "rigTableHash": "0xf7e282573dd79d4b",
       "rigexecFormatVersion": 77,
       "registryAbiVersion": 16,
       "upstream": [

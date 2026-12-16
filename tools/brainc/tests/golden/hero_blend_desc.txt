@@ -1,0 +1,43 @@
+brain /Hero/Brain
+  tickRate 60 seed 0 entry 0
+  rig rigexecFormat 77 registryAbi 16 tableHash 0xa318bf33a4816e58 inputs 13 opOutputs 4
+  manip releaseBlend 0.2 heldSlot 3 commit layer layerInput 5 pauseWhileHeld
+  innerRate 0 rigJoints 0 upAxis Y metersPerUnit 1
+slot 0 Memory.slot:footL:contact bool initial bool(1) merge none
+slot 1 Memory.slot:footL:contactPos float3 initial float3(0, 0, 0) merge none
+slot 2 Memory.slot:footR:contact bool initial bool(1) merge none
+slot 3 Memory.slot:held bool initial bool(0) merge none
+slot 4 Memory.slot:jump bool initial bool(0) merge none
+slot 5 Memory.slot:lean float initial float(0) merge none
+slot 6 Memory.slot:move float2 initial float2(0, 0) merge none
+slot 7 Memory.slot:speed float initial float(0) merge none
+slot 8 Memory.slot:verticalSpeed float initial float(0) merge none
+source 0 Player player priority 10 override enabled
+source 1 Ai ai priority 0 override enabled
+channel 0 Move float2 in move slot 6 default float2(0, 0) range -1 1
+channel 1 Jump event in action slot 4
+node 0 Falling compare.less v1 [slot 8] [const float(0)]
+node 1 Landed bool.and v1 [slot 0] [node 0.0]
+node 2 Speed vec.length2 v1 [slot 6]
+node 3 Steer vec.break2 v1 [slot 6]
+node 4 Cadence math.lerp v1 [const float(0.8)] [const float(1.4)] [node 2.0]
+slotWrite 0 slot 5 from node 3.0
+slotWrite 1 slot 7 from node 2.0
+machine 0 Main initial 0 parentState - maxTransitionsPerTick 1
+state 0 Main/Ground machine 0 minDuration 0 resetOnEnter onEnter [3 4] onUpdate [] onExit []
+state 1 Main/Jump machine 0 minDuration 0.15 resetOnEnter onEnter [] onUpdate [] onExit []
+state 2 Main/Land machine 0 minDuration 0 resetOnEnter onEnter [0 1] onUpdate [] onExit []
+transition 0 Main/Ground/ToJump from 0 to 1 guard [slot 4] priority 0 blend 0.1 smoothstep inertialize interruptible inertializers [0]
+transition 1 Main/Jump/ToLand from 1 to 2 guard [node 1.0] priority 0 blend 0.2 smoothstep crossfade interruptible
+transition 2 Main/Land/ToGround from 2 to 0 guard [none] priority 0 blend 0.25 smoothstep crossfade interruptible
+output 0 CrouchLayer layerDrive source [none] input 0:float value 0.6 fadeTime 0.08 range 0 1
+output 1 PlantFootL rigBinding source [slot 1] input 1:matrix4d ikGoal world weight [none] smoothing 0
+output 2 Locomotion locomotion capsule move [slot 6] root 2:matrix4d maxSpeed 5 maxAccel 10 turnRate 540 deterministic
+output 3 WalkRun layerDrive source [none] input 3:float value 1 fadeTime 0.15 range 0 1 clip time 6:double weight 7:double param 8:double - [slot 7] length 1 rate [node 4.0] 1 loop sync 'gait' leader
+output 4 ArmSwing layerDrive source [none] input - value 0.5 fadeTime 0.15 range 0 1 clip time 9:double weight 10:double param - - [none] length 0.8 rate [none] 1 loop sync 'gait' follower
+output 5 Lean layerDrive source [slot 5] input 4:float value 1 fadeTime 0.1 range -1 1
+tap 0 FootContactL opOutput 0 bool slot 0 latest confidence 1
+tap 1 FootContactR opOutput 1 bool slot 2 latest confidence 1
+tap 2 FootContactPosL opOutput 2 float3 slot 1 latest confidence 1
+tap 3 VerticalSpeed opOutput 3 float slot 8 latest confidence 1
+inertializer 0 /Hero/Rig/Inertialize/Body trigger 11:int duration 12:double

@@ -26,14 +26,26 @@ brainc examples/hero/hero_brain.usda \
 brainc examples/guard/guard.usda \
     --rig-table examples/guard/guard_rig_table.json --out-dir out/guard
 
-# against a real baked rig
+# the blended hero: a blend space and a clip in a sync group, an additive
+# layer, an inertialized jump, the direct manipulation options
+brainc examples/hero/hero_blend.usda \
+    --rig-table examples/hero/hero_blend_rig_table.json -o hero_blend.brainexec
+
+# against real baked rigs
 brainc examples/ball/ball_brain.usda \
     --rigexec libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec \
     -o ball.brainexec
+brainc examples/ik/ik_brain.usda \
+    --rigexec examples/ik/two_bone_ik_taps.rigexec -o ik.brainexec
+brainc examples/layers/layers_brain.usda \
+    --rigexec examples/layers/anim_layers.rigexec -o layers.brainexec
 
-# check only, and look at what the walk read
+# the robot, end to end, with its Safety and bridge; look at what the
+# walk read and what the compiler made of it
 brainc examples/robot/g1_safety.usda \
-    --rig-table examples/robot/g1_rig_table.json --check --print-desc
+    --rig-table examples/robot/g1_rig_table.json -o g1.brainexec
+brainc examples/robot/g1_safety.usda \
+    --rig-table examples/robot/g1_rig_table.json --check --print-desc --print-program
 
 # a .rigexec's tables as a rig table file
 brainc --print-rig-table \
@@ -111,7 +123,12 @@ one-step bake is future work and plugs in through `RigResolver`.
 - The output is deterministic: the same stage gives the same bytes.
 
 `--print-desc` prints the neutral description of each brain, and
-`--print-program` each compiled program, as stable text.
+`--print-program` each compiled program, as stable text. Both print the
+root's manip options, inner rate, joint count, up axis and meters per unit;
+a clip drive's inputs, length, rate, param, loop and sync; an inertialize
+transition's inertializers; and the inertializer, safety and bridge tables
+(each bridge joint with its source, index, parent, axis, rig name and
+hardware id).
 
 ## Diagnostics and exit status
 
@@ -145,7 +162,9 @@ brainc registers the usdBrain schema plugin itself. It looks, in order, in
 ## Tests
 
 `ctest -L brainc`: the cases of `tests/braincTest.cmake` (usage, hero, check,
-strict, printDesc, manifest, errors, rigexec) and
+strict, printDesc, manifest, errors, rigexec; the goldens under
+`tests/golden` include the blended hero's and the robot's description and
+the IK brain's against its real bake) and
 `braincValidatorCrossCheck`, which runs the Python validator and brainc over
 the examples and the negative layers and fails when brainc misses an error
 the validator reports. After a deliberate change to the printed text, rerun a

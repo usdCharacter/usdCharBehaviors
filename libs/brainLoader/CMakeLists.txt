@@ -21,7 +21,7 @@ add_library(brainLoader STATIC ${_brainLoader_sources})
 target_include_directories(brainLoader PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/libs>)
 target_link_libraries(brainLoader
-    PUBLIC brainCompile brainBinary brainOps usd sdf tf vt gf
+    PUBLIC brainCompile brainBinary brainOps usd usdGeom sdf tf vt gf
     PRIVATE plug js)
 if (_brainLoader_has_rigexec)
     target_link_libraries(brainLoader

@@ -19,7 +19,10 @@ Each file is opened as a stage and every brain prim on it is checked:
     composition and resolves on the composed stage, is the kind of object the schema names, has the right
     value type, and stays inside its own BrainRoot;
   * the structural rules the spec states outright (a StateMachine's initial
-    state is its child, a HardwareBridge names its Safety, ...).
+    state is its child, a HardwareBridge names its Safety, ...), and the
+    authoring rules of the blend and robot properties that the scene walk
+    shares (clips, sync groups, inertializers, joints, axes and limits; see
+    README.md, "Blend and robot authoring rules").
 
 Exit status: 0 clean, 1 with errors (or warnings under --strict), 2 when a
 file cannot be read at all.
@@ -38,6 +41,7 @@ As a library:
 
 import argparse
 import difflib
+import math
 import os
 import sys
 
@@ -76,6 +80,23 @@ GROUPING_TYPES = ("Scope",)
 # Relationships that may name a prim under another BrainRoot.
 CROSS_BRAIN_RELS = (("BrainIntentSource", "brain:upstream"),
                     ("BrainRigAPI", "brain:brain"))
+
+# usdRig names the authoring rules read on rig prims (not usdBrain schema
+# names): the clip length of the proposed RigExecClipPlayer and
+# RigExecBlendSpace, the UsdPhysicsRevoluteJoint limit attributes (degrees)
+# a Safety's brain:limits reads from the bridge's joint prims, and the rig
+# types a typed target is checked against (typeless stand-ins are trusted).
+RIG_LENGTH = "rigExec:length"
+LIMIT_NAMES = ("physics:lowerLimit", "physics:upperLimit")
+RIG_TYPES = {
+    ("BrainRoot", "brain:inertializers"): ("RigExecInertialize",),
+    ("BrainTransition", "brain:inertializers"): ("RigExecInertialize",),
+    ("BrainRoot", "brain:manip:layer"): ("RigExecAnimLayer",),
+    ("BrainLayerDrive", "brain:layer"): ("RigExecAnimLayer",),
+    ("BrainLayerDrive", "brain:clip"): ("RigExecClipPlayer",
+                                        "RigExecBlendSpace"),
+    ("BrainHardwareBridge", "brain:joints"): ("RigExecJoint",),
+}
 
 # Schema attributes that may carry a connection, and the value types of the
 # slot or node output they connect to.
@@ -732,6 +753,39 @@ class _Validator(object):
             if value is not None and value <= 0:
                 self.Error("structure", prim.GetPath().AppendProperty(name),
                            "%s must be above zero" % name)
+        inner = prim.GetAttribute("brain:innerRate").Get()
+        if inner is not None and not (inner >= 0 and math.isfinite(inner)):
+            self.Error("bad-value", prim.GetPath().AppendProperty(
+                "brain:innerRate"),
+                "brain:innerRate is 0 (no joint loop) or above 0")
+        if prim.GetAttribute("brain:manip:commit").Get() == "layer" and \
+                not _Targets(prim, "brain:manip:layer"):
+            self.Error("missing-target", prim.GetPath().AppendProperty(
+                "brain:manip:layer"),
+                "brain:manip:commit = \"layer\" keys a released drag into an "
+                "anim layer, and brain:manip:layer names none")
+        self.CheckRigTypes(prim, "BrainRoot", "brain:manip:layer")
+        self.CheckRigTypes(prim, "BrainRoot", "brain:inertializers")
+        targets = _Targets(prim, "brain:inertializers")
+        if len(set(targets)) != len(targets):
+            self.Error("structure", prim.GetPath().AppendProperty(
+                "brain:inertializers"),
+                "brain:inertializers names a prim twice")
+
+    def CheckRigTypes(self, prim, typeName, relName):
+        """A typed rig target must have the rig type the walk drives."""
+        want = RIG_TYPES[(typeName, relName)]
+        for target in _Targets(prim, relName):
+            rigPrim = self.stage.GetPrimAtPath(target.GetPrimPath())
+            if target.IsPropertyPath() or not rigPrim or \
+                    self.Owner(rigPrim) is not None:
+                continue
+            got = rigPrim.GetTypeName()
+            if got and got not in want:
+                self.Error("wrong-target", prim.GetPath().AppendProperty(
+                    relName),
+                    "%s targets <%s>, which is a %s prim; it takes a %s" % (
+                        relName, target, got, " or a ".join(want)))
 
     def CheckBrainIntentChannel(self, prim):
         valueType = prim.GetAttribute("brain:valueType").Get()
@@ -820,6 +874,29 @@ class _Validator(object):
                            "brain:to must be a State of the same "
                            "StateMachine as its source <%s>, and <%s> is not"
                            % (source.GetPath(), target))
+        targets = _Targets(prim, "brain:inertializers")
+        if not targets:
+            return
+        at = prim.GetPath().AppendProperty("brain:inertializers")
+        if prim.GetAttribute("brain:blendMode").Get() != "inertialize":
+            self.Error("structure", at,
+                       "brain:inertializers names the ops an inertialize "
+                       "transition pulses, and this transition's "
+                       "brain:blendMode is not \"inertialize\"")
+            return
+        owner = self.Owner(prim)
+        root = self.stage.GetPrimAtPath(owner) if owner else None
+        listed = _Targets(root, "brain:inertializers") if root else []
+        for target in targets:
+            if target not in listed and \
+                    self.stage.GetPrimAtPath(target.GetPrimPath()):
+                self.Error("structure", at,
+                           "brain:inertializers targets <%s>, which is not "
+                           "one of the BrainRoot's brain:inertializers" %
+                           target)
+        if len(set(targets)) != len(targets):
+            self.Error("structure", at,
+                       "brain:inertializers names a prim twice")
 
     def CheckBrainLogicNode(self, prim):
         op = prim.GetAttribute("brain:op")
@@ -853,6 +930,53 @@ class _Validator(object):
             self.Error("structure", prim.GetPath().AppendProperty(
                 "brain:range"),
                 "brain:range is (min, max) and min is above max")
+        self.CheckRigTypes(prim, "BrainLayerDrive", "brain:layer")
+        self.CheckRigTypes(prim, "BrainLayerDrive", "brain:clip")
+        path = prim.GetPath()
+        clips = _Targets(prim, "brain:clip")
+        group = prim.GetAttribute("brain:syncGroup")
+        grouped = group.HasAuthoredValue() and bool(group.Get())
+        if not clips:
+            if _Targets(prim, "brain:param"):
+                self.Error("structure", path.AppendProperty("brain:param"),
+                           "brain:param writes a blend space's parameter, "
+                           "and this LayerDrive has no brain:clip")
+            if group.HasAuthoredValue():
+                self.Error("structure", path.AppendProperty(
+                    "brain:syncGroup"),
+                    "brain:syncGroup shares a clip's phase, and this "
+                    "LayerDrive has no brain:clip")
+            return
+        if grouped and prim.GetAttribute("brain:loop").Get() == "once":
+            self.Error("structure", path.AppendProperty("brain:syncGroup"),
+                       "brain:loop is \"once\" and the clip is in sync group "
+                       "\"%s\"; a synced clip loops or ping-pongs"
+                       % group.Get())
+        rate = prim.GetAttribute("brain:rate").Get()
+        if rate is not None and not math.isfinite(rate):
+            self.Error("bad-value", path.AppendProperty("brain:rate"),
+                       "brain:rate is not a finite number")
+        clip = self.stage.GetPrimAtPath(clips[0].GetPrimPath())
+        if not clip or clips[0].IsPropertyPath() or \
+                self.Owner(clip) is not None:
+            return  # reported as an unresolved or wrong target
+        if _Targets(prim, "brain:param") and \
+                clip.GetTypeName() == "RigExecClipPlayer":
+            self.Error("wrong-target", path.AppendProperty("brain:param"),
+                       "brain:param writes a blend space's parameter, and "
+                       "<%s> is a RigExecClipPlayer" % clips[0])
+        length = clip.GetAttribute(RIG_LENGTH)
+        value = length.Get() if length else None
+        if value is None:
+            self.Error("clip-length", path.AppendProperty("brain:clip"),
+                       "brain:clip targets <%s>, which has no %s value: the "
+                       "clip's length in seconds is read from it" % (
+                           clips[0], RIG_LENGTH))
+        elif not isinstance(value, float) or not math.isfinite(value) or \
+                value <= 0:
+            self.Error("clip-length", length.GetPath(),
+                       "%s is %r; a clip needs a double length above 0 "
+                       "seconds" % (RIG_LENGTH, value))
 
     def CheckBrainHardwareBridge(self, prim):
         joints = _Targets(prim, "brain:joints")
@@ -861,6 +985,96 @@ class _Validator(object):
             self.Error("structure", prim.GetPath(),
                        "brain:joints has %d targets and brain:hardwareJoints "
                        "%d ids; they pair up in order" % (len(joints), len(ids)))
+        self.CheckRigTypes(prim, "BrainHardwareBridge", "brain:joints")
+        rate = prim.GetAttribute("brain:rate").Get()
+        if rate is not None and not (math.isfinite(rate) and rate > 0):
+            self.Error("bad-value", prim.GetPath().AppendProperty("brain:rate"),
+                       "brain:rate must be finite and above 0 Hz")
+        axesAttr = prim.GetAttribute("brain:hardwareAxes")
+        authored = axesAttr.HasAuthoredValue()
+        axes = list(axesAttr.Get() or []) if authored else []
+        at = prim.GetPath().AppendProperty("brain:hardwareAxes")
+        if authored and len(axes) != len(joints):
+            self.Error("structure", at,
+                       "brain:hardwareAxes has %d axes and brain:joints %d "
+                       "targets; they pair up in order" % (len(axes),
+                                                           len(joints)))
+        for i, target in enumerate(joints):
+            if target.IsPropertyPath():
+                continue
+            if not authored:
+                self.Error("structure", at,
+                           "brain:joints targets the joint prim <%s>, read "
+                           "as a hinge, and brain:hardwareAxes gives no axis"
+                           % target)
+                break
+            if i < len(axes):
+                axis = axes[i]
+                if not all(math.isfinite(c) for c in axis) or \
+                        all(c == 0 for c in axis):
+                    self.Error("bad-value", at,
+                               "the hinge axis of <%s> is %s; it must be "
+                               "finite and not zero" % (target, tuple(axis)))
+
+    def CheckBrainSafety(self, prim):
+        path = prim.GetPath()
+        for name, positive in (("brain:maxVelocity", True),
+                               ("brain:maxTorque", False),
+                               ("brain:watchdog", True)):
+            value = prim.GetAttribute(name).Get()
+            if value is None:
+                continue
+            if not math.isfinite(value) or value < 0 or \
+                    (positive and value == 0):
+                self.Error("bad-value", path.AppendProperty(name),
+                           "%s must be finite and %s" % (
+                               name, "above 0" if positive else
+                               "not negative"))
+        guards = _Targets(prim, "brain:guards")
+        if len(set(guards)) != len(guards):
+            self.Error("structure", path.AppendProperty("brain:guards"),
+                       "brain:guards names a prim twice")
+        limits = _Targets(prim, "brain:limits")
+        if not limits:
+            return
+        source = limits[0]
+        at = path.AppendProperty("brain:limits")
+        # The bridges of this brain that name this Safety, in visit order.
+        owner = self.Owner(prim)
+        bridges = []
+        predicate = Usd.TraverseInstanceProxies(Usd.PrimDefaultPredicate)
+        root = self.stage.GetPrimAtPath(owner) if owner else None
+        if root is None:
+            return
+        for other in Usd.PrimRange(root, predicate):
+            if other.GetTypeName() == "BrainHardwareBridge" and \
+                    path in _Targets(other, "brain:safety"):
+                bridges.append(other)
+        if not bridges:
+            return
+        first = [t.GetPrimPath() for t in _Targets(bridges[0], "brain:joints")]
+        for other in bridges[1:]:
+            mine = [t.GetPrimPath() for t in _Targets(other, "brain:joints")]
+            if mine != first:
+                self.Error("structure", at,
+                           "bridges <%s> and <%s> name this Safety and list "
+                           "different joints" % (bridges[0].GetPath(),
+                                                 other.GetPath()))
+        for joint in first:
+            if not joint.HasPrefix(source):
+                self.Error("structure", at,
+                           "brain:limits targets <%s>, and the bridge joint "
+                           "<%s> is not at or under it" % (source, joint))
+                continue
+            jointPrim = self.stage.GetPrimAtPath(joint)
+            for name in LIMIT_NAMES:
+                attr = jointPrim.GetAttribute(name) if jointPrim else None
+                value = attr.Get() if attr else None
+                if not isinstance(value, float):
+                    self.Error("joint-limits", at,
+                               "brain:limits reads %s (float or double, "
+                               "degrees) from the joint <%s>, which has none"
+                               % (name, joint))
 
     # -- slot writers -------------------------------------------------------
 

@@ -175,7 +175,10 @@ LoadBrains(const UsdStagePtr &stage, const SdfPath &under,
                 Add(&diags, Severity::Warning, "not-compiled", prim.GetPath(),
                     "not compiled in this version: BrainInteractionPoint (it "
                     "lives on a world prim and is not part of a brain "
-                    "program; the host matches it to Sensor filter tags)");
+                    "program: no program carries its interaction, approach, "
+                    "radius, capacity or tags; a Sensor carries only its own "
+                    "filter tags, which the host matches against the tags "
+                    "it reads from the stage)");
         });
 
     // Load in visit order.
@@ -364,6 +367,9 @@ MapCompileDiagnostics(const std::vector<brain::Diagnostic> &diagnostics,
     add("tap", desc.taps, paths.taps);
     add("sensor", desc.sensors, paths.sensors);
     add("goal", desc.goals, paths.goals);
+    add("inertializer", desc.inertializers, paths.inertializers);
+    add("safety", desc.safeties, paths.safeties);
+    add("bridge", desc.bridges, paths.bridges);
 
     std::vector<LoadDiagnostic> mapped;
     for (const brain::Diagnostic &diagnostic : diagnostics) {
@@ -398,6 +404,26 @@ MapCompileDiagnostics(const std::vector<brain::Diagnostic> &diagnostics,
                         break;
                     }
             }
+        }
+        // Point at the property the finding is about, where the code says
+        // which one it is.
+        const SchemaTokensType &t = Tokens();
+        const std::string &code = diagnostic.code;
+        if (out.path.IsPrimPath()) {
+            if (code == "inner-rate" && out.path != paths.root)
+                out.path = out.path.AppendProperty(t.rate);
+            else if (code == "bridge-without-safety" && out.path != paths.root)
+                out.path = out.path.AppendProperty(t.safety);
+            else if (code == "no-inertializer" && out.path != paths.root)
+                out.path = out.path.AppendProperty(t.blendMode);
+            else if (out.path == paths.root &&
+                     (code == "unused-manip-layer" ||
+                      message.find("manip layer") != std::string::npos ||
+                      message.find("manip commit") != std::string::npos))
+                out.path = out.path.AppendProperty(t.manipLayer);
+            else if (out.path == paths.root &&
+                     message.find("inner rate") != std::string::npos)
+                out.path = out.path.AppendProperty(t.innerRate);
         }
         mapped.push_back(std::move(out));
     }

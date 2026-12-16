@@ -113,6 +113,32 @@ const char *Text(EventEdge v) { return Name(v, {"rising", "falling", "level"}); 
 const char *Text(LocomotionMode v) { return Name(v, {"rootMotion", "capsule", "procedural", "learned"}); }
 const char *Text(TapReduce v) { return Name(v, {"latest", "any", "all", "min", "max"}); }
 const char *Text(SensorKind v) { return Name(v, {"sight", "hearing", "navQuery", "raycast", "proximity"}); }
+const char *Text(ManipCommit v) { return Name(v, {"none", "animation", "default", "layer"}); }
+const char *Text(LoopMode v) { return Name(v, {"loop", "once", "pingPong"}); }
+const char *Text(SyncRole v) { return Name(v, {"auto", "leader", "follower"}); }
+const char *Text(OnTrip v) { return Name(v, {"holdPose", "damp", "zeroTorque"}); }
+const char *Text(BridgeKind v) { return Name(v, {"ros2_control", "custom"}); }
+const char *Text(JointSource v) { return Name(v, {"poseMatrix", "opOutput", "rigInput"}); }
+const char *Text(UpAxis v) { return Name(v, {"Y", "Z"}); }
+
+std::string
+Doubles(const std::vector<double> &values)
+{
+    std::string out = "[";
+    for (size_t i = 0; i < values.size(); ++i)
+        out += (i ? " " : "") + Num(values[i]);
+    return out + "]";
+}
+
+std::string
+Joint(const BridgeJointDef &j)
+{
+    std::string out = std::string(Text(j.source)) + " " + Index(j.index);
+    if (j.source == JointSource::PoseMatrix)
+        out += " parent " + Index(j.parent) + " axis (" + Num(j.axis[0]) +
+               ", " + Num(j.axis[1]) + ", " + Num(j.axis[2]) + ")";
+    return out + " '" + j.rigJoint + "' -> '" + j.hardwareJoint + "'";
+}
 
 std::string
 Hex(uint64_t v)
@@ -150,7 +176,12 @@ DescToText(const BrainDesc &d)
       << "  rig " << Text(d.rig) << " inputs " << d.rigInputCount
       << " opOutputs " << d.rigOpOutputCount << "\n"
       << "  manip releaseBlend " << Num(d.manipReleaseBlend) << " heldSlot "
-      << Index(d.manipHeldSlot) << "\n";
+      << Index(d.manipHeldSlot) << " commit " << Text(d.manipCommit)
+      << " layerInput " << Index(d.manipLayerInput)
+      << (d.manipPauseWhileHeld ? " pauseWhileHeld" : "") << "\n"
+      << "  innerRate " << Num(d.innerRate) << " rigJoints " << d.rigJointCount
+      << " upAxis " << Text(d.upAxis) << " metersPerUnit "
+      << Num(d.metersPerUnit) << "\n";
     for (size_t i = 0; i < d.slots.size(); ++i)
         o << "slot " << i << " " << d.slots[i].label << " "
           << ValueTypeName(d.slots[i].type) << " initial "
@@ -202,7 +233,10 @@ DescToText(const BrainDesc &d)
           << " to " << Index(t.to) << (t.fromAny ? " fromAny" : "") << " guard ["
           << Text(t.guard) << "] priority " << t.priority << " blend "
           << Num(t.blendTime) << " " << Text(t.curve) << " " << Text(t.mode)
-          << (t.interruptible ? " interruptible" : "") << "\n";
+          << (t.interruptible ? " interruptible" : "");
+        if (t.mode == BlendMode::Inertialize)
+            o << " inertializers " << List(t.inertializers);
+        o << "\n";
     }
     for (size_t i = 0; i < d.outputs.size(); ++i) {
         const OutputDesc &x = d.outputs[i];
@@ -220,6 +254,16 @@ DescToText(const BrainDesc &d)
               << RigInput(x.rigInput, x.hostKind) << " value " << Num(x.value)
               << " fadeTime " << Num(x.fadeTime) << " range "
               << Num(x.rangeMin) << " " << Num(x.rangeMax);
+            if (x.clipTimeInput != kNone)
+                o << " clip time " << RigInput(x.clipTimeInput, x.clipTimeHostKind)
+                  << " weight " << RigInput(x.clipWeightInput, x.clipWeightHostKind)
+                  << " param "
+                  << RigInput(x.clipParamInput, x.clipParamHostKind) << " "
+                  << RigInput(x.clipParamInputY, x.clipParamYHostKind)
+                  << " [" << Text(x.param) << "] length " << Num(x.clipLength)
+                  << " rate [" << Text(x.rate) << "] " << Num(x.rateValue)
+                  << " " << Text(x.loop) << " sync '" << x.syncGroup << "' "
+                  << Text(x.syncRole);
             break;
         case OutputKind::Event:
             o << " trigger [" << Text(x.trigger) << "] " << Text(x.edge)
@@ -256,6 +300,31 @@ DescToText(const BrainDesc &d)
           << Text(d.goals[i].score) << "] weight " << Num(d.goals[i].weight)
           << " commitTime " << Num(d.goals[i].commitTime) << " enter "
           << Index(d.goals[i].enterState) << "\n";
+    for (size_t i = 0; i < d.inertializers.size(); ++i)
+        o << "inertializer " << i << " " << d.inertializers[i].label
+          << " trigger "
+          << RigInput(d.inertializers[i].triggerInput,
+                      d.inertializers[i].triggerHostKind)
+          << " duration "
+          << RigInput(d.inertializers[i].durationInput,
+                      d.inertializers[i].durationHostKind)
+          << "\n";
+    for (size_t i = 0; i < d.safeties.size(); ++i) {
+        const SafetyDesc &s = d.safeties[i];
+        o << "safety " << i << " " << s.label << " guards " << List(s.guards)
+          << " maxVelocity " << Num(s.maxVelocity) << " maxTorque "
+          << Num(s.maxTorque) << " watchdog " << Num(s.watchdog)
+          << (s.estop ? " estop" : "") << " " << Text(s.onTrip) << " lower "
+          << Doubles(s.lowerLimits) << " upper " << Doubles(s.upperLimits)
+          << "\n";
+    }
+    for (size_t i = 0; i < d.bridges.size(); ++i) {
+        const BridgeDesc &b = d.bridges[i];
+        o << "bridge " << i << " " << b.label << " " << Text(b.kind)
+          << " safety " << Index(b.safety) << " rate " << Num(b.rate) << "\n";
+        for (size_t j = 0; j < b.joints.size(); ++j)
+            o << "  joint " << j << " " << Joint(b.joints[j]) << "\n";
+    }
     return o.str();
 }
 
@@ -268,7 +337,12 @@ ProgramToText(const Program &p)
       << Index(p.entryMachine) << "\n"
       << "  rig " << Text(p.rig) << "\n"
       << "  manip releaseBlendTicks " << p.manipReleaseBlendTicks << " heldSlot "
-      << Index(p.manipHeldSlot) << " opStateWords " << p.opStateWords << "\n";
+      << Index(p.manipHeldSlot) << " commit " << Text(p.manipCommit)
+      << " layerInput " << Index(p.manipLayerInput)
+      << (p.manipPauseWhileHeld ? " pauseWhileHeld" : "") << " opStateWords "
+      << p.opStateWords << "\n"
+      << "  innerRate " << Num(p.innerRate) << " upAxis " << Text(p.upAxis)
+      << " metersPerUnit " << Num(p.metersPerUnit) << "\n";
     for (size_t i = 0; i < p.slots.size(); ++i)
         o << "slot " << i << " " << p.slots[i].label << " "
           << ValueTypeName(p.slots[i].type) << " initial "
@@ -325,7 +399,10 @@ ProgramToText(const Program &p)
         o << "transition " << i << " " << t.label << " to " << Index(t.to)
           << " guard [" << Text(t.guard) << "] priority " << t.priority
           << " blendTicks " << t.blendTicks << " " << Text(t.curve) << " "
-          << Text(t.mode) << (t.interruptible ? " interruptible" : "") << "\n";
+          << Text(t.mode) << (t.interruptible ? " interruptible" : "");
+        if (t.mode == BlendMode::Inertialize)
+            o << " inertializers " << List(t.inertializers);
+        o << "\n";
     }
     for (size_t i = 0; i < p.outputs.size(); ++i) {
         const OutputDef &x = p.outputs[i];
@@ -344,6 +421,16 @@ ProgramToText(const Program &p)
               << RigInput(x.rigInput, x.hostKind) << " value " << Num(x.value)
               << " fadeTicks " << x.fadeTicks << " range " << Num(x.rangeMin)
               << " " << Num(x.rangeMax);
+            if (x.clipTimeInput != kNone)
+                o << " clip time " << RigInput(x.clipTimeInput, x.clipTimeHostKind)
+                  << " weight " << RigInput(x.clipWeightInput, x.clipWeightHostKind)
+                  << " param "
+                  << RigInput(x.clipParamInput, x.clipParamHostKind) << " "
+                  << RigInput(x.clipParamInputY, x.clipParamYHostKind)
+                  << " [" << Text(x.param) << "] length " << Num(x.clipLength)
+                  << " rate [" << Text(x.rate) << "] " << Num(x.rateValue)
+                  << " " << Text(x.loop) << " syncGroup " << Index(x.syncGroup)
+                  << " " << Text(x.syncRole);
             break;
         case OutputKind::Event:
             o << " trigger [" << Text(x.trigger) << "] " << Text(x.edge)
@@ -380,6 +467,31 @@ ProgramToText(const Program &p)
           << Text(p.goals[i].score) << "] weight " << Num(p.goals[i].weight)
           << " commitTicks " << p.goals[i].commitTicks << " enter "
           << Index(p.goals[i].enterState) << "\n";
+    for (size_t i = 0; i < p.inertializers.size(); ++i)
+        o << "inertializer " << i << " " << p.inertializers[i].label
+          << " trigger "
+          << RigInput(p.inertializers[i].triggerInput,
+                      p.inertializers[i].triggerHostKind)
+          << " duration "
+          << RigInput(p.inertializers[i].durationInput,
+                      p.inertializers[i].durationHostKind)
+          << "\n";
+    for (size_t i = 0; i < p.safeties.size(); ++i) {
+        const SafetyDef &s = p.safeties[i];
+        o << "safety " << i << " " << s.label << " guards " << List(s.guards)
+          << " maxVelocity " << Num(s.maxVelocity) << " maxTorque "
+          << Num(s.maxTorque) << " watchdog " << Num(s.watchdog)
+          << (s.estop ? " estop" : "") << " " << Text(s.onTrip) << " lower "
+          << Doubles(s.lowerLimits) << " upper " << Doubles(s.upperLimits)
+          << "\n";
+    }
+    for (size_t i = 0; i < p.bridges.size(); ++i) {
+        const HardwareBridgeDef &b = p.bridges[i];
+        o << "bridge " << i << " " << b.label << " " << Text(b.kind)
+          << " safety " << Index(b.safety) << " rate " << Num(b.rate) << "\n";
+        for (size_t j = 0; j < b.joints.size(); ++j)
+            o << "  joint " << j << " " << Joint(b.joints[j]) << "\n";
+    }
     return o.str();
 }
 

@@ -5,6 +5,7 @@
 
 #include <pxr/base/js/json.h>
 #include <pxr/base/js/value.h>
+#include <pxr/base/tf/stringUtils.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -90,11 +91,35 @@ RigTargetHintName(RigTargetHint hint)
     case RigTargetHint::LayerInfluence: return "layer influence";
     case RigTargetHint::LocomotionRoot: return "locomotion root";
     case RigTargetHint::SensorOrigin: return "sensor origin";
+    case RigTargetHint::ClipInput: return "clip input";
+    case RigTargetHint::InertializerInput: return "inertializer input";
+    case RigTargetHint::ManipLayer: return "manip layer influence";
+    case RigTargetHint::BridgeJoint: return "bridge joint input";
     }
     return "unknown";
 }
 
 RigResolver::~RigResolver() = default;
+
+const std::vector<RigJointInfo> &
+RigResolver::GetJoints() const
+{
+    static const std::vector<RigJointInfo> none;
+    return none;
+}
+
+bool
+RigResolver::FindJoint(const SdfPath &prim, uint32_t *index, uint32_t *parent,
+                       std::string *name, std::string *why)
+{
+    (void)prim;
+    (void)index;
+    (void)parent;
+    (void)name;
+    if (why)
+        *why = "this rig resolver has no joint table";
+    return false;
+}
 
 std::vector<std::string>
 NearestNames(const std::string &name, const std::vector<std::string> &candidates,
@@ -144,6 +169,66 @@ NamedRigResolver::GetName(const SdfPath &path) const
         .GetString();
 }
 
+std::vector<RigJointInfo>
+NamedRigResolver::JointsFromNames(const std::vector<std::string> &names)
+{
+    std::vector<RigJointInfo> joints(names.size());
+    for (size_t i = 0; i < names.size(); ++i) {
+        joints[i].name = names[i];
+        size_t best = 0;
+        for (size_t k = 0; k < names.size(); ++k) {
+            const std::string &other = names[k];
+            if (k == i || other.size() >= names[i].size() ||
+                other.size() <= best ||
+                names[i].compare(0, other.size(), other) != 0 ||
+                names[i][other.size()] != '/')
+                continue;
+            best = other.size();
+            joints[i].parent = uint32_t(k);
+        }
+    }
+    return joints;
+}
+
+void
+NamedRigResolver::_SetJoints(const std::vector<std::string> &names)
+{
+    _joints = JointsFromNames(names);
+    _jointIndex.clear();
+    for (size_t i = 0; i < _joints.size(); ++i)
+        _jointIndex.emplace(_joints[i].name, uint32_t(i));
+}
+
+bool
+NamedRigResolver::FindJoint(const SdfPath &prim, uint32_t *index,
+                            uint32_t *parent, std::string *name,
+                            std::string *why)
+{
+    const std::string looked = GetName(prim);
+    const auto found = _jointIndex.find(looked);
+    if (found != _jointIndex.end()) {
+        *index = found->second;
+        *parent = _joints[found->second].parent;
+        *name = looked;
+        return true;
+    }
+    if (!why)
+        return false;
+    if (_joints.empty()) {
+        *why = "the rig has no joint table, so no joint named '" + looked +
+               "' can be read from its pose matrices";
+        return false;
+    }
+    *why = "the rig has no joint named '" + looked + "'";
+    std::vector<std::string> names;
+    for (const RigJointInfo &joint : _joints)
+        names.push_back(joint.name);
+    const std::vector<std::string> near = NearestNames(looked, names, 4);
+    if (!near.empty())
+        *why += "; nearest: " + Quoted(near);
+    return false;
+}
+
 void
 NamedRigResolver::_SetTable(brain::RigTable table)
 {
@@ -163,14 +248,19 @@ NamedRigResolver::FindHostInput(const SdfPath &primOrProperty,
                                 uint8_t *hostKind, std::string *why)
 {
     const std::string name = GetName(primOrProperty);
+    const bool layer = hint == RigTargetHint::LayerInfluence ||
+                       hint == RigTargetHint::ManipLayer;
+    const bool prim = primOrProperty.IsPrimPath();
+    // A property is its own host input. A layer prim writes its
+    // influence. Any other prim is a control or joint, whose single
+    // transform input a bake names <prim>.posed:space (matrix4d): the
+    // posed transform in asset space.
     std::string tried = name;
-    auto found = _inputs.end();
-    if (primOrProperty.IsPrimPath() && hint == RigTargetHint::LayerInfluence) {
-        tried = name + "." + Tokens().rigInfluence.GetString();
-        found = _inputs.find(tried);
-    } else {
-        found = _inputs.find(name);
-    }
+    if (prim)
+        tried = name + "." +
+                (layer ? Tokens().rigInfluence : Tokens().rigPosedSpace)
+                    .GetString();
+    const auto found = _inputs.find(tried);
     if (found != _inputs.end()) {
         *index = found->second;
         *hostKind = _table.inputs[found->second].hostKind;
@@ -183,17 +273,47 @@ NamedRigResolver::FindHostInput(const SdfPath &primOrProperty,
     names.reserve(_table.inputs.size());
     for (const brain::RigTable::Input &input : _table.inputs)
         names.push_back(input.name);
-    const std::vector<std::string> near = NearestNames(name, names, 6);
-    if (primOrProperty.IsPrimPath() && hint != RigTargetHint::LayerInfluence) {
-        *why += ": a prim target needs a transform host input named by the "
-                "prim path";
+    // Every host input of the prim itself: a baked control's avars.
+    std::vector<std::string> avars;
+    if (prim && !layer) {
+        const std::string avarPrefix =
+            name + "." + Tokens().rigAvarsPrefix.GetString();
+        for (const std::string &candidate : names)
+            if (candidate.compare(0, avarPrefix.size(), avarPrefix) == 0)
+                avars.push_back(candidate);
+    }
+    if (!avars.empty()) {
+        std::string list;
+        const size_t shown = std::min<size_t>(avars.size(), 16);
+        for (size_t i = 0; i < shown; ++i)
+            list += (i ? ", " : "") + ("'" + avars[i] + "'");
+        if (avars.size() > shown)
+            list += ", ... (" + std::to_string(avars.size() - shown) + " more)";
+        *why += ": <" + primOrProperty.GetString() + "> is a control or " +
+                "joint whose bake exposes " + std::to_string(avars.size()) +
+                " avar host input" + (avars.size() == 1 ? "" : "s") + " (" +
+                list + ") and no posed:space transform input. Bind the "
+                "avars you drive one by one instead: a RigBinding per avar "
+                "with brain:targetKind = \"hostInput\", brain:target = the "
+                "avar property and a float source (split a float2 slot with "
+                "vec.break2; examples/ball binds avars:tx and avars:ty this "
+                "way). Rotation avars are in degrees";
+    } else if (prim && !layer && _inputs.count(name)) {
+        *why += ": '" + name + "' is a transform input of the prim itself, "
+                "which a bake gives a scope anchored to the asset root (such "
+                "as <Rig/Controls>); writing it moves no control. Target a "
+                "control prim (its posed:space) or one of its avars";
+    } else if (prim && !layer) {
+        *why += ": a control or joint prim target is written through its "
+                "posed:space transform input, or one avar property at a "
+                "time";
+        const std::vector<std::string> near = NearestNames(name, names, 6);
         if (!near.empty())
-            *why += "; this prim's host inputs are per property (" +
-                    Quoted(near) +
-                    (near.size() == 6 ? ", ..." : "") +
-                    "), so target one of them";
-    } else if (!near.empty()) {
-        *why += "; nearest: " + Quoted(near);
+            *why += "; nearest: " + Quoted(near);
+    } else {
+        const std::vector<std::string> near = NearestNames(name, names, 6);
+        if (!near.empty())
+            *why += "; nearest: " + Quoted(near);
     }
     if (_table.inputs.empty())
         *why += "; the rig table has no host inputs at all";
@@ -205,9 +325,24 @@ NamedRigResolver::FindOpOutput(const SdfPath &property, brain::ValueType wanted,
                                uint32_t *index, brain::ValueType *type,
                                std::string *why)
 {
-    const std::string name = GetName(property);
+    std::string name = GetName(property);
     *index = brain::kNone;
-    const auto found = _opOutputs.find(name);
+    auto found = _opOutputs.find(name);
+    // A bake that publishes op outputs it is told to (usdRig's
+    // rigExec:bake:opOutputs, a proposed patch) names one "<prim>.<port>";
+    // on the stage the port is the property outputs:<port>.
+    const std::string outputs = Tokens().outputsPrefix.GetString();
+    if (found == _opOutputs.end() && property.IsPropertyPath() &&
+        TfStringStartsWith(property.GetName(), outputs)) {
+        const std::string port =
+            GetName(property.GetPrimPath()) + "." +
+            property.GetName().substr(outputs.size());
+        const auto byPort = _opOutputs.find(port);
+        if (byPort != _opOutputs.end()) {
+            found = byPort;
+            name = port;
+        }
+    }
     if (found == _opOutputs.end()) {
         if (!why)
             return false;
@@ -348,6 +483,28 @@ ParseRigTable(const std::string &json, RigTableFile *out, std::string *error)
                 file.table.opOutputs.push_back(name->second.GetString());
                 file.opOutputTypes.push_back(std::move(accepted));
             }
+        } else if (key == "joints") {
+            if (!value.IsArray())
+                return fail("\"joints\" is not an array");
+            for (const JsValue &item : value.GetJsArray()) {
+                const std::string at =
+                    "joints[" + std::to_string(file.joints.size()) + "]";
+                if (!item.IsObject())
+                    return fail(at + " is not an object");
+                const JsObject &joint = item.GetJsObject();
+                const auto name = joint.find("name");
+                if (name == joint.end() || !name->second.IsString() ||
+                    name->second.GetString().empty())
+                    return fail(at + " has no \"name\"");
+                for (const auto &field : joint)
+                    if (field.first != "name")
+                        return fail(at + " has unknown key \"" + field.first +
+                                    "\"");
+                for (const std::string &earlier : file.joints)
+                    if (earlier == name->second.GetString())
+                        return fail(at + " repeats joint \"" + earlier + "\"");
+                file.joints.push_back(name->second.GetString());
+            }
         } else {
             return fail("unknown key \"" + key + "\"");
         }
@@ -381,7 +538,15 @@ WriteRigTable(const RigTableFile &file)
             out << (t ? ", " : "") << JsonString(brain::ValueTypeName(types[t]));
         out << "] }";
     }
-    out << (file.table.opOutputs.empty() ? "]\n" : "\n  ]\n") << "}\n";
+    out << (file.table.opOutputs.empty() ? "]" : "\n  ]");
+    if (!file.joints.empty()) {
+        out << ",\n  \"joints\": [";
+        for (size_t i = 0; i < file.joints.size(); ++i)
+            out << (i ? ",\n    " : "\n    ") << "{ \"name\": "
+                << JsonString(file.joints[i]) << " }";
+        out << "\n  ]";
+    }
+    out << "\n}\n";
     return out.str();
 }
 
@@ -389,6 +554,7 @@ TableResolver::TableResolver(RigTableFile file) : _file(std::move(file))
 {
     _file.opOutputTypes.resize(_file.table.opOutputs.size());
     _SetTable(_file.table);
+    _SetJoints(_file.joints);
 }
 
 std::unique_ptr<TableResolver>

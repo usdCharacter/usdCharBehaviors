@@ -129,7 +129,8 @@ main(int argc, char **argv)
     for (const LoadDiagnostic &diagnostic : compileDiags)
         if (diagnostic.code != "no-inertializer" ||
             diagnostic.severity != Severity::Warning ||
-            diagnostic.path != SdfPath("/Hero/Brain/Main/Ground/ToJump")) {
+            diagnostic.path !=
+                SdfPath("/Hero/Brain/Main/Ground/ToJump.brain:blendMode")) {
             ++loaderTest::failures;
             std::printf("FAIL: unexpected compiler diagnostic: %s\n",
                         FormatDiagnostic(diagnostic).c_str());
@@ -151,6 +152,14 @@ main(int argc, char **argv)
     CHECK(CheckRigPin(p, &resolver->GetRigTable(), 77, 16, &why));
     CHECK_EQ(p.manipReleaseBlendTicks, 12u); // 0.2 s
     CHECK_EQ(p.manipHeldSlot, kNone);
+    CHECK(p.manipCommit == ManipCommit::None);
+    CHECK_EQ(p.manipLayerInput, kNone);
+    CHECK(!p.manipPauseWhileHeld);
+    CHECK(p.innerRate == 0.0);
+    // The stage's conventions, recorded for importers.
+    CHECK(p.upAxis == UpAxis::Y);
+    CHECK(p.metersPerUnit == 1.0);
+    CHECK(p.inertializers.empty() && p.safeties.empty() && p.bridges.empty());
 
     // Slots: the six of the layer, by name.
     CHECK_EQ(p.slots.size(), 6u);
@@ -257,6 +266,7 @@ main(int argc, char **argv)
     CHECK_EQ(p.transitions[toJump].blendTicks, 6u); // 0.1 s
     CHECK(p.transitions[toJump].curve == BlendCurve::Smoothstep);
     CHECK(p.transitions[toJump].interruptible);
+    CHECK(p.transitions[toJump].inertializers.empty()); // none in this brain
     CHECK_EQ(p.transitions[toLand].to, land);
     CHECK(IsWire(p.transitions[toLand].guard, 1)); // Landed.result
     CHECK_EQ(p.transitions[toLand].blendTicks, 12u); // default 0.2 s

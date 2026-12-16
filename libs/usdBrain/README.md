@@ -82,7 +82,9 @@ What it checks:
   HardwareBridge names a Safety and pairs joints with hardware ids, a
   Sensor's rate is at most the tick rate, a channel's slot and default
   match its value type, a slot with two writers declares a merge rule, and
-  `brain:id` is unique within a `BrainRoot` (a missing id is a warning).
+  `brain:id` is unique within a `BrainRoot` (a missing id is a warning);
+- the blend and robot authoring rules below, which the scene walk
+  (`libs/brainLoader`) holds as well.
 
 It does not check what only a compile against a real rig can: that a rig
 target is the rigExec type the property expects, that a tap's type matches
@@ -139,6 +141,73 @@ uniform attribute whose type follows `brain:valueType`:
 Two schema attributes may carry a connection to a `float` slot or node
 output instead of a value: `BrainLayerDrive` `brain:rate` and
 `BrainRigBinding` `brain:weight`.
+
+## Blend and robot authoring rules
+
+What the scene walk resolves the blend and robot properties to, and what
+it and the validator refuse. Nothing is looked up by name: every rig
+object a brain drives is named by a relationship, and the walk appends the
+documented input names to the prim it names.
+
+**Clips** (`BrainLayerDrive` `brain:clip`, a `RigExecClipPlayer` or
+`RigExecBlendSpace` prim of the rig; both are proposed ops, see
+`docs/rigexec-additions.md`). The walk resolves the op's `inputs:time`
+(required), `inputs:weight` (optional: a rig that does not feed it mixes
+the clip by its layer), and for a `brain:param` `inputs:paramX` and, for a
+`float2` slot, `inputs:paramY`. The clip's length in seconds is the clip
+prim's `rigExec:length` (double, or float), the attribute the proposed
+schemas declare; a clip without one, or with one that is not above 0, is
+`clip-length`. With a clip, `brain:layer` is optional. `brain:rate` is a
+value or a connection to a `float` slot or LogicNode output. Refused:
+`brain:param` or `brain:syncGroup` on a drive with no clip, a clip that
+plays `once` in a sync group, `brain:param` on a typed `RigExecClipPlayer`
+(only a blend space has a parameter), a typed clip prim of another type.
+Warned: `brain:rate`, `brain:loop` or `brain:syncRole` on a drive with no
+clip, and a sync role without a sync group (`unused-property`).
+
+**Inertializers.** `BrainRoot` `brain:inertializers` lists the rig's
+`RigExecInertialize` op prims the brain drives; each resolves to its
+`inputs:trigger` (int) and `inputs:duration` host inputs. A
+`BrainTransition` with `brain:blendMode = "inertialize"` pulses the ops its
+own `brain:inertializers` names, each one of the root's, or all of the
+root's when it names none. Refused: a transition `brain:inertializers` on a
+crossfade transition, or naming an op the root does not list; an op named
+twice.
+
+**Direct manipulation.** `brain:manip:commit = "layer"` needs
+`brain:manip:layer`, a `RigExecAnimLayer` whose `rigExec:influence` is the
+host input the program records. `brain:manip:pauseWhileHeld` makes the
+outputs that write a held input stand still (see `docs/tick.md`, Drags).
+
+**Hardware bridges.** Each `brain:joints` target, in hardware order, is
+either a joint prim, read from the rig's joint pose matrices as a hinge
+relative to its nearest ancestor joint (namespace nesting, as `RigExecJoint`
+defines the hierarchy), or a property read as a scalar angle in radians: a
+published op output, else a host input the brain writes (a joint read
+from a host input no `RigBinding` writes is the warning `joint-unwritten`).
+`brain:hardwareAxes` (`float3[]`, one per target, in the joint's rest
+frame) is required when any target is a joint prim and pairs with
+`brain:joints` in order; an axis that is zero is refused. `RigExecJoint`
+has no axis attribute, which is why the bridge carries it.
+
+**Safety limits.** `brain:limits` names a rig prim at or above every joint
+of the bridges that name the Safety. Each joint prim (for a property
+target, the property's prim) carries `physics:lowerLimit` and
+`physics:upperLimit`, float or double, in **degrees**: the names and units
+of `UsdPhysicsRevoluteJoint`, since `RigExecJoint` has no limit
+attributes. The program holds them in radians, in the bridge's joint
+order. Two bridges that name one Safety with limits must list the same
+joints. A Safety named by a bridge and with no `brain:limits` is the
+warning `no-limits`: only the velocity and torque caps hold.
+`brain:maxVelocity` and `brain:watchdog` are above 0, `brain:maxTorque`
+is not negative.
+
+**Rates.** `BrainRoot` `brain:innerRate` is informational; a bridge's joint
+loop steps at the bridge's `brain:rate`. The compiler warns `inner-rate`
+for a bridge whose rate differs from a non-zero `innerRate`.
+
+Places where these rules go beyond or against the design spec are listed,
+numbered, in [SPEC_NOTES.md](SPEC_NOTES.md).
 
 ## Relationships
 
@@ -226,7 +295,7 @@ Root of one brain: tick rate, seed, format version and the link to the rig. Live
 | Property | Type | Default | Allowed tokens / targets | Notes |
 |---|---|---|---|---|
 | `brain:tickRate` | uniform double | `60` |  | Hz. Fixed. 30 to 60 for characters. |
-| `brain:innerRate` | uniform double | `0` |  | Hz of the robot joint loop; 0 means none. |
+| `brain:innerRate` | uniform double | `0` |  | Hz of the robot joint loop; 0 means none. Informational: each BrainHardwareBridge's joint loop steps at that bridge's brain:rate, and a bridge whose rate differs from a non-zero innerRate is a warning. |
 | `brain:seed` | uniform int | `0` |  | Seeds every random LogicNode. |
 | `brain:formatVersion` | uniform int | `1` |  | Authored format version. Bumped with an upgrader, like .rigexec. |
 | `brain:rig` | rel | none | rig prim | Exactly one RigExecRoot. Only a mind that neither drives nor reads a rig leaves it empty. |
@@ -235,6 +304,8 @@ Root of one brain: tick rate, seed, format version and the link to the rig. Live
 | `brain:manip:commit` | uniform token | `"none"` | `none`, `animation`, `default`, `layer` | Direct manipulation: what is kept on release. none drives live only and the brain takes back over; animation and default use the viewport tools' Write: Animation and Write: Default commits; layer keys the pose into the RigExecAnimLayer named by brain:manip:layer. |
 | `brain:manip:layer` | rel | none | rig prim | The RigExecAnimLayer for layer commits. |
 | `brain:manip:heldSlot` | rel | none | slot; of type bool | Bool slot for the held flag, which the host writes once per tick. |
+| `brain:manip:pauseWhileHeld` | uniform bool | `false` |  | Direct manipulation: whether the outputs that write a rig input stand still while a drag holds it (a RigBinding's spring and a LayerDrive's fade), so the release blend runs from the dragged value to the value the brain had when the drag began. false keeps the brain computing underneath the drag, as the spec describes. |
+| `brain:inertializers` | rel[] | none | rig prim | The rig's RigExecInertialize op prims this brain drives, in the order the program lists them. The scene walk resolves each to the host inputs of its inputs:trigger and inputs:duration. A BrainTransition with brain:blendMode = inertialize pulses the ones its own brain:inertializers names, or all of these. |
 
 ### Inputs
 
@@ -351,6 +422,7 @@ Guard, priority and blend of one transition. The parent State is the source.
 | `brain:blendCurve` | uniform token | `"smoothstep"` | `linear`, `smoothstep`, `easeIn`, `easeOut` | Shape of the cross-fade. |
 | `brain:interruptible` | uniform bool | `true` |  | Can another transition cut the blend. |
 | `brain:blendMode` | uniform token | `"crossfade"` | `crossfade`, `inertialize` | crossfade drives the outgoing and incoming outputs over brain:blendTime. With inertialize the switch is instant and a RigExecInertialize op hides the pose jump. |
+| `brain:inertializers` | rel[] | none | rig prim | For brain:blendMode = inertialize: the RigExecInertialize ops this transition pulses, each one of the BrainRoot's brain:inertializers. Empty pulses all of them. Authored on a crossfade transition it is an error. |
 
 #### BrainLogicNode
 
@@ -456,11 +528,11 @@ Slot to a RigExecAnimLayer influence, with optional clip playback and sync.
 | `brain:value` | double | `1` |  | Animatable. Constant weight when there is no source. |
 | `brain:fadeTime` | uniform double | `0.15` |  | Seconds. |
 | `brain:range` | uniform double2 | `(0, 1)` |  | Clamp before writing rigExec:influence. |
-| `brain:clip` | rel | none | rig prim | A RigExecClipPlayer or RigExecBlendSpace; the brain writes its time and weight. |
-| `brain:rate` | double | `1` |  | Playback rate; can connect to a slot. |
+| `brain:clip` | rel | none | rig prim | A RigExecClipPlayer or RigExecBlendSpace; the brain writes its time and weight. The scene walk resolves the op's inputs:time (required), inputs:weight (when the rig feeds it from a host input), and for a brain:param inputs:paramX and inputs:paramY, and reads the clip's length in seconds from its rigExec:length attribute. With a clip, brain:layer is optional. |
+| `brain:rate` | double | `1` |  | Playback rate; can connect to a float slot or LogicNode output. |
 | `brain:param` | rel | none | slot; of type float or float2 | Slot written to a blend space's parameter. |
 | `brain:loop` | uniform token | `"loop"` | `loop`, `once`, `pingPong` | Loop mode of the clip. |
-| `brain:syncGroup` | uniform token | none |  | Clips in one group share a normalised phase. |
+| `brain:syncGroup` | uniform token | none |  | Clips in one group share a normalised phase. A clip that plays once cannot join a group. |
 | `brain:syncRole` | uniform token | `"auto"` | `auto`, `leader`, `follower` | auto follows the heaviest weight. |
 
 #### BrainLocomotion
@@ -505,7 +577,7 @@ Limits, e-stop and watchdog between bindings and hardware (robots). Runs on ever
 | `brain:guards` | rel[] | none | `BrainRigBinding` | RigBindings it sits behind. |
 | `brain:maxVelocity` | uniform double | `1.5` |  | rad/s per joint. |
 | `brain:maxTorque` | uniform double | `0` |  | N·m; 0 means not checked. |
-| `brain:limits` | rel | none | rig prim or rig property | Joint-limit source, for example RigExecJoint limits. |
+| `brain:limits` | rel | none | rig prim | Joint-limit source: a rig prim at or above every joint of the bridges that name this Safety. Each joint prim carries its limits as physics:lowerLimit and physics:upperLimit (float or double, degrees, the UsdPhysicsRevoluteJoint names and units); usdRig's RigExecJoint has no limit attributes. Empty: no position limits. |
 | `brain:watchdog` | uniform double | `0.1` |  | Seconds without a tick before tripping. |
 | `brain:estop` | bool | `false` |  | Animatable. Host or hardware can set it; latches. |
 | `brain:onTrip` | uniform token | `"holdPose"` | `holdPose`, `damp`, `zeroTorque` | What the hardware does once Safety trips. |
@@ -522,8 +594,9 @@ Optional robot output, for example ros2_control. Every hardware write passes the
 |---|---|---|---|---|
 | `brain:bridgeKind` | uniform token | `"ros2_control"` | `ros2_control`, `custom` | The hardware interface behind the bridge. |
 | `brain:safety` | rel | none | `BrainSafety`; required | Required; compile fails without it. |
-| `brain:joints` | rel[] | none | rig prim | RigExecJoint prims in hardware order. |
+| `brain:joints` | rel[] | none | rig prim or rig property | The joint targets in hardware order. A RigExecJoint prim is read from the rig's joint pose matrices as a hinge about its brain:hardwareAxes entry, relative to its nearest ancestor joint. A property is read as a scalar in radians: a published op output, or else a host input the brain writes. |
 | `brain:hardwareJoints` | uniform token[] | `[]` |  | Hardware interface ids, same order as brain:joints. |
+| `brain:hardwareAxes` | uniform float3[] | `[]` |  | One hinge axis per brain:joints target, in the joint's rest frame, same order. Required when any target is a joint prim; ignored for property targets. |
 | `brain:rate` | uniform double | `1000` |  | Hz of the inner loop. |
 
 #### BrainInteractionPoint

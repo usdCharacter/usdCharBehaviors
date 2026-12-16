@@ -7,9 +7,14 @@
         brainc examples/ball/ball_brain.usda \
             --rigexec libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec
 
-    A Move float2 channel drives the ball's Move control: Split breaks the
-    intent into x and y, and two RigBindings write them to the control's
-    avars:tx and avars:ty host inputs. An Idle <-> Rolling machine follows
+    A Move float2 channel and a Lift float channel drive the ball's Move
+    control one avar at a time: Split breaks the intent into x and y, and
+    three RigBindings write x, y and the lift to the control's avars:tx,
+    avars:ty and avars:tz host inputs: a translation bound through three
+    per-avar RigBindings. That route keeps the control's rotation avars as
+    they are. The other route, a float3 RigBinding on the control prim
+    itself, resolves to its posed:space transform input and replaces the
+    whole posed transform (rotation reset to identity); examples/ik uses it. An Idle <-> Rolling machine follows
     the size of the intent, and StartedRolling fires when the ball sets off.
 
     /BallAsset/Rig is a stand-in for the rig's source stage (usdRig's
@@ -37,6 +42,7 @@ def Xform "BallAsset"
             {
                 custom double avars:tx = 0
                 custom double avars:ty = 0
+                custom double avars:tz = 0
             }
         }
     }
@@ -65,10 +71,18 @@ def Xform "BallAsset"
             rel brain:slot = </BallAsset/Brain/Memory.slot:move>
         }
 
+        def BrainIntentChannel "Lift"
+        {
+            uniform string brain:id = "ball.channel.lift"
+            uniform token brain:valueType = "float"
+            rel brain:slot = </BallAsset/Brain/Memory.slot:lift>
+        }
+
         def BrainBlackboard "Memory"
         {
             uniform string brain:id = "ball.memory"
             float2 slot:move = (0, 0)
+            float slot:lift = 0
             bool slot:held = false
         }
 
@@ -160,6 +174,14 @@ def Xform "BallAsset"
             rel brain:trigger = </BallAsset/Brain/Moving.outputs:result>
             uniform token brain:edge = "rising"
             rel brain:payload = </BallAsset/Brain/Memory.slot:move>
+        }
+
+        def BrainRigBinding "MoveTz"
+        {
+            uniform string brain:id = "ball.out.moveTz"
+            rel brain:source = </BallAsset/Brain/Memory.slot:lift>
+            rel brain:target = </BallAsset/Rig/Controls/Move.avars:tz>
+            uniform token brain:targetKind = "hostInput"
         }
     }
 }

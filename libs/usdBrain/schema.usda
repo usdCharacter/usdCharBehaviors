@@ -95,7 +95,7 @@ class BrainRoot "BrainRoot" (
         doc = """Hz. Fixed. 30 to 60 for characters."""
     )
     uniform double brain:innerRate = 0 (
-        doc = """Hz of the robot joint loop; 0 means none."""
+        doc = """Hz of the robot joint loop; 0 means none. Informational: each BrainHardwareBridge's joint loop steps at that bridge's brain:rate, and a bridge whose rate differs from a non-zero innerRate is a warning."""
     )
     uniform int brain:seed = 0 (
         doc = """Seeds every random LogicNode."""
@@ -134,6 +134,16 @@ class BrainRoot "BrainRoot" (
             token[] brainValueTypes = ["bool"]
         }
         doc = """Bool slot for the held flag, which the host writes once per tick."""
+    )
+    uniform bool brain:manip:pauseWhileHeld = false (
+        doc = """Direct manipulation: whether the outputs that write a rig input stand still while a drag holds it (a RigBinding's spring and a LayerDrive's fade), so the release blend runs from the dragged value to the value the brain had when the drag began. false keeps the brain computing underneath the drag, as the spec describes."""
+    )
+    rel brain:inertializers (
+        customData = {
+            bool brainMultiple = true
+            token[] brainTargets = ["rigPrim"]
+        }
+        doc = """The rig's RigExecInertialize op prims this brain drives, in the order the program lists them. The scene walk resolves each to the host inputs of its inputs:trigger and inputs:duration. A BrainTransition with brain:blendMode = inertialize pulses the ones its own brain:inertializers names, or all of these."""
     )
 }
 
@@ -398,6 +408,13 @@ class BrainTransition "BrainTransition" (
         allowedTokens = ["crossfade", "inertialize"]
         doc = """crossfade drives the outgoing and incoming outputs over brain:blendTime. With inertialize the switch is instant and a RigExecInertialize op hides the pose jump."""
     )
+    rel brain:inertializers (
+        customData = {
+            bool brainMultiple = true
+            token[] brainTargets = ["rigPrim"]
+        }
+        doc = """For brain:blendMode = inertialize: the RigExecInertialize ops this transition pulses, each one of the BrainRoot's brain:inertializers. Empty pulses all of them. Authored on a crossfade transition it is an error."""
+    )
 }
 
 class BrainLogicNode "BrainLogicNode" (
@@ -622,10 +639,10 @@ class BrainLayerDrive "BrainLayerDrive" (
         customData = {
             token[] brainTargets = ["rigPrim"]
         }
-        doc = """A RigExecClipPlayer or RigExecBlendSpace; the brain writes its time and weight."""
+        doc = """A RigExecClipPlayer or RigExecBlendSpace; the brain writes its time and weight. The scene walk resolves the op's inputs:time (required), inputs:weight (when the rig feeds it from a host input), and for a brain:param inputs:paramX and inputs:paramY, and reads the clip's length in seconds from its rigExec:length attribute. With a clip, brain:layer is optional."""
     )
     double brain:rate = 1 (
-        doc = """Playback rate; can connect to a slot."""
+        doc = """Playback rate; can connect to a float slot or LogicNode output."""
     )
     rel brain:param (
         customData = {
@@ -639,7 +656,7 @@ class BrainLayerDrive "BrainLayerDrive" (
         doc = """Loop mode of the clip."""
     )
     uniform token brain:syncGroup (
-        doc = """Clips in one group share a normalised phase."""
+        doc = """Clips in one group share a normalised phase. A clip that plays once cannot join a group."""
     )
     uniform token brain:syncRole = "auto" (
         allowedTokens = ["auto", "leader", "follower"]
@@ -752,9 +769,9 @@ class BrainSafety "BrainSafety" (
     )
     rel brain:limits (
         customData = {
-            token[] brainTargets = ["rigPrim", "rigProperty"]
+            token[] brainTargets = ["rigPrim"]
         }
-        doc = """Joint-limit source, for example RigExecJoint limits."""
+        doc = """Joint-limit source: a rig prim at or above every joint of the bridges that name this Safety. Each joint prim carries its limits as physics:lowerLimit and physics:upperLimit (float or double, degrees, the UsdPhysicsRevoluteJoint names and units); usdRig's RigExecJoint has no limit attributes. Empty: no position limits."""
     )
     uniform double brain:watchdog = 0.1 (
         doc = """Seconds without a tick before tripping."""
@@ -795,12 +812,15 @@ class BrainHardwareBridge "BrainHardwareBridge" (
     rel brain:joints (
         customData = {
             bool brainMultiple = true
-            token[] brainTargets = ["rigPrim"]
+            token[] brainTargets = ["rigPrim", "rigProperty"]
         }
-        doc = """RigExecJoint prims in hardware order."""
+        doc = """The joint targets in hardware order. A RigExecJoint prim is read from the rig's joint pose matrices as a hinge about its brain:hardwareAxes entry, relative to its nearest ancestor joint. A property is read as a scalar in radians: a published op output, or else a host input the brain writes."""
     )
     uniform token[] brain:hardwareJoints = [] (
         doc = """Hardware interface ids, same order as brain:joints."""
+    )
+    uniform float3[] brain:hardwareAxes = [] (
+        doc = """One hinge axis per brain:joints target, in the joint's rest frame, same order. Required when any target is a joint prim; ignored for property targets."""
     )
     uniform double brain:rate = 1000 (
         doc = """Hz of the inner loop."""

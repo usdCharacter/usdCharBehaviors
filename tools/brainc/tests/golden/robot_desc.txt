@@ -1,0 +1,40 @@
+brain /G1/Brain
+  tickRate 50 seed 0 entry -
+  rig rigexecFormat 77 registryAbi 16 tableHash 0x3f471fb481a7e48e inputs 3 opOutputs 0
+  manip releaseBlend 0.2 heldSlot - commit none layerInput -
+  innerRate 1000 rigJoints 3 upAxis Z metersPerUnit 1
+slot 0 Memory.slot:anklePitch float initial float(0) merge none
+slot 1 Memory.slot:armGoal float3 initial float3(0, 0, 0) merge none
+slot 2 Memory.slot:legGoal float3 initial float3(0, 0, 0) merge none
+source 0 Planner script priority 0 override enabled
+channel 0 ArmGoal float3 in custom slot 1
+channel 1 LegGoal float3 in custom slot 2
+channel 2 AnklePitch float in custom slot 0
+output 0 ArmTargets rigBinding source [slot 1] input 0:matrix4d ikGoal character weight [none] smoothing 0.1
+output 1 LegTargets rigBinding source [slot 2] input 1:matrix4d ikGoal character weight [none] smoothing 0.1
+output 2 AnkleTarget rigBinding source [slot 0] input 2:float moverInput character weight [none] smoothing 0
+safety 0 Safety guards [0 1 2] maxVelocity 1.2 maxTorque 0 watchdog 0.05 damp lower [-2.530727415391778 -0.08726646259971647 -0.8726646259971648] upper [2.8623399732707004 2.8797932657906435 0.5235987755982988]
+bridge 0 Ros2 ros2_control safety 0 rate 1000
+  joint 0 poseMatrix 1 parent 0 axis (0, 1, 0) '/G1/Rig/Pelvis_jnt/LHip_jnt' -> 'left_hip_pitch_joint'
+  joint 1 poseMatrix 2 parent 1 axis (0, 1, 0) '/G1/Rig/Pelvis_jnt/LHip_jnt/LKnee_jnt' -> 'left_knee_joint'
+  joint 2 rigInput 2 '/G1/Rig/Movers/AnklePitch.inputs:value' -> 'left_ankle_pitch_joint'
+program formatVersion 2 tickRate 50 seed 0 entry -
+  rig rigexecFormat 77 registryAbi 16 tableHash 0x3f471fb481a7e48e
+  manip releaseBlendTicks 10 heldSlot - commit none layerInput - opStateWords 0
+  innerRate 1000 upAxis Z metersPerUnit 1
+slot 0 Memory.slot:anklePitch float initial float(0) merge none
+slot 1 Memory.slot:armGoal float3 initial float3(0, 0, 0) merge none
+slot 2 Memory.slot:legGoal float3 initial float3(0, 0, 0) merge none
+source 0 Planner script priority 0 override enabled
+channel 0 ArmGoal float3 in custom slot 1 default float3(0, 0, 0)
+channel 1 LegGoal float3 in custom slot 2 default float3(0, 0, 0)
+channel 2 AnklePitch float in custom slot 0 default float(0)
+wires
+output 0 ArmTargets rigBinding always source [slot 1] input 0:matrix4d ikGoal character weight [none] smoothing 0.1
+output 1 LegTargets rigBinding always source [slot 2] input 1:matrix4d ikGoal character weight [none] smoothing 0.1
+output 2 AnkleTarget rigBinding always source [slot 0] input 2:float moverInput character weight [none] smoothing 0
+safety 0 Safety guards [0 1 2] maxVelocity 1.2 maxTorque 0 watchdog 0.05 damp lower [-2.530727415391778 -0.08726646259971647 -0.8726646259971648] upper [2.8623399732707004 2.8797932657906435 0.5235987755982988]
+bridge 0 Ros2 ros2_control safety 0 rate 1000
+  joint 0 poseMatrix 1 parent 0 axis (0, 1, 0) '/G1/Rig/Pelvis_jnt/LHip_jnt' -> 'left_hip_pitch_joint'
+  joint 1 poseMatrix 2 parent 1 axis (0, 1, 0) '/G1/Rig/Pelvis_jnt/LHip_jnt/LKnee_jnt' -> 'left_knee_joint'
+  joint 2 rigInput 2 '/G1/Rig/Movers/AnklePitch.inputs:value' -> 'left_ankle_pitch_joint'

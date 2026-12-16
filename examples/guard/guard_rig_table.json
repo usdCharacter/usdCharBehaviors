@@ -1,13 +1,13 @@
 {
   "rigTable": 1,
-  "comment": "A stand-in for the tables of the guard rig (the hero rig referenced at /Guard, plus Head_jnt)'s .rigexec: /Guard/Rig in guard.usda is typeless prims, not a rig that can be baked. Host inputs are named as a bake names them: an attribute by its path, a transform by its prim path.",
+  "comment": "A stand-in for the tables of the guard rig (the hero rig referenced at /Guard, plus Head_jnt)'s .rigexec: /Guard/Rig in guard.usda is typeless prims, not a rig that can be baked. Host inputs are named as a usdRig bake names them: an attribute by its path; a control's or joint's single transform input <prim>.posed:space (matrix4d, its posed transform in asset space).",
   "rigexecFormatVersion": 77,
   "registryAbiVersion": 16,
   "inputs": [
     { "name": "/Guard/Rig/Layers/Crouch.rigExec:influence", "kind": "float" },
-    { "name": "/Guard/Rig/Legs/FootIkL_ctrl", "kind": "matrix4d" },
-    { "name": "/Guard/Rig/Root_ctrl", "kind": "matrix4d" },
-    { "name": "/Guard/Rig/Head_jnt", "kind": "matrix4d" }
+    { "name": "/Guard/Rig/Legs/FootIkL_ctrl.posed:space", "kind": "matrix4d" },
+    { "name": "/Guard/Rig/Root_ctrl.posed:space", "kind": "matrix4d" },
+    { "name": "/Guard/Rig/Head_jnt.posed:space", "kind": "matrix4d" }
   ],
   "opOutputs": [
     { "name": "/Guard/Rig/Legs/ContactL.outputs:contact", "types": ["bool"] },

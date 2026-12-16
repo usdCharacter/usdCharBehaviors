@@ -94,7 +94,14 @@ main(int argc, char **argv)
     size_t tx = 0, ty = 0;
     CHECK(reader.FindHostInput("/BallAsset/Rig/Controls/Move.avars:tx", &tx));
     CHECK(reader.FindHostInput("/BallAsset/Rig/Controls/Move.avars:ty", &ty));
-    CHECK_EQ(desc.outputs.size(), 3u);
+    size_t tz = 0;
+    CHECK(reader.FindHostInput("/BallAsset/Rig/Controls/Move.avars:tz", &tz));
+    CHECK_EQ(desc.outputs.size(), 4u);
+    // The third avar of the translate, from the Lift channel: a float3
+    // position bound through three per-avar RigBindings.
+    CHECK(desc.outputs[3].label == "MoveTz");
+    CHECK_EQ(desc.outputs[3].rigInput, uint32_t(tz));
+    CHECK(desc.outputs[3].source.kind == DescRef::Kind::Slot);
     CHECK(desc.outputs[0].label == "MoveTx");
     CHECK_EQ(desc.outputs[0].rigInput, uint32_t(tx));
     CHECK_EQ(desc.outputs[0].hostKind, kHostKindDouble);
@@ -190,8 +197,11 @@ main(int argc, char **argv)
 
     // Push the intent: the bindings write tx and ty, the rig follows, and
     // the machine goes Rolling.
+    const uint32_t chLift = 1;
+    CHECK(shipped->channels[chLift].label == "Lift");
     for (int i = 0; i < 4; ++i) {
         CHECK(brain->PushInput(chMove, player, Value::Float2(2.0f, 0.75f)));
+        CHECK(brain->PushInput(chLift, player, Value::Float(0.5f)));
         brain->Tick();
         CHECK(rig->Execute(&error));
     }
@@ -202,6 +212,8 @@ main(int argc, char **argv)
     CHECK(written.f[0] == 2.0f);
     CHECK(brain->GetLastRigWrite(uint32_t(ty), &written));
     CHECK(written.f[0] == 0.75f);
+    CHECK(brain->GetLastRigWrite(uint32_t(tz), &written));
+    CHECK(written.f[0] == 0.5f);
     CHECK(RootTranslation(*rig, &x, &y));
     CHECK(std::fabs(x - 2.0) < 1e-5);
     CHECK(std::fabs(y - 0.75) < 1e-5);

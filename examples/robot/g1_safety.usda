@@ -3,11 +3,23 @@
     """
     A robot: every hardware write passes Safety.
 
-    A planner writes two IK goals as intents; two RigBindings turn them into
-    rig targets; Safety sits behind both bindings; the HardwareBridge names
-    that Safety (a bridge without one does not compile) and lists the rig
-    joints in hardware order. The brain ticks at 50 Hz and the joint loop
-    runs at 1 kHz inside the bridge.
+    A planner writes two IK goals and an ankle pitch as intents; three
+    RigBindings turn them into rig targets; Safety sits behind all three; the
+    HardwareBridge names that Safety (a bridge without one does not compile)
+    and lists its joints in hardware order. The brain ticks at 50 Hz and the
+    joint loop runs at 1 kHz inside the bridge.
+
+    The hip and the knee are rig joints, read after each rig evaluation from
+    the joint pose matrices as hinges about the brain:hardwareAxes entries
+    (the joint hierarchy is namespace nesting, as RigExecJoint defines it).
+    The ankle is a host input the brain writes in radians (a mover input),
+    read back as the brain's own write. The Safety's brain:limits names the
+    rig: each joint prim (the mover prim for the ankle) carries its limits as
+    physics:lowerLimit / physics:upperLimit in degrees, the
+    UsdPhysicsRevoluteJoint names and units, since RigExecJoint has none.
+
+    Compiled end to end with
+        brainc examples/robot/g1_safety.usda --rig-table examples/robot/g1_rig_table.json
 
     /G1/Rig is a stand-in for a real usdRig rig, as in hero_brain.usda.
     """
@@ -20,12 +32,29 @@ def Xform "G1"
 {
     def RigExecRoot "Rig"
     {
-        def "LHip_jnt"
+        def "Pelvis_jnt"
         {
+            def "LHip_jnt"
+            {
+                custom float physics:lowerLimit = -145
+                custom float physics:upperLimit = 164
+
+                def "LKnee_jnt"
+                {
+                    custom float physics:lowerLimit = -5
+                    custom float physics:upperLimit = 165
+                }
+            }
         }
 
-        def "LKnee_jnt"
+        def "Movers"
         {
+            def "AnklePitch"
+            {
+                custom float inputs:value = 0
+                custom float physics:lowerLimit = -50
+                custom float physics:upperLimit = 30
+            }
         }
 
         def "LArmIk_ctrl"
@@ -64,11 +93,19 @@ def Xform "G1"
             rel brain:slot = </G1/Brain/Memory.slot:legGoal>
         }
 
+        def BrainIntentChannel "AnklePitch"
+        {
+            uniform string brain:id = "g1.channel.anklePitch"
+            uniform token brain:valueType = "float"
+            rel brain:slot = </G1/Brain/Memory.slot:anklePitch>
+        }
+
         def BrainBlackboard "Memory"
         {
             uniform string brain:id = "g1.memory"
             float3 slot:armGoal = (0, 0, 0)
             float3 slot:legGoal = (0, 0, 0)
+            float slot:anklePitch = 0
         }
 
         def BrainRigBinding "ArmTargets"
@@ -89,6 +126,14 @@ def Xform "G1"
             uniform double brain:smoothing = 0.1
         }
 
+        def BrainRigBinding "AnkleTarget"
+        {
+            uniform string brain:id = "g1.out.ankleTarget"
+            rel brain:source = </G1/Brain/Memory.slot:anklePitch>
+            rel brain:target = </G1/Rig/Movers/AnklePitch.inputs:value>
+            uniform token brain:targetKind = "moverInput"
+        }
+
         # Robot: every hardware write passes Safety.
         def BrainSafety "Safety"
         {
@@ -96,6 +141,7 @@ def Xform "G1"
             rel brain:guards = [
                 </G1/Brain/ArmTargets>,
                 </G1/Brain/LegTargets>,
+                </G1/Brain/AnkleTarget>,
             ]
             uniform double brain:maxVelocity = 1.2
             rel brain:limits = </G1/Rig>
@@ -110,10 +156,12 @@ def Xform "G1"
             uniform token brain:bridgeKind = "ros2_control"
             rel brain:safety = </G1/Brain/Safety>
             rel brain:joints = [
-                </G1/Rig/LHip_jnt>,
-                </G1/Rig/LKnee_jnt>,
+                </G1/Rig/Pelvis_jnt/LHip_jnt>,
+                </G1/Rig/Pelvis_jnt/LHip_jnt/LKnee_jnt>,
+                </G1/Rig/Movers/AnklePitch.inputs:value>,
             ]
-            uniform token[] brain:hardwareJoints = ["left_hip_pitch_joint", "left_knee_joint"]
+            uniform token[] brain:hardwareJoints = ["left_hip_pitch_joint", "left_knee_joint", "left_ankle_pitch_joint"]
+            uniform float3[] brain:hardwareAxes = [(0, 1, 0), (0, 1, 0), (0, 1, 0)]
             uniform double brain:rate = 1000
         }
     }

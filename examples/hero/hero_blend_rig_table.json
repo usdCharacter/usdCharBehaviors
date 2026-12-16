@@ -1,0 +1,27 @@
+{
+  "rigTable": 1,
+  "comment": "A stand-in for the tables of the blended hero rig's .rigexec (hero_blend.usda over hero_brain.usda): the hero's host inputs, then the three new layers' influences and the driven inputs of the proposed blend ops (a blend space, a clip player, an inertializer), named as a bake would name them: an attribute by its path.",
+  "rigexecFormatVersion": 77,
+  "registryAbiVersion": 16,
+  "inputs": [
+    { "name": "/Hero/Rig/Layers/Crouch.rigExec:influence", "kind": "float" },
+    { "name": "/Hero/Rig/Legs/FootIkL_ctrl.posed:space", "kind": "matrix4d" },
+    { "name": "/Hero/Rig/Root_ctrl.posed:space", "kind": "matrix4d" },
+    { "name": "/Hero/Rig/Layers/Locomotion.rigExec:influence", "kind": "float" },
+    { "name": "/Hero/Rig/Layers/Lean.rigExec:influence", "kind": "float" },
+    { "name": "/Hero/Rig/Layers/Pose.rigExec:influence", "kind": "float" },
+    { "name": "/Hero/Rig/Clips/WalkRun.inputs:time", "kind": "double" },
+    { "name": "/Hero/Rig/Clips/WalkRun.inputs:weight", "kind": "double" },
+    { "name": "/Hero/Rig/Clips/WalkRun.inputs:paramX", "kind": "double" },
+    { "name": "/Hero/Rig/Clips/ArmSwing.inputs:time", "kind": "double" },
+    { "name": "/Hero/Rig/Clips/ArmSwing.inputs:weight", "kind": "double" },
+    { "name": "/Hero/Rig/Inertialize/Body.inputs:trigger", "kind": "int" },
+    { "name": "/Hero/Rig/Inertialize/Body.inputs:duration", "kind": "double" }
+  ],
+  "opOutputs": [
+    { "name": "/Hero/Rig/Legs/ContactL.outputs:contact", "types": ["bool"] },
+    { "name": "/Hero/Rig/Legs/ContactR.outputs:contact", "types": ["bool"] },
+    { "name": "/Hero/Rig/Legs/ContactL.outputs:position", "types": ["float3"] },
+    { "name": "/Hero/Rig/RootMotion.outputs:verticalSpeed", "types": ["float"] }
+  ]
+}

@@ -151,8 +151,12 @@ if (USDBRAIN_BUILD_TESTS AND _usdBrain_have_pxr)
             --strict
             "${_usdBrain_examples}/hero/hero_brain.usda"
             "${_usdBrain_examples}/hero/hero_dcc.usda"
+            "${_usdBrain_examples}/hero/hero_blend.usda"
             "${_usdBrain_examples}/guard/guard.usda"
-            "${_usdBrain_examples}/robot/g1_safety.usda")
+            "${_usdBrain_examples}/robot/g1_safety.usda"
+            "${_usdBrain_examples}/ball/ball_brain.usda"
+            "${_usdBrain_examples}/ik/ik_brain.usda"
+            "${_usdBrain_examples}/layers/layers_brain.usda")
     set_tests_properties(usdBrainSchemaValidateCli PROPERTIES
         ENVIRONMENT "${_usdBrain_test_env}" LABELS "usdBrainSchema")
     add_test(NAME usdBrainSchemaValidateCliProfile

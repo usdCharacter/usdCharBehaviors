@@ -1,0 +1,177 @@
+#usda 1.0
+(
+    """
+    A brain against a REAL baked rig: usdRig's two-bone IK arm
+    (docs/examples/two_bone_ik.usda) with two of its op outputs published,
+    baked to examples/ik/two_bone_ik_taps.rigexec.
+
+        brainc examples/ik/ik_brain.usda --rigexec examples/ik/two_bone_ik_taps.rigexec
+
+    A Reach float3 channel is the hand's goal. The HandGoal RigBinding
+    targets the effector control prim HandIK: a control prim resolves to
+    its single transform host input, HandIK.posed:space (matrix4d, the
+    control's posed transform in asset space). A float3 source writes a
+    translation-only matrix, so the binding sets the hand's position and
+    resets its rotation to identity; to move the position and keep the
+    rotation, bind HandIK.avars:tx, ty and tz one by one instead.
+
+    The HandFrame TapBinding reads the solver's published output
+    ArmIK.out (three frames: root, mid, end; reduced to the latest, the
+    end) into slot:hand; the bake publishes it as "<prim>.<port>", which
+    the resolver matches to the stage property ArmIK.outputs:out. When the
+    hand comes within 5 units of the shoulder, the machine goes from Idle
+    to Reaching, one tick after the rig evaluated.
+
+    /IkAsset/Rig is a typeless stand-in for the rig's source stage, at the
+    paths the bake gives its host inputs and op outputs, as in
+    examples/ball. The fixture's stage is in centimetres (metersPerUnit
+    0.01), and so is this one.
+    """
+    defaultPrim = "IkAsset"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "IkAsset"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Controls"
+        {
+            def "HandIK"
+            {
+            }
+        }
+
+        def "Solvers"
+        {
+            def "ArmIK"
+            {
+                # Stand-in for the solver's rig:PointFrameArray output.
+                custom float3 outputs:out
+            }
+        }
+
+        def "Movers"
+        {
+            def "Signals"
+            {
+                def "HandReach"
+                {
+                    # Stand-in for the mover's std:Float output.
+                    custom float outputs:out
+                }
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "ik.brain"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </IkAsset/Rig>
+        rel brain:entry = </IkAsset/Brain/Main>
+
+        def BrainIntentSource "Planner"
+        {
+            uniform string brain:id = "ik.source.planner"
+            uniform token brain:sourceKind = "script"
+        }
+
+        def BrainIntentChannel "Reach"
+        {
+            uniform string brain:id = "ik.channel.reach"
+            uniform token brain:valueType = "float3"
+            uniform float3 brain:default = (5.6089, 0, 0)
+            rel brain:slot = </IkAsset/Brain/Memory.slot:goal>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "ik.memory"
+            float3 slot:goal = (5.6089, 0, 0)
+            float3 slot:hand = (5.6089, 0, 0)
+            float slot:reach = 0
+        }
+
+        def BrainTapBinding "HandFrame"
+        {
+            uniform string brain:id = "ik.tap.handFrame"
+            rel brain:tap = </IkAsset/Rig/Solvers/ArmIK.outputs:out>
+            rel brain:slot = </IkAsset/Brain/Memory.slot:hand>
+            uniform token brain:reduce = "latest"
+        }
+
+        def BrainTapBinding "HandReach"
+        {
+            uniform string brain:id = "ik.tap.handReach"
+            rel brain:tap = </IkAsset/Rig/Movers/Signals/HandReach.outputs:out>
+            rel brain:slot = </IkAsset/Brain/Memory.slot:reach>
+        }
+
+        def BrainLogicNode "Distance"
+        {
+            uniform string brain:id = "ik.node.distance"
+            uniform token brain:op = "vec.length3"
+            float3 inputs:a.connect = </IkAsset/Brain/Memory.slot:hand>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Near"
+        {
+            uniform string brain:id = "ik.node.near"
+            uniform token brain:op = "compare.less"
+            float inputs:a.connect = </IkAsset/Brain/Distance.outputs:result>
+            float inputs:b = 5
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Far"
+        {
+            uniform string brain:id = "ik.node.far"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </IkAsset/Brain/Near.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "ik.main"
+            rel brain:initial = </IkAsset/Brain/Main/Idle>
+
+            def BrainState "Idle"
+            {
+                uniform string brain:id = "ik.main.idle"
+
+                def BrainTransition "Reach"
+                {
+                    uniform string brain:id = "ik.main.idle.reach"
+                    rel brain:to = </IkAsset/Brain/Main/Reaching>
+                    rel brain:guard = </IkAsset/Brain/Near.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "Reaching"
+            {
+                uniform string brain:id = "ik.main.reaching"
+
+                def BrainTransition "Release"
+                {
+                    uniform string brain:id = "ik.main.reaching.release"
+                    rel brain:to = </IkAsset/Brain/Main/Idle>
+                    rel brain:guard = </IkAsset/Brain/Far.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+        }
+
+        def BrainRigBinding "HandGoal"
+        {
+            uniform string brain:id = "ik.out.handGoal"
+            rel brain:source = </IkAsset/Brain/Memory.slot:goal>
+            rel brain:target = </IkAsset/Rig/Controls/HandIK>
+            uniform token brain:targetKind = "ikGoal"
+        }
+    }
+}

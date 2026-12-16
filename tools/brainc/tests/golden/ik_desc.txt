@@ -1,0 +1,21 @@
+brain /IkAsset/Brain
+  tickRate 60 seed 0 entry 0
+  rig rigexecFormat 77 registryAbi 16 tableHash 0x71524f2ad258cf02 inputs 223 opOutputs 2
+  manip releaseBlend 0.2 heldSlot - commit none layerInput -
+  innerRate 0 rigJoints 3 upAxis Y metersPerUnit 0.01
+slot 0 Memory.slot:goal float3 initial float3(5.6089, 0, 0) merge none
+slot 1 Memory.slot:hand float3 initial float3(5.6089, 0, 0) merge none
+slot 2 Memory.slot:reach float initial float(0) merge none
+source 0 Planner script priority 0 override enabled
+channel 0 Reach float3 in custom slot 0 default float3(5.6089, 0, 0)
+node 0 Distance vec.length3 v1 [slot 1]
+node 1 Near compare.less v1 [node 0.0] [const float(5)]
+node 2 Far bool.not v1 [node 1.0]
+machine 0 Main initial 0 parentState - maxTransitionsPerTick 1
+state 0 Main/Idle machine 0 minDuration 0 resetOnEnter onEnter [] onUpdate [] onExit []
+state 1 Main/Reaching machine 0 minDuration 0 resetOnEnter onEnter [] onUpdate [] onExit []
+transition 0 Main/Idle/Reach from 0 to 1 guard [node 1.0] priority 0 blend 0 smoothstep crossfade interruptible
+transition 1 Main/Reaching/Release from 1 to 0 guard [node 2.0] priority 0 blend 0 smoothstep crossfade interruptible
+output 0 HandGoal rigBinding source [slot 0] input 62:matrix4d ikGoal character weight [none] smoothing 0
+tap 0 HandFrame opOutput 0 float3 slot 1 latest confidence 1
+tap 1 HandReach opOutput 1 float slot 2 latest confidence 1

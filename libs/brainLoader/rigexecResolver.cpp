@@ -14,6 +14,14 @@ RigexecResolver::RigexecResolver(const rigExec::RigExecRuntimeReader *reader)
     : _reader(reader)
 {
     _SetTable(brain::MakeRigTable(*reader));
+    // The joints in the order of the reader's joint pose matrices, which
+    // is what a PoseMatrix bridge joint indexes (brainRig's
+    // JointAngleReader).
+    std::vector<std::string> joints;
+    for (const rigExec::RigExecRuntimeJointMatrix &joint :
+         reader->GetJointRestMatrices())
+        joints.push_back(joint.path);
+    _SetJoints(joints);
 }
 
 RigexecResolver::~RigexecResolver() = default;
@@ -80,10 +88,13 @@ std::string
 RigexecResolver::_MissingOpOutputAdvice() const
 {
     return ". A .rigexec publishes only the op outputs its bake was told to "
-           "publish, and no usdRig bake publishes a brain's taps yet (the "
-           "design spec's open item \"Taps in the bake\"): the bake must "
-           "publish this output under the tapped property's path before a "
-           "TapBinding can compile against the file";
+           "publish, and upstream usdRig publishes none of a brain's taps "
+           "yet (the design spec's open item \"Taps in the bake\"): the "
+           "bake must publish this output before a TapBinding can compile "
+           "against the file, under the tapped property's path or as "
+           "\"<prim>.<port>\" for a stage property outputs:<port> (what a "
+           "RigExecRoot's rigExec:bake:opOutputs asks of a bake with the "
+           "proposed usdRig patch)";
 }
 
 RigTableFile
@@ -101,6 +112,8 @@ RigexecResolver::MakeRigTableFile() const
                 types.push_back(brain::ValueType(t));
         file.opOutputTypes.push_back(std::move(types));
     }
+    for (const RigJointInfo &joint : GetJoints())
+        file.joints.push_back(joint.name);
     return file;
 }
 

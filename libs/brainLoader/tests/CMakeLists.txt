@@ -32,7 +32,8 @@ brain_loader_add_test(brainLoaderSchemaTokens
 
 brain_loader_test(brainLoaderResolver testResolver.cpp)
 brain_loader_add_test(brainLoaderResolver
-    "${_brainLoader_fixtures}/tutorial_rolling_ball.rigexec")
+    "${_brainLoader_fixtures}/tutorial_rolling_ball.rigexec"
+    "${_brainLoader_examples}/ik/two_bone_ik_taps.rigexec")
 
 brain_loader_test(brainLoaderDiagnostics testDiagnostics.cpp)
 brain_loader_add_test(brainLoaderDiagnostics)
@@ -42,7 +43,11 @@ brain_loader_add_test(brainLoaderDeterminism
     "${_brainLoader_examples}/hero/hero_brain.usda"
     "${_brainLoader_examples}/hero/hero_rig_table.json"
     "${_brainLoader_examples}/guard/guard.usda"
-    "${_brainLoader_examples}/guard/guard_rig_table.json")
+    "${_brainLoader_examples}/guard/guard_rig_table.json"
+    "${_brainLoader_examples}/hero/hero_blend.usda"
+    "${_brainLoader_examples}/hero/hero_blend_rig_table.json"
+    "${_brainLoader_examples}/robot/g1_safety.usda"
+    "${_brainLoader_examples}/robot/g1_rig_table.json")
 
 # The tests below run the compiled programs, so they need brainRuntime.
 if (TARGET brainRuntime)
@@ -52,6 +57,11 @@ if (TARGET brainRuntime)
         "${_brainLoader_examples}/hero/hero_rig_table.json"
         "${_brainLoader_examples}/hero/hero_dcc.usda")
 
+    brain_loader_test(brainLoaderBlend testBlend.cpp)
+    brain_loader_add_test(brainLoaderBlend
+        "${_brainLoader_examples}/hero/hero_blend.usda"
+        "${_brainLoader_examples}/hero/hero_blend_rig_table.json")
+
     brain_loader_test(brainLoaderGuard testGuard.cpp)
     brain_loader_add_test(brainLoaderGuard
         "${_brainLoader_examples}/guard/guard.usda"
@@ -59,7 +69,22 @@ if (TARGET brainRuntime)
         "${_brainLoader_examples}/robot/g1_safety.usda"
         "${_brainLoader_examples}/robot/g1_rig_table.json")
 
+    if (TARGET brainRobot)
+        brain_loader_test(brainLoaderRobot testRobot.cpp)
+        target_link_libraries(brainLoaderRobotTest PRIVATE brainRobot)
+        brain_loader_add_test(brainLoaderRobot
+            "${_brainLoader_examples}/robot/g1_safety.usda"
+            "${_brainLoader_examples}/robot/g1_rig_table.json")
+    endif()
+
     if (TARGET brainRig)
+        brain_loader_test(brainLoaderRealRigs testRealRigs.cpp)
+        brain_loader_add_test(brainLoaderRealRigs
+            "${_brainLoader_examples}/ik/ik_brain.usda"
+            "${_brainLoader_examples}/ik/two_bone_ik_taps.rigexec"
+            "${_brainLoader_examples}/layers/layers_brain.usda"
+            "${_brainLoader_examples}/layers/anim_layers.rigexec")
+
         brain_loader_test(brainLoaderBall testBall.cpp)
         brain_loader_add_test(brainLoaderBall
             "${_brainLoader_examples}/ball/ball_brain.usda"

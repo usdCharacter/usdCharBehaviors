@@ -103,6 +103,10 @@ set(HERO "${EXAMPLES}/hero/hero_brain.usda")
 set(HERO_TABLE "${EXAMPLES}/hero/hero_rig_table.json")
 set(GUARD "${EXAMPLES}/guard/guard.usda")
 set(GUARD_TABLE "${EXAMPLES}/guard/guard_rig_table.json")
+set(BLEND "${EXAMPLES}/hero/hero_blend.usda")
+set(BLEND_TABLE "${EXAMPLES}/hero/hero_blend_rig_table.json")
+set(ROBOT "${EXAMPLES}/robot/g1_safety.usda")
+set(ROBOT_TABLE "${EXAMPLES}/robot/g1_rig_table.json")
 
 if (CASE STREQUAL "usage")
     brainc()
@@ -188,6 +192,15 @@ elseif (CASE STREQUAL "printDesc")
            --brain /Guard/Mind)
     expect_status(0)
     expect_golden(guard_mind_desc.txt "${STDOUT}")
+    # The blend and robot fields: clips, sync groups, inertializers, the
+    # manip options, Safety limits and bridge joints.
+    brainc("${BLEND}" --rig-table "${BLEND_TABLE}" --check --print-desc)
+    expect_status(0)
+    expect_golden(hero_blend_desc.txt "${STDOUT}")
+    brainc("${ROBOT}" --rig-table "${ROBOT_TABLE}" --check --print-desc
+           --print-program)
+    expect_status(0)
+    expect_golden(robot_desc.txt "${STDOUT}")
     brainc("${HERO}" --rig-table "${HERO_TABLE}" --check --print-program)
     expect_status(0)
     string(FIND "${STDOUT}" "op 1 Landed bool.and v1" _at)
@@ -222,12 +235,23 @@ elseif (CASE STREQUAL "manifest")
     if (EXISTS "${OUT}/c/brains.json" OR EXISTS "${OUT}/c/Guard_Mind.brainexec")
         message(FATAL_ERROR "manifest: --brain wrote more than its brain")
     endif()
-    # The robot, with what is not compiled yet named.
-    brainc("${EXAMPLES}/robot/g1_safety.usda"
-           --rig-table "${EXAMPLES}/robot/g1_rig_table.json" --out-dir "${OUT}/r")
+    # The robot end to end: its Safety and bridge are in the program.
+    brainc("${ROBOT}" --rig-table "${ROBOT_TABLE}" --out-dir "${OUT}/r")
     expect_status(0)
-    expect_stderr("/G1/Brain/Ros2:-: warning [not-compiled]")
+    expect_no_stderr("[not-compiled]")
     expect_file("${OUT}/r/G1_Brain.brainexec")
+    brainc("${ROBOT}" --rig-table "${ROBOT_TABLE}" --out-dir "${OUT}/r2")
+    expect_status(0)
+    expect_same("${OUT}/r/G1_Brain.brainexec" "${OUT}/r2/G1_Brain.brainexec")
+    # The blended hero: the same bytes twice, and nothing to warn about
+    # but brain:id (ToJump has its inertializer).
+    brainc("${BLEND}" --rig-table "${BLEND_TABLE}" --out-dir "${OUT}/h")
+    expect_status(0)
+    expect_no_stderr("no-inertializer")
+    brainc("${BLEND}" --rig-table "${BLEND_TABLE}" --out-dir "${OUT}/h2"
+           --strict --no-warn id-not-compiled)
+    expect_status(0)
+    expect_same("${OUT}/h/Hero_Brain.brainexec" "${OUT}/h2/Hero_Brain.brainexec")
 
 elseif (CASE STREQUAL "errors")
     # Diagnostics go to stderr as path:property: severity [code]: message,
@@ -316,6 +340,33 @@ elseif (CASE STREQUAL "rigexec")
     expect_stderr("the bake must publish this output")
     brainc("${BALL}" --rigexec "${HERO_TABLE}")
     expect_status(1)
+    # A control prim is its posed:space transform; the Controls scope's
+    # prim-path transform input is refused, saying why.
+    string(REPLACE "rel brain:target = </Shot/Rig/Controls/Move.avars:tx>"
+        "rel brain:target = </Shot/Rig/Controls>" _scope "${_text}")
+    file(WRITE "${OUT}/scope.usda" "${_scope}")
+    brainc("${OUT}/scope.usda" --rigexec "${BALL_RIGEXEC}" --check
+           --rig-prefix /Shot=/BallAsset)
+    expect_status(1)
+    expect_stderr("/Shot/Brain/MoveTx:brain:target: error [rig-target]")
+    expect_stderr("anchored to the asset root")
+    # The two-bone IK rig, with published op outputs, and the anim layers
+    # rig: real bakes, byte-identical rebuilds, and the description.
+    set(IK "${EXAMPLES}/ik/ik_brain.usda")
+    set(IK_RIGEXEC "${EXAMPLES}/ik/two_bone_ik_taps.rigexec")
+    brainc("${IK}" --rigexec "${IK_RIGEXEC}" -o "${OUT}/ik.brainexec")
+    expect_status(0)
+    brainc("${IK}" --rigexec "${IK_RIGEXEC}" -o "${OUT}/ik2.brainexec")
+    expect_status(0)
+    expect_same("${OUT}/ik.brainexec" "${OUT}/ik2.brainexec")
+    brainc("${IK}" --rigexec "${IK_RIGEXEC}" --check --print-desc)
+    expect_status(0)
+    expect_golden(ik_desc.txt "${STDOUT}")
+    brainc("${EXAMPLES}/layers/layers_brain.usda"
+           --rigexec "${EXAMPLES}/layers/anim_layers.rigexec"
+           -o "${OUT}/layers.brainexec")
+    expect_status(0)
+    expect_file("${OUT}/layers.brainexec")
 
 else()
     message(FATAL_ERROR "braincTest.cmake: unknown case ${CASE}")
