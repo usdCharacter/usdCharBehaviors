@@ -1,0 +1,14 @@
+{
+  "brains": [
+    {
+      "file": "Hero_Brain.brainexec",
+      "prim": "/Hero/Brain",
+      "tickRate": 60,
+      "formatVersion": N,
+      "rigTableHash": "0xf97779cbad16c81b",
+      "rigexecFormatVersion": 77,
+      "registryAbiVersion": 16,
+      "upstream": []
+    }
+  ]
+}

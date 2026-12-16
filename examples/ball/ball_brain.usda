@@ -1,0 +1,165 @@
+#usda 1.0
+(
+    """
+    A brain for usdRig's tutorial rolling ball, compiled against the real
+    baked rig: libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec.
+
+        brainc examples/ball/ball_brain.usda \
+            --rigexec libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec
+
+    A Move float2 channel drives the ball's Move control: Split breaks the
+    intent into x and y, and two RigBindings write them to the control's
+    avars:tx and avars:ty host inputs. An Idle <-> Rolling machine follows
+    the size of the intent, and StartedRolling fires when the ball sets off.
+
+    /BallAsset/Rig is a stand-in for the rig's source stage (usdRig's
+    docs/examples/tutorial_rolling_ball.usda): typeless prims at the prim
+    paths and with the property names the baked program gives its host
+    inputs, so that the relationships resolve on this stage and brainc
+    resolves them against the .rigexec. A production layer references the
+    rig asset instead.
+
+    That .rigexec publishes no op outputs (no usdRig bake publishes a
+    brain's taps yet), so this brain has no TapBinding.
+    """
+    defaultPrim = "BallAsset"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "BallAsset"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Controls"
+        {
+            def "Move"
+            {
+                custom double avars:tx = 0
+                custom double avars:ty = 0
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "ball.brain"
+        uniform double brain:tickRate = 60
+        uniform int brain:seed = 1
+        rel brain:rig = </BallAsset/Rig>
+        rel brain:entry = </BallAsset/Brain/Main>
+        uniform double brain:manip:releaseBlend = 0.1
+        rel brain:manip:heldSlot = </BallAsset/Brain/Memory.slot:held>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "ball.source.player"
+            uniform token brain:sourceKind = "player"
+        }
+
+        def BrainIntentChannel "Move"
+        {
+            uniform string brain:id = "ball.channel.move"
+            uniform token brain:semantic = "move"
+            uniform token brain:valueType = "float2"
+            rel brain:slot = </BallAsset/Brain/Memory.slot:move>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "ball.memory"
+            float2 slot:move = (0, 0)
+            bool slot:held = false
+        }
+
+        def BrainLogicNode "Split"
+        {
+            uniform string brain:id = "ball.node.split"
+            uniform token brain:op = "vec.break2"
+            float2 inputs:a.connect = </BallAsset/Brain/Memory.slot:move>
+            float outputs:x
+            float outputs:y
+        }
+
+        def BrainLogicNode "Speed"
+        {
+            uniform string brain:id = "ball.node.speed"
+            uniform token brain:op = "vec.length2"
+            float2 inputs:a.connect = </BallAsset/Brain/Memory.slot:move>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Moving"
+        {
+            uniform string brain:id = "ball.node.moving"
+            uniform token brain:op = "compare.greater"
+            float inputs:a.connect = </BallAsset/Brain/Speed.outputs:result>
+            float inputs:b = 0.5
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Still"
+        {
+            uniform string brain:id = "ball.node.still"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </BallAsset/Brain/Moving.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "ball.main"
+            rel brain:initial = </BallAsset/Brain/Main/Idle>
+
+            def BrainState "Idle"
+            {
+                uniform string brain:id = "ball.main.idle"
+
+                def BrainTransition "Start"
+                {
+                    uniform string brain:id = "ball.main.idle.start"
+                    rel brain:to = </BallAsset/Brain/Main/Rolling>
+                    rel brain:guard = </BallAsset/Brain/Moving.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "Rolling"
+            {
+                uniform string brain:id = "ball.main.rolling"
+
+                def BrainTransition "Stop"
+                {
+                    uniform string brain:id = "ball.main.rolling.stop"
+                    rel brain:to = </BallAsset/Brain/Main/Idle>
+                    rel brain:guard = </BallAsset/Brain/Still.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+        }
+
+        def BrainRigBinding "MoveTx"
+        {
+            uniform string brain:id = "ball.out.moveTx"
+            rel brain:source = </BallAsset/Brain/Split.outputs:x>
+            rel brain:target = </BallAsset/Rig/Controls/Move.avars:tx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "MoveTy"
+        {
+            uniform string brain:id = "ball.out.moveTy"
+            rel brain:source = </BallAsset/Brain/Split.outputs:y>
+            rel brain:target = </BallAsset/Rig/Controls/Move.avars:ty>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainEvent "StartedRolling"
+        {
+            uniform string brain:id = "ball.out.startedRolling"
+            rel brain:trigger = </BallAsset/Brain/Moving.outputs:result>
+            uniform token brain:edge = "rising"
+            rel brain:payload = </BallAsset/Brain/Memory.slot:move>
+        }
+    }
+}

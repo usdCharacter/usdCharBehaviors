@@ -1,0 +1,30 @@
+brain /Hero/Brain
+  tickRate 60 seed 0 entry 0
+  rig rigexecFormat 77 registryAbi 16 tableHash 0xf97779cbad16c81b inputs 3 opOutputs 4
+  manip releaseBlend 0.2 heldSlot -
+slot 0 Memory.slot:footL:contact bool initial bool(1) merge none
+slot 1 Memory.slot:footL:contactPos float3 initial float3(0, 0, 0) merge none
+slot 2 Memory.slot:footR:contact bool initial bool(1) merge none
+slot 3 Memory.slot:jump bool initial bool(0) merge none
+slot 4 Memory.slot:move float2 initial float2(0, 0) merge none
+slot 5 Memory.slot:verticalSpeed float initial float(0) merge none
+source 0 Player player priority 10 override enabled
+source 1 Ai ai priority 0 override enabled
+channel 0 Move float2 in move slot 4 default float2(0, 0) range -1 1
+channel 1 Jump event in action slot 3
+node 0 Falling compare.less v1 [slot 5] [const float(0)]
+node 1 Landed bool.and v1 [slot 0] [node 0.0]
+machine 0 Main initial 0 parentState - maxTransitionsPerTick 1
+state 0 Main/Ground machine 0 minDuration 0 resetOnEnter onEnter [] onUpdate [] onExit []
+state 1 Main/Jump machine 0 minDuration 0.15 resetOnEnter onEnter [] onUpdate [] onExit []
+state 2 Main/Land machine 0 minDuration 0 resetOnEnter onEnter [0 1] onUpdate [] onExit []
+transition 0 Main/Ground/ToJump from 0 to 1 guard [slot 3] priority 0 blend 0.1 smoothstep inertialize interruptible
+transition 1 Main/Jump/ToLand from 1 to 2 guard [node 1.0] priority 0 blend 0.2 smoothstep crossfade interruptible
+transition 2 Main/Land/ToGround from 2 to 0 guard [none] priority 0 blend 0.25 smoothstep crossfade interruptible
+output 0 CrouchLayer layerDrive source [none] input 0:float value 0.6 fadeTime 0.08 range 0 1
+output 1 PlantFootL rigBinding source [slot 1] input 1:matrix4d ikGoal world weight [none] smoothing 0
+output 2 Locomotion locomotion capsule move [slot 4] root 2:matrix4d maxSpeed 5 maxAccel 10 turnRate 540 deterministic
+tap 0 FootContactL opOutput 0 bool slot 0 latest confidence 1
+tap 1 FootContactR opOutput 1 bool slot 2 latest confidence 1
+tap 2 FootContactPosL opOutput 2 float3 slot 1 latest confidence 1
+tap 3 VerticalSpeed opOutput 3 float slot 5 latest confidence 1

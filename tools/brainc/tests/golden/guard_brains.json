@@ -1,0 +1,26 @@
+{
+  "brains": [
+    {
+      "file": "Guard_Mind.brainexec",
+      "prim": "/Guard/Mind",
+      "tickRate": 60,
+      "formatVersion": N,
+      "rigTableHash": "0x07cd179d71bee3ce",
+      "rigexecFormatVersion": 77,
+      "registryAbiVersion": 16,
+      "upstream": []
+    },
+    {
+      "file": "Guard_Brain.brainexec",
+      "prim": "/Guard/Brain",
+      "tickRate": 60,
+      "formatVersion": N,
+      "rigTableHash": "0x07cd179d71bee3ce",
+      "rigexecFormatVersion": 77,
+      "registryAbiVersion": 16,
+      "upstream": [
+        { "source": 1, "sourceLabel": "Ai", "brain": "Guard_Mind.brainexec", "prim": "/Guard/Mind", "channels": [{ "name": "Move", "from": 0, "to": 0 }] }
+      ]
+    }
+  ]
+}

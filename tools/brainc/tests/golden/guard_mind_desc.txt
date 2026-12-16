@@ -1,0 +1,22 @@
+brain /Guard/Mind
+  tickRate 60 seed 0 entry 0
+  rig rigexecFormat 77 registryAbi 16 tableHash 0x07cd179d71bee3ce inputs 4 opOutputs 4
+  manip releaseBlend 0.2 heldSlot -
+slot 0 Memory.slot:move float2 initial float2(0, 0) merge none
+slot 1 Memory.slot:patrolScore float initial float(0.5) merge none
+slot 2 Memory.slot:seat float3 initial float3(0, 0, 0) merge none
+slot 3 Memory.slot:target float3 initial float3(0, 0, 0) merge none
+channel 0 Move float2 out move slot 0
+node 0 Awake timer.elapsed v1 [const bool(1)]
+node 1 Tired math.mul v1 [node 0.0] [const float(0.01)]
+node 2 RestScore math.clamp v1 [node 1.0] [const float(0)] [const float(1)]
+node 3 PatrolSpeed math.sub v1 [const float(1)] [node 2.0]
+node 4 Steer vec.make2 v1 [const float(0)] [node 3.0]
+slotWrite 0 slot 0 from node 4.0
+machine 0 Main initial 0 parentState - maxTransitionsPerTick 1
+state 0 Main/Patrol machine 0 minDuration 0 resetOnEnter onEnter [] onUpdate [] onExit []
+state 1 Main/GoSit machine 0 minDuration 0 resetOnEnter onEnter [] onUpdate [] onExit []
+sensor 0 Eyes sight range 20 fov 120 rate 10 origin 3 resultSlot 3 tags [player]
+sensor 1 SeatFinder proximity range 10 fov 110 rate 10 origin 2 resultSlot 2 tags [seat]
+goal 0 Patrol score [slot 1] weight 1 commitTime 1 enter 0
+goal 1 Rest score [node 2.0] weight 1 commitTime 2 enter 1

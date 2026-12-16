@@ -1,0 +1,11 @@
+{
+  "rigTable": 1,
+  "comment": "A stand-in for the tables of the G1 rig's .rigexec: /G1/Rig in g1_safety.usda is typeless prims. The two IK effector controls are transform host inputs, named by prim path.",
+  "rigexecFormatVersion": 77,
+  "registryAbiVersion": 16,
+  "inputs": [
+    { "name": "/G1/Rig/LArmIk_ctrl", "kind": "matrix4d" },
+    { "name": "/G1/Rig/LLegIk_ctrl", "kind": "matrix4d" }
+  ],
+  "opOutputs": []
+}
