@@ -1,0 +1,411 @@
+#include "brainRuntime/impl.h"
+
+#include <algorithm>
+#include <cstring>
+
+/// Snapshot layout (all little-endian, written field by field):
+///   u32 magic, u32 layout version, u64 program shape hash,
+///   the fields of detail::State in declaration order,
+///   u64 FNV-1a of every byte before it.
+/// The shape hash covers the table sizes, opStateWords, the tick rate,
+/// the instance seed, slot types, output kinds and rig targets, so bytes
+/// from another program or seed are refused; the trailing hash refuses
+/// truncated or damaged bytes. The recording buffer, the recording flag
+/// and upstream links are not instance state and are not in a snapshot.
+
+namespace brain {
+
+using namespace detail;
+
+namespace {
+
+constexpr uint32_t kMagic = 0x4e535242u; // "BRSN"
+constexpr uint32_t kLayoutVersion = 1;
+constexpr uint64_t kFnvBasis = 0xcbf29ce484222325ull;
+constexpr uint64_t kFnvPrime = 0x100000001b3ull;
+
+uint32_t
+Bits(float v)
+{
+    uint32_t u;
+    std::memcpy(&u, &v, sizeof(u));
+    return u;
+}
+
+float
+FromBits(uint32_t u)
+{
+    float v;
+    std::memcpy(&v, &u, sizeof(v));
+    return v;
+}
+
+/// Counts always; stores only when it has a buffer.
+struct Writer {
+    uint8_t *out = nullptr;
+    size_t size = 0;
+    uint64_t hash = kFnvBasis;
+
+    void U8(uint8_t b)
+    {
+        if (out)
+            out[size] = b;
+        hash = (hash ^ b) * kFnvPrime;
+        ++size;
+    }
+    void U32(uint32_t v)
+    {
+        for (int k = 0; k < 4; ++k)
+            U8(uint8_t(v >> (8 * k)));
+    }
+    void U64(uint64_t v)
+    {
+        for (int k = 0; k < 8; ++k)
+            U8(uint8_t(v >> (8 * k)));
+    }
+    void F32(float v) { U32(Bits(v)); }
+    void Val(const Value &v)
+    {
+        U8(uint8_t(v.type));
+        U32(uint32_t(v.i));
+        for (int k = 0; k < 4; ++k)
+            F32(v.f[k]);
+    }
+};
+
+struct Reader {
+    const uint8_t *in = nullptr;
+    size_t size = 0;
+    size_t at = 0;
+    bool ok = true;
+
+    uint8_t U8()
+    {
+        if (at >= size) {
+            ok = false;
+            return 0;
+        }
+        return in[at++];
+    }
+    uint32_t U32()
+    {
+        uint32_t v = 0;
+        for (int k = 0; k < 4; ++k)
+            v |= uint32_t(U8()) << (8 * k);
+        return v;
+    }
+    uint64_t U64()
+    {
+        uint64_t v = 0;
+        for (int k = 0; k < 8; ++k)
+            v |= uint64_t(U8()) << (8 * k);
+        return v;
+    }
+    float F32() { return FromBits(U32()); }
+    bool Flag()
+    {
+        const uint8_t b = U8();
+        if (b > 1)
+            ok = false;
+        return b != 0;
+    }
+    Value Val()
+    {
+        Value v;
+        const uint8_t type = U8();
+        if (type >= kValueTypeCount)
+            ok = false;
+        else
+            v.type = ValueType(type);
+        v.i = int32_t(U32());
+        for (int k = 0; k < 4; ++k)
+            v.f[k] = F32();
+        return v;
+    }
+    /// A value that must be of \p type.
+    Value Val(ValueType type)
+    {
+        const Value v = Val();
+        if (v.type != type)
+            ok = false;
+        return v;
+    }
+};
+
+void
+WriteTarget(Writer &w, const TargetState &t)
+{
+    w.U32(t.rigInput);
+    w.U8(t.hostKind);
+    w.U8(t.hasLast);
+    w.Val(t.last);
+    w.U8(t.dragMode);
+    w.Val(t.dragValue);
+    w.U32(t.releaseK);
+    w.U8(t.pending);
+    w.U8(t.pendingHeld);
+    w.Val(t.pendingValue);
+}
+
+void
+ReadTarget(Reader &r, TargetState &t)
+{
+    t.rigInput = r.U32();
+    t.hostKind = r.U8();
+    t.hasLast = r.Flag();
+    t.last = r.Val();
+    t.dragMode = r.U8();
+    if (t.dragMode > kDragReleasing)
+        r.ok = false;
+    t.dragValue = r.Val();
+    t.releaseK = r.U32();
+    t.pending = r.Flag();
+    t.pendingHeld = r.Flag();
+    t.pendingValue = r.Val();
+}
+
+void
+WriteState(Writer &w, const State &st)
+{
+    w.U64(st.tick);
+    for (size_t s = 0; s < st.slots.size(); ++s) {
+        w.Val(st.slots[s]);
+        w.U64(st.meta[s].tick);
+        w.F32(st.meta[s].confidence);
+        w.U32(st.meta[s].source);
+    }
+    for (uint32_t word : st.opState)
+        w.U32(word);
+    w.U32(st.currentGoal);
+    w.U32(st.ticksSinceSwitch);
+    for (const MachineState &ms : st.machines) {
+        w.U32(ms.active);
+        w.U32(ms.last);
+        w.U32(ms.ticksInState);
+        w.U8(ms.blend.active);
+        w.U32(ms.blend.from);
+        w.U32(ms.blend.elapsed);
+        w.U32(ms.blend.ticks);
+        w.U8(ms.blend.curve);
+        w.U8(ms.blend.interruptible);
+    }
+    w.U32(uint32_t(st.fired.size()));
+    for (uint32_t t : st.fired)
+        w.U32(t);
+    for (const OutputState &os : st.outputs) {
+        w.U8(os.smoothOn);
+        for (int k = 0; k < 4; ++k)
+            w.F32(os.smoothValue[k]);
+        for (int k = 0; k < 4; ++k)
+            w.F32(os.smoothVel[k]);
+        w.U8(os.held);
+        w.U8(os.hasLast);
+        w.Val(os.lastValue);
+        w.F32(os.influence);
+        w.U8(os.writing);
+        for (int k = 0; k < 3; ++k)
+            w.F32(os.velocity[k]);
+        w.U8(os.prevTrigger);
+        w.U64(os.lastFire);
+    }
+    for (const TargetState &t : st.targets)
+        WriteTarget(w, t);
+    w.U32(uint32_t(st.extraTargets.size()));
+    for (const TargetState &t : st.extraTargets)
+        WriteTarget(w, t);
+    for (size_t k = 0; k < st.pushSet.size(); ++k) {
+        w.U8(st.pushSet[k]);
+        if (st.pushSet[k])
+            w.Val(st.pushValue[k]);
+    }
+    for (const TapState &ts : st.taps) {
+        w.U32(ts.fed);
+        w.Val(ts.acc);
+    }
+    for (const SensorState &ss : st.sensors) {
+        w.U8(ss.hasAnswer);
+        w.Val(ss.answer);
+        w.F32(ss.confidence);
+        w.U8(ss.hasInjected);
+        w.Val(ss.injected);
+        w.F32(ss.injectedConfidence);
+    }
+}
+
+} // namespace
+
+size_t
+Brain::Impl::Snapshot(uint8_t *out, size_t cap) const
+{
+    // Two passes: the size first, so nothing is written into a buffer
+    // that is too small.
+    for (int pass = 0; pass < 2; ++pass) {
+        Writer w;
+        w.out = pass ? out : nullptr;
+        w.U32(kMagic);
+        w.U32(kLayoutVersion);
+        w.U64(shapeHash);
+        WriteState(w, state);
+        w.U64(w.hash);
+        if (pass || !out || cap < w.size)
+            return w.size;
+    }
+    return 0;
+}
+
+bool
+Brain::Impl::Restore(const uint8_t *in, size_t size)
+{
+    const Program &p = *program;
+    if (!in || size < 24)
+        return false;
+    uint64_t hash = kFnvBasis;
+    for (size_t k = 0; k < size - 8; ++k)
+        hash = (hash ^ in[k]) * kFnvPrime;
+    Reader tail;
+    tail.in = in + size - 8;
+    tail.size = 8;
+    if (tail.U64() != hash)
+        return false;
+
+    Reader r;
+    r.in = in;
+    r.size = size - 8;
+    if (r.U32() != kMagic || r.U32() != kLayoutVersion || r.U64() != shapeHash)
+        return false;
+
+    // Decoded into a copy; the instance changes only if all of it holds.
+    State st;
+    st.tick = r.U64();
+    st.slots.resize(p.slots.size());
+    st.meta.resize(p.slots.size());
+    for (size_t s = 0; s < p.slots.size(); ++s) {
+        st.slots[s] = r.Val(p.slots[s].type);
+        st.meta[s].tick = r.U64();
+        st.meta[s].confidence = r.F32();
+        st.meta[s].source = r.U32();
+        if (st.meta[s].tick > st.tick)
+            r.ok = false;
+    }
+    st.opState.resize(p.opStateWords);
+    for (uint32_t &word : st.opState)
+        word = r.U32();
+    st.currentGoal = r.U32();
+    if (st.currentGoal != kNone && st.currentGoal >= p.goals.size())
+        r.ok = false;
+    st.ticksSinceSwitch = r.U32();
+    st.machines.resize(p.machines.size());
+    for (size_t m = 0; m < p.machines.size(); ++m) {
+        MachineState &ms = st.machines[m];
+        auto inMachine = [&](uint32_t s) {
+            return s < p.states.size() && p.states[s].machine == m;
+        };
+        ms.active = r.U32();
+        ms.last = r.U32();
+        ms.ticksInState = r.U32();
+        ms.blend.active = r.Flag();
+        ms.blend.from = r.U32();
+        ms.blend.elapsed = r.U32();
+        ms.blend.ticks = r.U32();
+        ms.blend.curve = r.U8();
+        ms.blend.interruptible = r.Flag();
+        if ((ms.active != kNone && !inMachine(ms.active)) ||
+            (ms.last != kNone && !inMachine(ms.last)) ||
+            (ms.active != kNone && ms.last != ms.active) ||
+            ms.blend.curve > uint8_t(BlendCurve::EaseOut))
+            r.ok = false;
+        if (ms.blend.active &&
+            (ms.active == kNone || !inMachine(ms.blend.from) ||
+             ms.blend.ticks == 0 || ms.blend.elapsed >= ms.blend.ticks))
+            r.ok = false;
+    }
+    const uint32_t firedCount = r.U32();
+    if (firedCount > r.size / 4)
+        r.ok = false;
+    if (!r.ok)
+        return false;
+    st.fired.reserve(std::max<size_t>(firedCount, state.fired.capacity()));
+    for (uint32_t k = 0; k < firedCount; ++k) {
+        const uint32_t t = r.U32();
+        if (t >= p.transitions.size())
+            r.ok = false;
+        st.fired.push_back(t);
+    }
+    st.outputs.resize(p.outputs.size());
+    for (OutputState &os : st.outputs) {
+        os.smoothOn = r.Flag();
+        for (int k = 0; k < 4; ++k)
+            os.smoothValue[k] = r.F32();
+        for (int k = 0; k < 4; ++k)
+            os.smoothVel[k] = r.F32();
+        os.held = r.Flag();
+        os.hasLast = r.Flag();
+        os.lastValue = r.Val();
+        os.influence = r.F32();
+        os.writing = r.Flag();
+        for (int k = 0; k < 3; ++k)
+            os.velocity[k] = r.F32();
+        os.prevTrigger = r.Flag();
+        os.lastFire = r.U64();
+    }
+    st.targets.resize(state.targets.size());
+    for (size_t t = 0; t < st.targets.size(); ++t) {
+        ReadTarget(r, st.targets[t]);
+        if (st.targets[t].rigInput != state.targets[t].rigInput ||
+            st.targets[t].hostKind != state.targets[t].hostKind)
+            r.ok = false;
+    }
+    const uint32_t extraCount = r.U32();
+    if (extraCount > r.size)
+        r.ok = false;
+    if (!r.ok)
+        return false;
+    st.extraTargets.resize(extraCount);
+    for (uint32_t t = 0; t < extraCount; ++t) {
+        TargetState &target = st.extraTargets[t];
+        ReadTarget(r, target);
+        // Sorted, unique, and not one of the program's own targets.
+        if (t > 0 && target.rigInput <= st.extraTargets[t - 1].rigInput)
+            r.ok = false;
+        for (const TargetState &own : st.targets)
+            if (own.rigInput == target.rigInput)
+                r.ok = false;
+        if (!r.ok)
+            return false;
+    }
+    const size_t sourceCount = p.sources.size();
+    st.pushSet.resize(p.channels.size() * sourceCount);
+    st.pushValue.resize(st.pushSet.size());
+    for (size_t k = 0; k < st.pushSet.size(); ++k) {
+        st.pushSet[k] = r.Flag();
+        if (st.pushSet[k])
+            st.pushValue[k] = r.Val(p.channels[k / sourceCount].type);
+    }
+    st.taps.resize(p.taps.size());
+    for (size_t t = 0; t < p.taps.size(); ++t) {
+        st.taps[t].fed = r.U32();
+        st.taps[t].acc = r.Val();
+        if (st.taps[t].fed && st.taps[t].acc.type != p.slots[p.taps[t].slot].type)
+            r.ok = false;
+    }
+    st.sensors.resize(p.sensors.size());
+    for (size_t s = 0; s < p.sensors.size(); ++s) {
+        SensorState &ss = st.sensors[s];
+        const ValueType type = p.slots[p.sensors[s].resultSlot].type;
+        ss.hasAnswer = r.Flag();
+        ss.answer = r.Val();
+        ss.confidence = r.F32();
+        ss.hasInjected = r.Flag();
+        ss.injected = r.Val();
+        ss.injectedConfidence = r.F32();
+        if ((ss.hasAnswer && ss.answer.type != type) ||
+            (ss.hasInjected && ss.injected.type != type))
+            r.ok = false;
+    }
+    if (!r.ok || r.at != r.size)
+        return false;
+    state = std::move(st);
+    return true;
+}
+
+} // namespace brain

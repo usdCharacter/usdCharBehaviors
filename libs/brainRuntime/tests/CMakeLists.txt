@@ -1,0 +1,16 @@
+function(brain_runtime_test name source)
+    add_executable(${name} ${source})
+    brain_apply_flags(${name})
+    target_link_libraries(${name} PRIVATE brainRuntime)
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+brain_runtime_test(brainRuntimeInputs test_inputs.cpp)
+brain_runtime_test(brainRuntimeOps test_ops.cpp)
+brain_runtime_test(brainRuntimeMachines test_machines.cpp)
+brain_runtime_test(brainRuntimeOutputs test_outputs.cpp)
+brain_runtime_test(brainRuntimeDeterminism test_determinism.cpp)
+# Replaces operator new, which the sanitizers do themselves.
+if (NOT USDBRAIN_SANITIZE AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    brain_runtime_test(brainRuntimeNoAlloc test_noalloc.cpp)
+endif()

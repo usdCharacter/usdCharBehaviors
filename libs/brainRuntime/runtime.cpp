@@ -1,0 +1,610 @@
+#include "brainRuntime/runtime.h"
+
+#include "brainBinary/binary.h"
+#include "brainRuntime/impl.h"
+
+#include <algorithm>
+
+namespace brain {
+
+using namespace detail;
+
+namespace {
+
+const Value kZeroValue;
+
+bool
+Fail(std::string *error, const std::string &what)
+{
+    if (error)
+        *error = what;
+    return false;
+}
+
+bool
+RefTypeOf(const Program &p, const Ref &r, ValueType *type)
+{
+    switch (r.kind) {
+    case RefKind::Const: *type = r.constant.type; return true;
+    case RefKind::Slot: *type = p.slots[r.index].type; return true;
+    case RefKind::Wire: *type = p.wires[r.index]; return true;
+    default: return false;
+    }
+}
+
+} // namespace
+
+Brain::Brain() = default;
+Brain::~Brain() = default;
+
+std::unique_ptr<Brain>
+Brain::Create(std::shared_ptr<const Program> program, Host *host,
+              std::string *error)
+{
+    const uint64_t seed = program ? program->seed : 0;
+    return Create(std::move(program), host, seed, error);
+}
+
+std::unique_ptr<Brain>
+Brain::Create(std::shared_ptr<const Program> program, Host *host,
+              uint64_t seed, std::string *error)
+{
+    if (!program) {
+        Fail(error, "no program");
+        return nullptr;
+    }
+    std::unique_ptr<Brain> brain(new Brain);
+    brain->_impl = std::make_unique<Impl>();
+    Impl &impl = *brain->_impl;
+    impl.program = std::move(program);
+    impl.host = host;
+    impl.seed = seed;
+    if (!impl.Build(error))
+        return nullptr;
+    return brain;
+}
+
+bool
+Brain::Impl::Build(std::string *error)
+{
+    const Program &p = *program;
+    if (!ValidateProgram(p, error))
+        return false;
+    dt = float(1.0 / p.tickRate);
+
+    // Ops: bind to the registry and check what ValidateProgram cannot see
+    // without it (arity, types, wire and state ranges, evaluation order).
+    opInfos.resize(p.ops.size());
+    std::vector<uint8_t> wireWritten(p.wires.size(), 0);
+    for (size_t i = 0; i < p.ops.size(); ++i) {
+        const OpDef &op = p.ops[i];
+        const std::string &name = p.opNames[op.opName];
+        const OpInfo *info = FindOp(name);
+        if (!info)
+            return Fail(error, "op '" + op.label + "' names '" + name +
+                                   "', which the registry lacks");
+        if (info->version != op.opVersion)
+            return Fail(error, "op '" + op.label + "' was compiled for '" +
+                                   name + "' version " +
+                                   std::to_string(op.opVersion) +
+                                   ", the registry has " +
+                                   std::to_string(info->version));
+        if (op.inputs.size() > info->inputCount)
+            return Fail(error, "op '" + op.label + "' has more inputs than '" +
+                                   name + "' takes");
+        for (size_t k = 0; k < op.inputs.size(); ++k) {
+            ValueType t;
+            if (RefTypeOf(p, op.inputs[k], &t) && t != info->inputTypes[k])
+                return Fail(error, "op '" + op.label + "' input " +
+                                       std::to_string(k) + " is " +
+                                       ValueTypeName(t) + ", '" + name +
+                                       "' takes " +
+                                       ValueTypeName(info->inputTypes[k]));
+        }
+        if (size_t(op.firstWire) + info->outputCount > p.wires.size())
+            return Fail(error, "op '" + op.label +
+                                   "' outputs are outside the wire table");
+        for (uint8_t k = 0; k < info->outputCount; ++k)
+            if (p.wires[op.firstWire + k] != info->outputTypes[k])
+                return Fail(error, "op '" + op.label + "' output " +
+                                       std::to_string(k) +
+                                       " wire is not of the op's output type");
+        if (size_t(op.firstState) + info->stateWords > p.opStateWords)
+            return Fail(error, "op '" + op.label +
+                                   "' state is outside the state words");
+        opInfos[i] = info;
+        if (info->breaksCycle) {
+            breakOps.push_back(uint32_t(i));
+            for (uint8_t k = 0; k < info->outputCount; ++k)
+                wireWritten[op.firstWire + k] = 1;
+        }
+    }
+    for (size_t i = 0; i < p.ops.size(); ++i) {
+        const OpDef &op = p.ops[i];
+        for (const Ref &r : op.inputs)
+            if (r.kind == RefKind::Wire && !wireWritten[r.index])
+                return Fail(error, "op '" + op.label +
+                                       "' reads a wire no earlier op writes");
+        for (uint8_t k = 0; k < opInfos[i]->outputCount; ++k)
+            wireWritten[op.firstWire + k] = 1;
+    }
+
+    // Machines reachable from the entry, parents before children.
+    if (p.entryMachine != kNone) {
+        std::vector<uint8_t> seen(p.machines.size(), 0);
+        std::vector<uint32_t> stack{p.entryMachine};
+        seen[p.entryMachine] = 1;
+        while (!stack.empty()) {
+            const uint32_t m = stack.back();
+            stack.pop_back();
+            machineOrder.push_back(m);
+            const MachineDef &mc = p.machines[m];
+            // Reversed so siblings come off the stack in authored order.
+            for (size_t k = mc.states.size(); k-- > 0;) {
+                const uint32_t child = p.states[mc.states[k]].childMachine;
+                if (child == kNone)
+                    continue;
+                if (seen[child])
+                    return Fail(error, "machine '" + p.machines[child].label +
+                                           "' is nested inside itself");
+                seen[child] = 1;
+                stack.push_back(child);
+            }
+        }
+    }
+
+    stateHold.resize(p.states.size());
+    for (size_t s = 0; s < p.states.size(); ++s) {
+        std::vector<uint32_t> &hold = stateHold[s];
+        for (const auto *list : {&p.states[s].onEnter, &p.states[s].onUpdate})
+            for (uint32_t o : *list)
+                if (std::find(hold.begin(), hold.end(), o) == hold.end())
+                    hold.push_back(o);
+    }
+
+    // Rig targets: every host input some output writes, by input index.
+    struct Use {
+        uint32_t rigInput;
+        uint32_t output;
+        uint8_t hostKind;
+    };
+    std::vector<Use> uses;
+    for (size_t o = 0; o < p.outputs.size(); ++o) {
+        const OutputDef &od = p.outputs[o];
+        if (od.kind == OutputKind::RigBinding || od.kind == OutputKind::LayerDrive)
+            uses.push_back({od.rigInput, uint32_t(o), od.hostKind});
+        else if (od.kind == OutputKind::Locomotion &&
+                 od.mode == LocomotionMode::Procedural && od.rootInput != kNone &&
+                 (od.rootHostKind == kHostVec3d || od.rootHostKind == kHostVec3f))
+            uses.push_back({od.rootInput, uint32_t(o), od.rootHostKind});
+    }
+    std::stable_sort(uses.begin(), uses.end(), [](const Use &a, const Use &b) {
+        return a.rigInput < b.rigInput;
+    });
+    outputTarget.assign(p.outputs.size(), kNone);
+    std::vector<TargetState> targets;
+    for (const Use &u : uses) {
+        if (targets.empty() || targets.back().rigInput != u.rigInput) {
+            TargetState t;
+            t.rigInput = u.rigInput;
+            t.hostKind = u.hostKind; // the lowest output's kind wins
+            targets.push_back(t);
+            targetFirst.push_back(uint32_t(targetOutputs.size()));
+        }
+        outputTarget[u.output] = uint32_t(targets.size() - 1);
+        targetOutputs.push_back(u.output);
+    }
+    targetFirst.push_back(uint32_t(targetOutputs.size()));
+
+    upstream.resize(p.sources.size());
+
+    wires.resize(p.wires.size());
+    for (size_t w = 0; w < p.wires.size(); ++w)
+        wires[w] = Value::Zero(p.wires[w]);
+    pendingWrites.resize(p.slotWrites.size());
+    slotWritten.assign(p.slots.size(), 0);
+    activation.assign(p.outputs.size(), 0.0f);
+    exitPulse.assign(p.outputs.size(), 0);
+    mark.assign(p.outputs.size(), 0);
+    size_t payloadMax = 0;
+    for (const OutputDef &od : p.outputs)
+        payloadMax = std::max(payloadMax, od.payloadSlots.size());
+    payload.resize(payloadMax);
+
+    state.targets = std::move(targets);
+    shapeHash = ComputeShapeHash();
+    ResetState();
+    return true;
+}
+
+void
+Brain::Impl::ResetState()
+{
+    const Program &p = *program;
+    State &st = state;
+    st.tick = 0;
+    st.slots.resize(p.slots.size());
+    st.meta.assign(p.slots.size(), SlotMeta());
+    for (size_t s = 0; s < p.slots.size(); ++s)
+        st.slots[s] = p.slots[s].initial;
+    st.opState.assign(p.opStateWords, 0);
+    st.currentGoal = kNone;
+    st.ticksSinceSwitch = 0;
+    st.machines.assign(p.machines.size(), MachineState());
+    st.fired.clear();
+    uint64_t fired = 0;
+    for (uint32_t m : machineOrder)
+        fired += p.machines[m].maxTransitionsPerTick;
+    st.fired.reserve(size_t(std::min<uint64_t>(fired, 1024)));
+    st.outputs.assign(p.outputs.size(), OutputState());
+    st.extraTargets.clear();
+    st.pushSet.assign(p.channels.size() * p.sources.size(), 0);
+    st.pushValue.assign(p.channels.size() * p.sources.size(), Value());
+    st.taps.assign(p.taps.size(), TapState());
+    st.sensors.assign(p.sensors.size(), SensorState());
+    if (p.entryMachine != kNone)
+        Activate(p.entryMachine, p.machines[p.entryMachine].initialState, false);
+}
+
+uint64_t
+Brain::Impl::ComputeShapeHash() const
+{
+    const Program &p = *program;
+    uint64_t h = 0xcbf29ce484222325ull;
+    auto u64 = [&h](uint64_t v) {
+        for (int k = 0; k < 8; ++k)
+            h = (h ^ uint8_t(v >> (8 * k))) * 0x100000001b3ull;
+    };
+    u64(p.slots.size());
+    u64(p.ops.size());
+    u64(p.wires.size());
+    u64(p.machines.size());
+    u64(p.states.size());
+    u64(p.transitions.size());
+    u64(p.outputs.size());
+    u64(p.taps.size());
+    u64(p.sensors.size());
+    u64(p.channels.size());
+    u64(p.sources.size());
+    u64(p.goals.size());
+    u64(p.slotWrites.size());
+    u64(p.opStateWords);
+    uint64_t rate;
+    std::memcpy(&rate, &p.tickRate, sizeof(rate));
+    u64(rate);
+    u64(seed);
+    for (const SlotDef &s : p.slots)
+        u64(uint64_t(s.type));
+    for (const OutputDef &o : p.outputs)
+        u64(uint64_t(o.kind));
+    for (const TargetState &t : state.targets)
+        u64(uint64_t(t.rigInput) << 8 | t.hostKind);
+    return h;
+}
+
+const Value &
+Brain::Impl::Resolve(const Ref &r) const
+{
+    switch (r.kind) {
+    case RefKind::Const: return r.constant;
+    case RefKind::Slot: return state.slots[r.index];
+    case RefKind::Wire: return wires[r.index];
+    default: return kZeroValue;
+    }
+}
+
+namespace {
+
+template <class Targets>
+auto
+FindIn(Targets &targets, uint32_t rigInput) -> decltype(targets.data())
+{
+    auto it = std::lower_bound(
+        targets.begin(), targets.end(), rigInput,
+        [](const TargetState &t, uint32_t input) { return t.rigInput < input; });
+    return it != targets.end() && it->rigInput == rigInput ? &*it : nullptr;
+}
+
+} // namespace
+
+TargetState *
+Brain::Impl::FindTarget(uint32_t rigInput)
+{
+    if (TargetState *t = FindIn(state.targets, rigInput))
+        return t;
+    return FindIn(state.extraTargets, rigInput);
+}
+
+const TargetState *
+Brain::Impl::FindTarget(uint32_t rigInput) const
+{
+    if (const TargetState *t = FindIn(state.targets, rigInput))
+        return t;
+    return FindIn(state.extraTargets, rigInput);
+}
+
+const Program &
+Brain::GetProgram() const
+{
+    return *_impl->program;
+}
+
+bool
+Brain::PushInput(uint32_t channel, uint32_t source, const Value &value)
+{
+    Impl &impl = *_impl;
+    const Program &p = *impl.program;
+    if (channel >= p.channels.size() || source >= p.sources.size())
+        return false;
+    const ChannelDef &ch = p.channels[channel];
+    if (ch.direction != ChannelDirection::In || !p.sources[source].enabled ||
+        value.type != ch.type)
+        return false;
+    const size_t at = size_t(channel) * p.sources.size() + source;
+    impl.state.pushSet[at] = 1;
+    impl.state.pushValue[at] = Canon(value);
+    return true;
+}
+
+bool
+Brain::PushDrag(uint32_t rigInput, const Value &value, bool held)
+{
+    Impl &impl = *_impl;
+    TargetState *target = impl.FindTarget(rigInput);
+    if (!held) {
+        // A release carries no value of its own: the blend back starts
+        // from the last held sample.
+        if (!target)
+            return false;
+        target->pending = true;
+        target->pendingHeld = false;
+        target->pendingValue = Value();
+        return true;
+    }
+    if (!ValidType(value.type))
+        return false;
+    if (!target) {
+        const uint8_t kind = InferHostKind(value.type);
+        if (kind == kHostNone || rigInput == kNone)
+            return false;
+        std::vector<TargetState> &extra = impl.state.extraTargets;
+        auto it = std::lower_bound(
+            extra.begin(), extra.end(), rigInput,
+            [](const TargetState &t, uint32_t input) { return t.rigInput < input; });
+        TargetState t;
+        t.rigInput = rigInput;
+        t.hostKind = kind;
+        target = &*extra.insert(it, t);
+    }
+    if (!Convertible(value.type, target->hostKind))
+        return false;
+    target->pending = true;
+    target->pendingHeld = true;
+    target->pendingValue = Canon(value);
+    return true;
+}
+
+bool
+Brain::FeedTap(uint32_t tap, const Value &value)
+{
+    Impl &impl = *_impl;
+    const Program &p = *impl.program;
+    if (tap >= p.taps.size())
+        return false;
+    const TapDef &td = p.taps[tap];
+    const ValueType type = p.slots[td.slot].type;
+    if (value.type != type)
+        return false;
+    const Value v = Canon(value);
+    TapState &ts = impl.state.taps[tap];
+    const bool floats = ValueTypeFloatCount(type) != 0;
+    switch (td.reduce) {
+    case TapReduce::Any:
+        ts.acc = BoolLike(type, (ts.fed && ts.acc.AsBool()) || v.AsBool());
+        break;
+    case TapReduce::All:
+        ts.acc = BoolLike(type, (!ts.fed || ts.acc.AsBool()) && v.AsBool());
+        break;
+    case TapReduce::Min:
+        if (!ts.fed || (floats ? v.f[0] < ts.acc.f[0] : v.i < ts.acc.i))
+            ts.acc = v;
+        break;
+    case TapReduce::Max:
+        if (!ts.fed || (floats ? v.f[0] > ts.acc.f[0] : v.i > ts.acc.i))
+            ts.acc = v;
+        break;
+    default:
+        ts.acc = v;
+        break;
+    }
+    if (ts.fed != 0xffffffffu)
+        ++ts.fed;
+    // Feeds are recorded as they arrive: the next tick consumes them all.
+    if (impl.recording) {
+        InputEvent e;
+        e.kind = InputEvent::Kind::Tap;
+        e.tick = impl.state.tick + 1;
+        e.index = tap;
+        e.confidence = td.confidence;
+        e.value = v;
+        impl.events.push_back(e);
+    }
+    return true;
+}
+
+bool
+Brain::SetUpstream(uint32_t source, const Brain *mind, std::string *error)
+{
+    Impl &impl = *_impl;
+    const Program &p = *impl.program;
+    if (source >= p.sources.size())
+        return Fail(error, "source index " + std::to_string(source) +
+                               " is outside the source table");
+    if (!p.sources[source].upstream)
+        return Fail(error, "source '" + p.sources[source].label +
+                               "' is not an upstream source");
+    UpstreamLink link;
+    if (mind) {
+        const Program &mp = *mind->_impl->program;
+        for (size_t c = 0; c < p.channels.size(); ++c) {
+            const ChannelDef &in = p.channels[c];
+            if (in.direction != ChannelDirection::In)
+                continue;
+            for (size_t m = 0; m < mp.channels.size(); ++m) {
+                const ChannelDef &out = mp.channels[m];
+                if (out.direction == ChannelDirection::Out &&
+                    out.type == in.type && out.label == in.label) {
+                    link.channels.emplace_back(uint32_t(c), uint32_t(m));
+                    break;
+                }
+            }
+        }
+        if (link.channels.empty())
+            return Fail(error, "no out channel of the upstream brain matches "
+                               "an in channel by label and type");
+        link.mind = mind;
+    }
+    impl.upstream[source] = std::move(link);
+    return true;
+}
+
+void
+Brain::Tick()
+{
+    _impl->Tick();
+}
+
+uint64_t
+Brain::GetTick() const
+{
+    return _impl->state.tick;
+}
+
+float
+Brain::GetDt() const
+{
+    return _impl->dt;
+}
+
+const Value &
+Brain::GetSlot(uint32_t slot) const
+{
+    const State &st = _impl->state;
+    return slot < st.slots.size() ? st.slots[slot] : kZeroValue;
+}
+
+SlotMeta
+Brain::GetSlotMeta(uint32_t slot) const
+{
+    const State &st = _impl->state;
+    return slot < st.meta.size() ? st.meta[slot] : SlotMeta();
+}
+
+bool
+Brain::GetOutChannel(uint32_t channel, Value *value) const
+{
+    // Slots only change inside Tick, so the slot is the published value.
+    const Program &p = *_impl->program;
+    if (channel >= p.channels.size() ||
+        p.channels[channel].direction != ChannelDirection::Out)
+        return false;
+    if (value)
+        *value = _impl->state.slots[p.channels[channel].slot];
+    return true;
+}
+
+uint32_t
+Brain::GetActiveState(uint32_t machine) const
+{
+    const State &st = _impl->state;
+    return machine < st.machines.size() ? st.machines[machine].active : kNone;
+}
+
+bool
+Brain::IsBlending(uint32_t machine) const
+{
+    const State &st = _impl->state;
+    return machine < st.machines.size() && st.machines[machine].blend.active;
+}
+
+const std::vector<uint32_t> &
+Brain::GetFiredTransitions() const
+{
+    return _impl->state.fired;
+}
+
+bool
+Brain::GetLastRigWrite(uint32_t rigInput, Value *value) const
+{
+    const TargetState *t = _impl->FindTarget(rigInput);
+    if (!t || !t->hasLast)
+        return false;
+    if (value)
+        *value = t->last;
+    return true;
+}
+
+size_t
+Brain::Snapshot(uint8_t *out, size_t cap) const
+{
+    return _impl->Snapshot(out, cap);
+}
+
+bool
+Brain::Restore(const uint8_t *in, size_t size)
+{
+    return _impl->Restore(in, size);
+}
+
+void
+Brain::SetRecording(bool on)
+{
+    _impl->recording = on;
+}
+
+const std::vector<InputEvent> &
+Brain::GetRecording() const
+{
+    return _impl->events;
+}
+
+void
+Brain::ClearRecording()
+{
+    _impl->events.clear();
+}
+
+void
+Brain::ReplayNextTick(const std::vector<InputEvent> &events)
+{
+    Impl &impl = *_impl;
+    const Program &p = *impl.program;
+    const uint64_t next = impl.state.tick + 1;
+    for (const InputEvent &e : events) {
+        if (e.tick != next)
+            continue;
+        switch (e.kind) {
+        case InputEvent::Kind::Input:
+            PushInput(e.index, e.source, e.value);
+            break;
+        case InputEvent::Kind::Drag:
+            PushDrag(e.index, e.value, e.source != 0);
+            break;
+        case InputEvent::Kind::Tap:
+            FeedTap(e.index, e.value);
+            break;
+        case InputEvent::Kind::SensorAnswer:
+            // Taken in place of the host's answer when the tick queries.
+            if (e.index < p.sensors.size() &&
+                e.value.type == p.slots[p.sensors[e.index].resultSlot].type) {
+                SensorState &ss = impl.state.sensors[e.index];
+                ss.hasInjected = true;
+                ss.injected = Canon(e.value);
+                ss.injectedConfidence = e.confidence;
+            }
+            break;
+        }
+    }
+}
+
+} // namespace brain
