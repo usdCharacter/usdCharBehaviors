@@ -382,6 +382,28 @@ Cases()
            "rel brain:guard = </C/Brain/Fast.outputs:other>"}},
          Severity::Error, "unresolved-target",
          "/C/Brain/Main/Idle/ToRun.brain:guard", "has no property outputs:other"},
+        // A target to a deactivated or class brain prim: the walk does not
+        // collect it, and once failed the load with no diagnostic (brainc
+        // then wrote an empty .brainexec, or with --brain compiled the
+        // state without its onEnter output).
+        {"inactiveOutputTarget",
+         {{"def BrainLayerDrive \"Drive\"",
+           "def BrainLayerDrive \"Drive\" (\n            active = false\n        )"}},
+         Severity::Error, "unresolved-target",
+         "/C/Brain/Main/Run.brain:onEnter", "inactive, active = false"},
+        {"inactiveNodeTarget",
+         {{"def BrainLogicNode \"Grounded\"",
+           "def BrainLogicNode \"Grounded\" (\n            active = false\n        )"}},
+         Severity::Error, "unresolved-target",
+         "/C/Brain/Main/Run/ToIdle.brain:guard", "inactive, active = false"},
+        {"classOutputTarget",
+         {{"rel brain:onEnter = </C/Brain/Drive>",
+           "rel brain:onEnter = </C/Brain/Drive>\n"
+           "                rel brain:onExit = </C/AnEvent>"},
+          {"    def BrainRoot \"Brain\"",
+           "    class BrainEvent \"AnEvent\"\n    {\n    }\n\n    def BrainRoot \"Brain\""}},
+         Severity::Error, "unresolved-target",
+         "/C/Brain/Main/Run.brain:onExit", "abstract (class) prim"},
         {"wrongTarget",
          {{"rel brain:to = </C/Brain/Main/Run>", "rel brain:to = </C/Brain/Mem>"}},
          Severity::Error, "wrong-target", "/C/Brain/Main/Idle/ToRun.brain:to",
@@ -563,6 +585,20 @@ Cases()
            "            bool outputs:result.connect = </C/Brain/Mem.slot:go>"}},
          Severity::Error, "connection", "/C/Brain/Fast.outputs:result",
          "is an output"},
+        // A value beside a connection is never read; it once went unsaid.
+        {"inputValueBesideConnection",
+         {{"float inputs:a.connect = </C/Brain/Len.outputs:result>",
+           "float inputs:a = 3\n"
+           "            float inputs:a.connect = </C/Brain/Len.outputs:result>"}},
+         Severity::Warning, "value-ignored", "/C/Brain/Fast.inputs:a",
+         "the value is ignored"},
+        {"weightValueBesideConnection",
+         {{"uniform token brain:targetKind = \"hostInput\"",
+           "uniform token brain:targetKind = \"hostInput\"\n"
+           "            double brain:weight = 0.5\n"
+           "            double brain:weight.connect = </C/Brain/Mem.slot:speed>"}},
+         Severity::Warning, "value-ignored", "/C/Brain/Bind.brain:weight",
+         "the value is ignored"},
         {"cycle",
          {{"bool inputs:b.connect = </C/Brain/Mem.slot:go>",
            "bool inputs:b.connect = </C/Brain/Grounded.outputs:result>"}},
@@ -1087,6 +1123,40 @@ main(int argc, char **argv)
             Diagnose(direct, SdfPath("/Asset/Brain"), nullptr);
         CHECK(!loaderTest::Has(own, Severity::Error, "lost-target"));
         CHECK(loaderTest::Has(own, Severity::Error, "rig-unbound"));
+    }
+
+    // One target of several dropped by composition: the others survive,
+    // and the dropped one once went unreported (the state lost its
+    // second onEnter output silently).
+    {
+        const std::string partial = loaderTest::Replaced(
+            loaderTest::Replaced(
+                kAsset, "        def BrainRigBinding \"Bind\"\n",
+                "        def BrainStateMachine \"M\"\n        {\n"
+                "            rel brain:initial = </Asset/Brain/M/S>\n"
+                "            def BrainState \"S\"\n            {\n"
+                "                rel brain:onEnter = [</Asset/Brain/Bind>, "
+                "</Asset/Extra>]\n            }\n        }\n"
+                "        def BrainRigBinding \"Bind\"\n"),
+            "    def \"Rig\"\n", "    def BrainEvent \"Extra\"\n    {\n    }\n"
+                                 "    def \"Rig\"\n");
+        const SdfLayerRefPtr asset = loaderTest::LayerFromText(partial);
+        CHECK(asset);
+        const UsdStageRefPtr stage =
+            loaderTest::StageFromText(ReferencingLayer(asset->GetIdentifier()));
+        CHECK(stage);
+        const std::vector<LoadDiagnostic> diags =
+            Diagnose(stage, SdfPath("/Shot/Brain"), nullptr);
+        CHECK(loaderTest::Has(diags, Severity::Error, "lost-target",
+                              "/Shot/Brain/M/S.brain:onEnter",
+                              "names </Asset/Extra>"));
+        CHECK(loaderTest::Has(diags, Severity::Error, "lost-target",
+                              "/Shot/Brain/M/S.brain:onEnter",
+                              "that one of its targets does not"));
+        // The surviving target is not reported.
+        CHECK(!loaderTest::Has(diags, Severity::Error, "lost-target",
+                               "/Shot/Brain/M/S.brain:onEnter",
+                               "names </Asset/Brain/Bind>"));
     }
 
     // Not a brain at all.

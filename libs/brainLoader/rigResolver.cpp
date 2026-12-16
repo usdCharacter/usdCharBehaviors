@@ -387,6 +387,36 @@ ParseRigTable(const std::string &json, RigTableFile *out, std::string *error)
             *error = why;
         return false;
     };
+    // OpenUSD's JSON reader recurses once per nesting level and a deeply
+    // nested file overflows the stack; a rig table nests four levels.
+    {
+        constexpr int kMaxDepth = 64;
+        int depth = 0;
+        bool inString = false, escaped = false;
+        size_t line = 1;
+        for (const char c : json) {
+            if (c == '\n')
+                ++line;
+            if (inString) {
+                if (escaped)
+                    escaped = false;
+                else if (c == '\\')
+                    escaped = true;
+                else if (c == '"')
+                    inString = false;
+            } else if (c == '"') {
+                inString = true;
+            } else if (c == '[' || c == '{') {
+                if (++depth > kMaxDepth)
+                    return fail("line " + std::to_string(line) +
+                                ": nested deeper than " +
+                                std::to_string(kMaxDepth) +
+                                " levels; a rig table nests four");
+            } else if (c == ']' || c == '}') {
+                --depth;
+            }
+        }
+    }
     JsParseError parseError;
     const JsValue root = JsParseString(json, &parseError);
     if (!root.IsObject())
@@ -397,7 +427,8 @@ ParseRigTable(const std::string &json, RigTableFile *out, std::string *error)
     const JsObject &object = root.GetJsObject();
     const auto version = object.find("rigTable");
     if (version == object.end() || !version->second.IsInt() ||
-        version->second.GetInt() != 1)
+        (version->second.IsUInt64() ? version->second.GetUInt64() != 1
+                                    : version->second.GetInt64() != 1))
         return fail("\"rigTable\": 1 is missing: not a rig table file of a "
                     "version this build reads");
     RigTableFile file;

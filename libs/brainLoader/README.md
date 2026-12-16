@@ -281,8 +281,9 @@ Errors:
 | `unknown-property`, `wrong-kind`, `wrong-type`, `wrong-variability` | an authored property against the schema |
 | `bad-token` | a token outside `allowedTokens` |
 | `connection` | a connection where none is taken, or more than one |
-| `unresolved-target`, `wrong-target`, `cross-brain-target` | a relationship target or connection source that does not exist, is the wrong kind of object, or is under another `BrainRoot` |
-| `lost-target` | targets authored in a layer that composition dropped: they lie outside the reference that brings the prim in |
+| `unresolved-target`, `wrong-target`, `cross-brain-target` | a relationship target or connection source that does not exist (an inactive or class brain prim counts as absent: the walk does not compile it), is the wrong kind of object, or is under another `BrainRoot` |
+| `load-failed` | the walk failed without another error saying why: a loader defect, reported so that no caller takes the load for a clean one |
+| `lost-target` | a target or connection authored in a layer that composition dropped, alone or beside targets that survived: it lies outside the reference that brings the prim in |
 | `too-many-targets`, `missing-target` | a single-target relationship with several targets; a required one with none |
 | `value-type` | a slot or node output of the wrong value type for the relationship |
 | `slot-type`, `slot-merge` | an unsupported slot or parameter type; a bad merge rule |
@@ -306,7 +307,9 @@ Warnings: `not-compiled`, `id-not-compiled`, `time-samples`,
 `upstream-no-channel`, `unused-property` (a clip property without a clip,
 a sync role without a group, limits on a Safety no bridge names),
 `rig-target` as a warning (a clip with no weight input and no layer),
-`joint-unwritten`, `no-limits`. Notes: `input-profile`,
+`joint-unwritten`, `no-limits`, `value-ignored` (a LogicNode input,
+`brain:weight` or `brain:rate` authored with a connection and a value: the
+connection is read). Notes: `input-profile`,
 `label-not-carried`.
 
 `CompileBrain` adds the compiler's own diagnostics (`cycle`,

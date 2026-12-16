@@ -10,6 +10,9 @@
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/base/vt/array.h>
+#include <pxr/usd/pcp/layerStack.h>
+#include <pxr/usd/pcp/node.h>
+#include <pxr/usd/pcp/primIndex.h>
 #include <pxr/usd/sdf/attributeSpec.h>
 #include <pxr/usd/sdf/relationshipSpec.h>
 #include <pxr/usd/sdf/types.h>
@@ -184,6 +187,17 @@ private:
     {
         _Add(Severity::Info, code, path, message);
     }
+    /// An attribute that takes a value or one connection, authored with
+    /// both: the connection wins, and the value is never read.
+    void _ValueBesideConnection(const UsdAttribute &attr)
+    {
+        if (attr && attr.HasAuthoredValue())
+            _Warn("value-ignored", attr.GetPath(),
+                  attr.GetName().GetString() +
+                      " has a connection and an authored value; the "
+                      "connection is read and the value is ignored");
+    }
+
     void _NotCompiled(const SdfPath &path, const std::string &what)
     {
         _Warn("not-compiled", path, "not compiled in this version: " + what);
@@ -375,55 +389,88 @@ private:
                    "\" is not one of " + list);
     }
 
-    /// Reports targets or connections authored in \p layer that did not
-    /// survive composition: OpenUSD drops a path that lies outside the
-    /// reference or payload that brings the prim in.
-    bool _LostTargets(const UsdProperty &property, const SdfListOp<SdfPath> &list,
-                      const SdfLayerHandle &layer, const char *what)
+    /// The paths authored in \p list (explicit, added, prepended and
+    /// appended items; deletions are not targets).
+    static SdfPathVector _AuthoredPaths(const SdfListOp<SdfPath> &list)
     {
         SdfPathVector authored = list.GetExplicitItems();
         for (const SdfPathVector &items :
              {list.GetAddedItems(), list.GetPrependedItems(),
               list.GetAppendedItems()})
             authored.insert(authored.end(), items.begin(), items.end());
-        if (authored.empty())
-            return false;
-        _lost.insert(property.GetPath());
-        _Error("lost-target", property.GetPath(),
-               property.GetName().GetString() + " names <" +
-                   authored.front().GetString() + "> in " +
-                   layer->GetDisplayName() + ", but no " + what +
-                   " survive composition: the path lies outside the "
-                   "reference or payload that brings this prim in");
-        return true;
+        return authored;
+    }
+
+    /// The composition node \p spec contributes through: the node at the
+    /// spec's prim path whose layer stack holds the spec's layer.
+    static PcpNodeRef _NodeOf(const UsdProperty &property,
+                              const SdfPropertySpecHandle &spec)
+    {
+        const UsdPrim prim = property.GetPrim();
+        const PcpPrimIndex &index = prim.GetPrimIndex();
+        const SdfPath at = spec->GetPath().GetPrimPath();
+        for (const PcpNodeRef &node : index.GetNodeRange())
+            if (node.GetPath() == at && node.GetLayerStack() &&
+                node.GetLayerStack()->HasLayer(spec->GetLayer()))
+                return node;
+        return PcpNodeRef();
+    }
+
+    /// Reports the first target or connection authored for \p property
+    /// (in field \p field of its specs) that did not survive composition:
+    /// OpenUSD drops a path that lies outside the reference or payload
+    /// that brings the prim in, silently, even when other targets survive.
+    /// Each authored path is mapped to the stage's namespace through the
+    /// node its spec contributes through; an unmappable one was dropped.
+    void _CheckLost(const UsdProperty &property, const TfToken &field,
+                    SdfSpecType specType, size_t composed, const char *what)
+    {
+        for (const SdfPropertySpecHandle &spec : property.GetPropertyStack()) {
+            if (spec->GetSpecType() != specType)
+                continue;
+            SdfListOp<SdfPath> list;
+            if (!spec->HasField(field, &list))
+                continue;
+            const SdfPathVector authored = _AuthoredPaths(list);
+            if (authored.empty())
+                continue;
+            const PcpNodeRef node = _NodeOf(property, spec);
+            SdfPath lost;
+            if (node) {
+                for (const SdfPath &path : authored)
+                    if (node.GetMapToRoot().MapSourceToTarget(path).IsEmpty()) {
+                        lost = path;
+                        break;
+                    }
+            } else if (!composed) {
+                lost = authored.front(); // no node found: the old rule
+            }
+            if (lost.IsEmpty())
+                continue;
+            _lost.insert(property.GetPath());
+            _Error("lost-target", property.GetPath(),
+                   property.GetName().GetString() + " names <" +
+                       lost.GetString() + "> in " +
+                       spec->GetLayer()->GetDisplayName() + ", but " +
+                       (composed ? "that one of its " + std::string(what) +
+                                       " does not"
+                                 : "no " + std::string(what)) +
+                       " survive composition: the path lies outside the "
+                       "reference or payload that brings this prim in");
+            return;
+        }
     }
 
     void _CheckLostRelationship(const UsdRelationship &rel, size_t composed)
     {
-        if (composed)
-            return;
-        for (const SdfPropertySpecHandle &spec : rel.GetPropertyStack()) {
-            if (spec->GetSpecType() != SdfSpecTypeRelationship)
-                continue;
-            SdfListOp<SdfPath> list;
-            if (spec->HasField(SdfFieldKeys->TargetPaths, &list) &&
-                _LostTargets(rel, list, spec->GetLayer(), "targets"))
-                return;
-        }
+        _CheckLost(rel, SdfFieldKeys->TargetPaths, SdfSpecTypeRelationship,
+                   composed, "targets");
     }
 
     void _CheckLostConnections(const UsdAttribute &attr, size_t composed)
     {
-        if (composed)
-            return;
-        for (const SdfPropertySpecHandle &spec : attr.GetPropertyStack()) {
-            if (spec->GetSpecType() != SdfSpecTypeAttribute)
-                continue;
-            SdfListOp<SdfPath> list;
-            if (spec->HasField(SdfFieldKeys->ConnectionPaths, &list) &&
-                _LostTargets(attr, list, spec->GetLayer(), "connections"))
-                return;
-        }
+        _CheckLost(attr, SdfFieldKeys->ConnectionPaths, SdfSpecTypeAttribute,
+                   composed, "connections");
     }
 
     bool _HasLost(const SdfPath &path) const
@@ -783,6 +830,19 @@ private:
         }
         const TfToken type = prim.GetTypeName();
         const bool inBrain = !_Owner(prim).IsEmpty() || _IsBrainType(type);
+        // The walk collects active, non-abstract prims only (as USD's
+        // default traversal does), so a brain prim that is deactivated or
+        // a class has no index: say so here, or a target to it would fail
+        // the load with no diagnostic, or drop out of the program.
+        if (inBrain && (!prim.IsActive() || prim.IsAbstract())) {
+            target.described =
+                "nothing the walk compiles (<" + prim.GetPath().GetString() +
+                "> is " +
+                (prim.IsAbstract() ? std::string("an abstract (class) prim")
+                                   : std::string("inactive, active = false")) +
+                ")";
+            return target;
+        }
         target.prim = prim;
         if (path.IsPropertyPath()) {
             const UsdProperty property = prim.GetProperty(path.GetNameToken());
@@ -1725,6 +1785,7 @@ private:
         }
         DescRef ref;
         if (isInput && !sources.empty()) {
+            _ValueBesideConnection(attr);
             // The source must have the type the input is declared with.
             _ValueRef(path, name, "connects to", sources.front(), false, {type},
                       &ref, nullptr);
@@ -1846,6 +1907,7 @@ private:
             sources.resize(1);
         }
         if (!sources.empty()) {
+            _ValueBesideConnection(weight);
             _ValueRef(weight.GetPath(), t.weight, "connects to", sources.front(),
                       false, {ValueType::Float}, &output->weight, nullptr);
         } else {
@@ -1975,9 +2037,11 @@ private:
                        " connections; it takes one");
             sources.resize(1);
         }
-        if (!sources.empty())
+        if (!sources.empty()) {
+            _ValueBesideConnection(rate);
             _ValueRef(rate.GetPath(), t.rate, "connects to", sources.front(),
                       false, {ValueType::Float}, &output->rate, nullptr);
+        }
         output->rateValue = _Double(prim, t.rate, 1);
         if (!std::isfinite(output->rateValue))
             _Error("bad-value", _At(prim, t.rate),
@@ -2861,8 +2925,18 @@ LoadBrain(const UsdStagePtr &stage, const SdfPath &brainRoot,
                     "has no schema properties. Set PXR_PLUGINPATH_NAME to the "
                     "directory holding its plugInfo.json, or call "
                     "RegisterSchemaPlugin before opening the stage");
+    const size_t before = diags.size();
     Walk walk(stage, root, resolver, desc, paths ? paths : &localPaths, &diags);
-    return walk.Run();
+    const bool ok = walk.Run();
+    // A failed walk always says why: a caller that decides by the
+    // diagnostics (brainc) must never take a failed load for a clean one.
+    if (!ok && !HasErrors(std::vector<LoadDiagnostic>(diags.begin() + before,
+                                                     diags.end())))
+        fail("load-failed",
+             "the scene walk of <" + brainRoot.GetString() +
+                 "> failed without reporting why (a loader defect; please "
+                 "report it with the stage)");
+    return ok;
 }
 
 } // namespace brainLoader

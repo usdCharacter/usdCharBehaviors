@@ -364,9 +364,19 @@ main(int argc, char **argv)
     CHECK(brain->GetSlot(move) == Value::Float2(1, 0));
     CHECK(host.capsuleMoves > 0); // the always-on Locomotion
 
-    // In the air: the feet are off the ground and the hero rises.
+    // Jump's minDuration (0.15 s, 9 ticks at 60 Hz) holds it even when
+    // Landed is true at once: the check below of ticksInJump alone never
+    // put the guard up before the minimum had passed.
     int ticksInJump = 0;
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < 3; ++i) {
+        CHECK(brain->FeedTap(0, Value::Bool(true)));
+        CHECK(brain->FeedTap(3, Value::Float(-3.0f)));
+        brain->Tick();
+        ++ticksInJump;
+        CHECK_EQ(brain->GetActiveState(main), jumpState);
+    }
+    // In the air: the feet are off the ground and the hero rises.
+    for (int i = 0; i < 9; ++i) {
         CHECK(brain->FeedTap(0, Value::Bool(false)));
         CHECK(brain->FeedTap(1, Value::Bool(false)));
         CHECK(brain->FeedTap(3, Value::Float(2.0f)));

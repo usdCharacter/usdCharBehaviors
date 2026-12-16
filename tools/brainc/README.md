@@ -85,8 +85,12 @@ one-step bake is future work and plugs in through `RigResolver`.
 
 - `-o <file>` names the file, for a single brain.
 - Otherwise each brain goes to `<out-dir>/<prim path>.brainexec`, the path
-  with its separators as underscores (`/Guard/Mind` is `Guard_Mind.brainexec`).
-  `--out-dir` defaults to the current directory.
+  with every character but ASCII letters and digits as an underscore
+  (`/Guard/Mind` is `Guard_Mind.brainexec`), so no file name leaves
+  `--out-dir`. Two brains whose file names are equal, ignoring case
+  (`/A/B` and `/A_B`, or `/Hero` and `/hero`), fail the run with
+  `file-collision` and nothing is written. `--out-dir` defaults to the
+  current directory.
 - Without `--brain` and `-o`, `brains.json` is written beside the files and
   printed:
 

@@ -175,3 +175,11 @@ does not have.
 47. **Array taps are reduced.** A rig output that is an array (the IK
     solver's `rig:PointFrameArray`) feeds one value per element; the tap's
     `brain:reduce` picks one (`latest`: the end frame).
+48. **Inactive and class prims are not part of a brain.** The walk visits
+    what USD's default traversal visits, so a deactivated (`active = false`)
+    or `class` brain prim is not compiled, and a target to one is
+    `unresolved-target`, like a target to a prim that does not exist.
+49. **Partial composition loss is reported.** `lost-target` names the
+    first authored target or connection of a property that composition
+    dropped, also when others of it survived; each authored path is mapped
+    through the composition arc its layer contributes through.

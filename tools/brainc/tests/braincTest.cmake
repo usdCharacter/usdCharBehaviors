@@ -124,6 +124,10 @@ if (CASE STREQUAL "usage")
     expect_status(2)
     brainc("${HERO}" --no-rig --brain "not a path")
     expect_status(2)
+    # A relative prefix matched no target and was once taken silently.
+    brainc("${HERO}" --rig-table "${HERO_TABLE}" --rig-prefix Hero=/Other)
+    expect_status(2)
+    expect_stderr("does not hold two absolute prim paths")
     brainc("${HERO}" --no-rig --plugin-path "${OUT}")
     expect_status(2)
     expect_stderr("holds no plugInfo.json")
@@ -284,6 +288,46 @@ elseif (CASE STREQUAL "errors")
     expect_status(1)
     expect_stderr("error [no-brain]: the stage has no BrainRoot prim")
     file(REMOVE "${OUT}/empty.usda")
+    # Two prim paths that sanitise to one file name, and two that differ
+    # only in case (one file on Windows and macOS): the second brain once
+    # overwrote the first, and the manifest named one file twice.
+    file(WRITE "${OUT}/collide.usda" "#usda 1.0\ndef \"A\"\n{\n"
+         "    def BrainRoot \"B\"\n    {\n    }\n}\n"
+         "def BrainRoot \"A_B\"\n{\n}\n")
+    brainc("${OUT}/collide.usda" --no-rig --out-dir "${OUT}/collide")
+    expect_status(1)
+    expect_stderr("/A_B:-: error [file-collision]: this brain's output file A_B.brainexec is also the file of </A/B>")
+    file(WRITE "${OUT}/case.usda" "#usda 1.0\ndef BrainRoot \"Hero\"\n{\n}\n"
+         "def BrainRoot \"hero\"\n{\n}\n")
+    brainc("${OUT}/case.usda" --no-rig --out-dir "${OUT}/collide")
+    expect_status(1)
+    expect_stderr("error [file-collision]")
+    # A target to a deactivated output: the walk once failed without a
+    # diagnostic, and brainc then wrote an empty .brainexec with status 0
+    # (or, with --brain, compiled the state without its onEnter output).
+    file(WRITE "${OUT}/inactive.usda" "#usda 1.0\n"
+         "def BrainRoot \"Brain\"\n{\n"
+         "    rel brain:entry = </Brain/M>\n"
+         "    def BrainBlackboard \"BB\"\n    {\n        bool slot:go = 1\n    }\n"
+         "    def BrainEvent \"Ev\" (\n        active = false\n    )\n    {\n"
+         "        rel brain:trigger = </Brain/BB.slot:go>\n    }\n"
+         "    def BrainStateMachine \"M\"\n    {\n"
+         "        rel brain:initial = </Brain/M/S>\n"
+         "        def BrainState \"S\"\n        {\n"
+         "            rel brain:onEnter = </Brain/Ev>\n        }\n    }\n}\n")
+    brainc("${OUT}/inactive.usda" --no-rig --out-dir "${OUT}/inactive")
+    expect_status(1)
+    expect_stderr("/Brain/M/S:brain:onEnter: error [unresolved-target]")
+    brainc("${OUT}/inactive.usda" --no-rig --brain /Brain
+           -o "${OUT}/inactive/one.brainexec")
+    expect_status(1)
+    expect_stderr("error [unresolved-target]")
+    file(REMOVE "${OUT}/collide.usda" "${OUT}/case.usda" "${OUT}/inactive.usda")
+    file(GLOB _left "${OUT}/collide/*" "${OUT}/inactive/*")
+    if (_left)
+        message(FATAL_ERROR "errors: files were written: ${_left}")
+    endif()
+    file(REMOVE_RECURSE "${OUT}/collide" "${OUT}/inactive")
     if (DEFINED CASES_DIR AND EXISTS "${CASES_DIR}/cases.tsv")
         brainc("${CASES_DIR}/unknownProperty.usda"
                --rig-table "${CASES_DIR}/rig_table.json")

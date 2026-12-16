@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -170,9 +171,15 @@ Parse(int argc, char **argv, Options *options, bool *help)
         return Usage("--brain " + options->brain + " is not a prim path");
     for (const auto &prefix : options->prefixes)
         if (!SdfPath::IsValidPathString(prefix.first) ||
-            !SdfPath::IsValidPathString(prefix.second))
+            !SdfPath::IsValidPathString(prefix.second) ||
+            !SdfPath(prefix.first).IsAbsolutePath() ||
+            !SdfPath(prefix.second).IsAbsolutePath() ||
+            !SdfPath(prefix.first).IsAbsoluteRootOrPrimPath() ||
+            !SdfPath(prefix.second).IsAbsoluteRootOrPrimPath())
+            // A relative or property path is a prefix of no target, and
+            // was once taken and silently matched nothing.
             return Usage("--rig-prefix " + prefix.first + "=" + prefix.second +
-                         " does not hold two paths");
+                         " does not hold two absolute prim paths");
     return 0;
 }
 
@@ -384,10 +391,8 @@ main(int argc, char **argv)
                 if (diagnostic.code != "upstream-outside")
                     kept.push_back(std::move(diagnostic));
             diagnostics.swap(kept);
-            one.brains.front().ok = true;
-            for (const LoadDiagnostic &diagnostic : diagnostics)
-                if (diagnostic.severity == Severity::Error)
-                    one.brains.front().ok = false;
+            // ok stays LoadBrain's own answer: LoadBrains adds the
+            // upstream diagnostics after it and never changes it.
         }
         loaded = std::move(one);
     } else {
@@ -409,6 +414,11 @@ main(int argc, char **argv)
     const std::string outDir = options.outDir.empty() ? "." : options.outDir;
     std::vector<Compiled> compiled(loaded.brains.size());
     bool loadFailed = brainLoader::HasErrors(diagnostics);
+    // Two prim paths can sanitise to one file name ("/A/B" and "/A_B"), or
+    // to names that differ only in case, which are one file on Windows and
+    // macOS: the second brain would overwrite the first and the manifest
+    // would name one file twice.
+    std::map<std::string, SdfPath> fileOwners;
     for (size_t i = 0; i < loaded.brains.size(); ++i) {
         const brainLoader::LoadedBrain &brain = loaded.brains[i];
         Compiled &out = compiled[i];
@@ -419,6 +429,31 @@ main(int argc, char **argv)
                        : options.output;
         if (!options.output.empty())
             out.file = TfGetBaseName(options.output);
+        const auto owner =
+            fileOwners.emplace(TfStringToLower(out.file), out.root);
+        if (!owner.second) {
+            LoadDiagnostic collision;
+            collision.code = "file-collision";
+            collision.path = out.root;
+            collision.message =
+                "this brain's output file " + out.file + " is also the file of <" +
+                owner.first->second.GetString() +
+                "> (file names are the prim path with every other character "
+                "as '_', compared without case); rename one of the prims, or "
+                "compile each with --brain and -o";
+            diagnostics.push_back(collision);
+            loadFailed = true;
+        }
+        if (!brain.ok && !brainLoader::HasErrors(diagnostics)) {
+            // LoadBrain always reports why it failed; never write an empty
+            // program for a brain that did not load.
+            LoadDiagnostic failed;
+            failed.code = "load-failed";
+            failed.path = out.root;
+            failed.message = "the brain did not load and no error says why";
+            diagnostics.push_back(failed);
+            loadFailed = true;
+        }
         if (options.printDesc && brain.ok)
             std::fputs(brainLoader::DescToText(brain.desc).c_str(), stdout);
         // A description with load errors is incomplete: compiling it
@@ -493,6 +528,14 @@ main(int argc, char **argv)
     }
     if (options.output.empty())
         MakeDirectory(outDir);
+    for (const Compiled &brain : compiled)
+        if (brain.bytes.empty()) {
+            // Unreachable when every failure is reported; never leave an
+            // empty .brainexec behind as if it were a program.
+            std::fprintf(stderr, "brainc: <%s> produced no program\n",
+                         brain.root.GetText());
+            return 1;
+        }
     for (const Compiled &brain : compiled) {
         if (!WriteFile(brain.path, brain.bytes.data(), brain.bytes.size())) {
             std::fprintf(stderr, "brainc: cannot write %s\n", brain.path.c_str());

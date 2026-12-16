@@ -92,6 +92,18 @@ main(int argc, char **argv)
     CHECK(Refused("{", "line"));
     CHECK(Refused("{}", "\"rigTable\": 1 is missing"));
     CHECK(Refused(R"({"rigTable": 2})", "\"rigTable\": 1 is missing"));
+    // 2^32 + 1 once passed as version 1 (GetInt truncated it).
+    CHECK(Refused(R"({"rigTable": 4294967297})", "\"rigTable\": 1 is missing"));
+    // Hostile nesting once overflowed the stack in OpenUSD's JSON reader;
+    // brackets inside strings do not count.
+    CHECK(Refused("{\"rigTable\": 1, \"comment\": " + std::string(200000, '[') +
+                      std::string(200000, ']') + "}",
+                  "nested deeper than"));
+    {
+        RigTableFile file;
+        CHECK(ParseRigTable(R"({"rigTable": 1, "comment": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\"{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{{"})",
+                            &file, &error));
+    }
     CHECK(Refused(R"({"rigTable": 1, "inputz": []})", "unknown key \"inputz\""));
     CHECK(Refused(R"({"rigTable": 1, "inputs": [{"name": "/A.b"}]})",
                   "inputs[0] has no \"kind\""));
