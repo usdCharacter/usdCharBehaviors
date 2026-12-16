@@ -1,0 +1,49 @@
+#usda 1.0
+(
+    """
+    two_bone_ik.usda plus authored op-output taps (LOCAL PATCH 0001,
+    rigExec:bake:opOutputs on the RigExecRoot) and one scalar signal:
+    Signals.signal:handReach is a float property chain whose only mover
+    (HandReach, add) adds HandIK.avars:tx to the authored base 0, so the
+    published value follows the effector control.
+    """
+    defaultPrim = "IkAsset"
+    endTimeCode = 1012
+    metersPerUnit = 0.01
+    startTimeCode = 1001
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+    subLayers = [@two_bone_ik.usda@]
+)
+
+over "IkAsset"
+{
+    over "Rig"
+    {
+        custom string[] rigExec:bake:opOutputs = [
+            "/IkAsset/Rig/Solvers/ArmIK.out",
+            "/IkAsset/Rig/Movers/Signals/HandReach.out",
+        ]
+
+        def Scope "Signals"
+        {
+            custom float signal:handReach = 0
+        }
+
+        over "Movers"
+        {
+            def Scope "Signals"
+            {
+                def RigExecFloatMathMover "HandReach" (
+                    prepend apiSchemas = ["RigExecMoverAPI"]
+                )
+                {
+                    uniform token rigExec:operation = "add"
+                    float inputs:value = 0
+                    float inputs:value.connect = </IkAsset/Rig/Controls/HandIK.avars:tx>
+                    rel rigExec:moves = </IkAsset/Rig/Signals.signal:handReach>
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,54 @@
+#usda 1.0
+(
+    """
+    A brain that taps the IK solver's frames on usdRig's two-bone IK
+    example as it ships (two_bone_ik.usda), whose rig authors no
+    rigExec:bake:opOutputs: its bake publishes no op output, so the tap
+    compiles only when the bake is told to publish ArmIK.out
+    (brainbake --publish).
+    """
+    defaultPrim = "IkAsset"
+    endTimeCode = 1012
+    metersPerUnit = 0.01
+    startTimeCode = 1001
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+    subLayers = [@two_bone_ik.usda@]
+)
+
+over "IkAsset"
+{
+    over "Rig"
+    {
+        # The bake publishes these op outputs as "<prim>.<port>"; the scene
+        # walk wants a tap target to be a property on the stage, and an op
+        # port is none, so each is declared here (docs/dcc.md, "Taps").
+        over "Solvers"
+        {
+            over "ArmIK"
+            {
+                custom float3[] out
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "ik.unpublished.brain"
+        uniform double brain:tickRate = 60
+        rel brain:rig = </IkAsset/Rig>
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "ik.unpublished.memory"
+            float3 slot:hand = (0, 0, 0)
+        }
+
+        def BrainTapBinding "Hand"
+        {
+            uniform string brain:id = "ik.unpublished.tap.hand"
+            rel brain:tap = </IkAsset/Rig/Solvers/ArmIK.out>
+            rel brain:slot = </IkAsset/Brain/Memory.slot:hand>
+        }
+    }
+}

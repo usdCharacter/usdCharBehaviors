@@ -1,0 +1,123 @@
+#usda 1.0
+(
+    """
+    A brain over usdRig's two-bone IK example (two_bone_ik_taps.usda) that
+    drives the HandIK effector control as a whole: its RigBinding targets
+    the control prim, which binds the control's posed:space host input. The
+    solver's frames (ArmIK.out, published by the bake) come back as a tap
+    of the last frame, the hand; once the hand is nearer than 5 units to
+    the shoulder the machine goes from Straight to Bent.
+    """
+    defaultPrim = "IkAsset"
+    endTimeCode = 1012
+    metersPerUnit = 0.01
+    startTimeCode = 1001
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+    subLayers = [@two_bone_ik_taps.usda@]
+)
+
+over "IkAsset"
+{
+    over "Rig"
+    {
+        # The bake publishes these op outputs as "<prim>.<port>"; the scene
+        # walk wants a tap target to be a property on the stage, and an op
+        # port is none, so each is declared here (docs/dcc.md, "Taps").
+        over "Solvers"
+        {
+            over "ArmIK"
+            {
+                custom float3[] out
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "ik.control.brain"
+        uniform double brain:tickRate = 30
+        uniform int brain:seed = 7
+        rel brain:rig = </IkAsset/Rig>
+        rel brain:entry = </IkAsset/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "ik.control.source.player"
+            uniform token brain:sourceKind = "player"
+        }
+
+        def BrainIntentChannel "Goal"
+        {
+            uniform string brain:id = "ik.control.channel.goal"
+            uniform token brain:semantic = "custom"
+            uniform token brain:valueType = "float3"
+            uniform float3 brain:default = (5.85, 0, 0)
+            rel brain:slot = </IkAsset/Brain/Memory.slot:goal>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "ik.control.memory"
+            float3 slot:goal = (5.85, 0, 0)
+            float3 slot:hand = (5.85, 0, 0)
+        }
+
+        def BrainTapBinding "Hand"
+        {
+            uniform string brain:id = "ik.control.tap.hand"
+            rel brain:tap = </IkAsset/Rig/Solvers/ArmIK.out>
+            rel brain:slot = </IkAsset/Brain/Memory.slot:hand>
+            uniform token brain:reduce = "latest"
+        }
+
+        def BrainLogicNode "Reach"
+        {
+            uniform string brain:id = "ik.control.node.reach"
+            uniform token brain:op = "vec.length3"
+            float3 inputs:a.connect = </IkAsset/Brain/Memory.slot:hand>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Near"
+        {
+            uniform string brain:id = "ik.control.node.near"
+            uniform token brain:op = "compare.less"
+            float inputs:a.connect = </IkAsset/Brain/Reach.outputs:result>
+            float inputs:b = 5
+            bool outputs:result
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "ik.control.main"
+            rel brain:initial = </IkAsset/Brain/Main/Straight>
+
+            def BrainState "Straight"
+            {
+                uniform string brain:id = "ik.control.main.straight"
+
+                def BrainTransition "ToBent"
+                {
+                    uniform string brain:id = "ik.control.main.straight.toBent"
+                    rel brain:to = </IkAsset/Brain/Main/Bent>
+                    rel brain:guard = </IkAsset/Brain/Near.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "Bent"
+            {
+                uniform string brain:id = "ik.control.main.bent"
+            }
+        }
+
+        def BrainRigBinding "HandGoal"
+        {
+            uniform string brain:id = "ik.control.out.handGoal"
+            rel brain:source = </IkAsset/Brain/Memory.slot:goal>
+            rel brain:target = </IkAsset/Rig/Controls/HandIK>
+            uniform token brain:targetKind = "ikGoal"
+        }
+    }
+}

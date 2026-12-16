@@ -1,0 +1,132 @@
+#usda 1.0
+(
+    """
+    A brain over usdRig's two-bone IK example with its op-output taps
+    (two_bone_ik_taps.usda). A Tx channel drives the HandIK control's
+    avars:tx host input; the HandReach mover's output (the same value, as
+    a property chain "signal") comes back as a tap and moves the machine
+    from Idle to Reached once it is below -1, one tick after the write.
+    A held drag raises slot:held, which takes the machine to Posed.
+    """
+    defaultPrim = "IkAsset"
+    endTimeCode = 1012
+    metersPerUnit = 0.01
+    startTimeCode = 1001
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+    subLayers = [@two_bone_ik_taps.usda@]
+)
+
+over "IkAsset"
+{
+    over "Rig"
+    {
+        # The bake publishes these op outputs as "<prim>.<port>"; the scene
+        # walk wants a tap target to be a property on the stage, and an op
+        # port is none, so each is declared here (docs/dcc.md, "Taps").
+        over "Movers"
+        {
+            over "Signals"
+            {
+                over "HandReach"
+                {
+                    custom float out
+                }
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "ik.tap.brain"
+        uniform double brain:tickRate = 60
+        uniform int brain:seed = 1
+        rel brain:rig = </IkAsset/Rig>
+        rel brain:entry = </IkAsset/Brain/Main>
+        uniform double brain:manip:releaseBlend = 0.05
+        rel brain:manip:heldSlot = </IkAsset/Brain/Memory.slot:held>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "ik.tap.source.player"
+            uniform token brain:sourceKind = "player"
+        }
+
+        def BrainIntentChannel "Tx"
+        {
+            uniform string brain:id = "ik.tap.channel.tx"
+            uniform token brain:semantic = "custom"
+            uniform token brain:valueType = "float"
+            rel brain:slot = </IkAsset/Brain/Memory.slot:tx>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "ik.tap.memory"
+            float slot:tx = 0
+            float slot:reach = 0
+            bool slot:held = false
+        }
+
+        def BrainTapBinding "Reach"
+        {
+            uniform string brain:id = "ik.tap.tap.reach"
+            rel brain:tap = </IkAsset/Rig/Movers/Signals/HandReach.out>
+            rel brain:slot = </IkAsset/Brain/Memory.slot:reach>
+        }
+
+        def BrainLogicNode "Reached"
+        {
+            uniform string brain:id = "ik.tap.node.reached"
+            uniform token brain:op = "compare.less"
+            float inputs:a.connect = </IkAsset/Brain/Memory.slot:reach>
+            float inputs:b = -1
+            bool outputs:result
+        }
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "ik.tap.main"
+            rel brain:initial = </IkAsset/Brain/Main/Idle>
+
+            def BrainState "Idle"
+            {
+                uniform string brain:id = "ik.tap.main.idle"
+
+                def BrainTransition "ToPosed"
+                {
+                    uniform string brain:id = "ik.tap.main.idle.toPosed"
+                    rel brain:to = </IkAsset/Brain/Main/Posed>
+                    rel brain:guard = </IkAsset/Brain/Memory.slot:held>
+                    uniform double brain:blendTime = 0
+                }
+
+                def BrainTransition "ToReached"
+                {
+                    uniform string brain:id = "ik.tap.main.idle.toReached"
+                    rel brain:to = </IkAsset/Brain/Main/Reached>
+                    rel brain:guard = </IkAsset/Brain/Reached.outputs:result>
+                    uniform double brain:blendTime = 0
+                }
+            }
+
+            def BrainState "Reached"
+            {
+                uniform string brain:id = "ik.tap.main.reached"
+            }
+
+            def BrainState "Posed"
+            {
+                uniform string brain:id = "ik.tap.main.posed"
+            }
+        }
+
+        def BrainRigBinding "HandTx"
+        {
+            uniform string brain:id = "ik.tap.out.handTx"
+            rel brain:source = </IkAsset/Brain/Memory.slot:tx>
+            rel brain:target = </IkAsset/Rig/Controls/HandIK.avars:tx>
+            uniform token brain:targetKind = "hostInput"
+        }
+    }
+}

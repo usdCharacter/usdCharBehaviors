@@ -1,0 +1,52 @@
+#usda 1.0
+(
+    """
+    A brain over usdRig's animation-layer fixture (anim_layers.usda): a
+    LayerDrive writes the Fix layer's rigExec:influence host input from a
+    Weight channel.
+    """
+    endTimeCode = 10
+    startTimeCode = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+    subLayers = [@anim_layers.usda@]
+)
+
+over "LayerAsset"
+{
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "layer.brain"
+        uniform double brain:tickRate = 60
+        uniform int brain:seed = 3
+        rel brain:rig = </LayerAsset/Rig>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "layer.source.player"
+            uniform token brain:sourceKind = "player"
+        }
+
+        def BrainIntentChannel "Weight"
+        {
+            uniform string brain:id = "layer.channel.weight"
+            uniform token brain:semantic = "custom"
+            uniform token brain:valueType = "float"
+            rel brain:slot = </LayerAsset/Brain/Memory.slot:weight>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "layer.memory"
+            float slot:weight = 0
+        }
+
+        def BrainLayerDrive "Fix"
+        {
+            uniform string brain:id = "layer.out.fix"
+            rel brain:layer = </LayerAsset/Rig/AnimLayers/Fix>
+            rel brain:source = </LayerAsset/Brain/Memory.slot:weight>
+            uniform double brain:fadeTime = 0
+        }
+    }
+}
