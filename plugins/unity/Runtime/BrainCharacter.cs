@@ -141,7 +141,7 @@ namespace UsdBrain.Unity
             BrainProgram program = brain.GetProgram();
             ulong? chosenSeed = useAuthoredSeed ? (ulong?)null : unchecked((ulong)seed);
             ReadOnlySpan<byte> rigBytes = rig != null ? rig.Bytes : ReadOnlySpan<byte>.Empty;
-            _core = new BrainCharacterCore(program, brain.Bytes, rigBytes, Conversion, chosenSeed, maxStepsPerFixedUpdate);
+            _core = new BrainCharacterCore(program, rigBytes, Conversion, chosenSeed, maxStepsPerFixedUpdate);
             _listener = new Listener(this);
             _core.Listener = _listener;
             _core.SensorProvider = _sensorProvider;

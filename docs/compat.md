@@ -15,7 +15,8 @@ is a prototype ([STATUS.md](../STATUS.md)).
 | Contract | Value | Defined in | Enforced by |
 |---|---|---|---|
 | `.brainexec` format (writer and reader) | **2** | `kBrainFormatVersion`, `libs/brainBinary/program.h` | `ReadProgram` refuses a newer file and upgrades an older one it has an upgrader for (version 1); see [brainexec-format.md](brainexec-format.md) |
-| brain_c C API | **1** | `BRAIN_C_API_VERSION`, `capi/brain_c.h` | `brain_api_version()`; the caller compares |
+| brain_c C API | **2** | `BRAIN_C_API_VERSION`, `capi/brain_c.h` | `brain_api_version()`; a caller refuses a library older than its header, and probes additions with `brain_api_has` ([versions](c-api.md#versions)) |
+| brain_rig_c C API (the rig bridge) | **1** | `BRAIN_RIG_C_API_VERSION`, `capi/brain_rig_c.h` | `brain_rig_api_version()`; in the `brain_rig_c` library only, built with rigExec |
 | `.rigexec` format it pins brains to | **77** | rigExec's `RigExecFormatVersion` (`rigExecBinary/format.h`), compiled into brainRig | `CheckRigPin` refuses a brain pinned to another |
 | rigExec op registry ABI it pins brains to | **16** | rigExec's `kRigExecRegistryAbiVersion` (`rigExec/api/registry.h`), compiled into brainRig | `CheckRigPin` refuses a brain pinned to another |
 | rigExec package | **0.2.0** | `find_package(rigExec)` | CMake |
@@ -23,6 +24,7 @@ is a prototype ([STATUS.md](../STATUS.md)).
 
 The installed CMake package reports the same numbers:
 `usdBrain_FORMAT_VERSION`, `usdBrain_C_API_VERSION`,
+`usdBrain_RIG_C_API_VERSION` (empty without rigExec),
 `usdBrain_RIGEXEC_VERSION`, `usdBrain_RIGEXEC_FORMAT_VERSION`,
 `usdBrain_RIGEXEC_REGISTRY_ABI_VERSION`. The rigExec values are read at
 configure time from the SDK being built against, so they are whatever that
@@ -37,6 +39,9 @@ Rules:
   that registry ABI. After a rebake that changes the tables, or a usdRig
   bump of either version, **recompile the brain**. There is no upgrade path
   across a rig change, by design: the indices would be wrong.
+- `brain_rig_c` links rigExec's static runtime in and loads
+  `rigExecBuiltins` and `rigExecOpCore` from its own directory: ship those
+  two with it, from the same SDK it was built against.
 - brainBinary, brainOps, brainCompile, brainRuntime and brain_c contain no
   rigExec code. They only carry the two version numbers and the table hash
   as integers, so they build and run without usdRig.
@@ -58,13 +63,25 @@ brains.
 
 ## Still needed from usdRig
 
-Three items from the design, with their state after this pass.
+Four items, with their state after this pass. Items 2 and 4 were checked
+against a full, USD-enabled usdRig build (usdRig `05aec37`, content equal
+to the pinned `590ed15`, with OpenUSD 26.08) and real bakes of usdRig's own
+stages (`examples/ik/two_bone_ik_taps.rigexec`,
+`examples/layers/anim_layers.rigexec`).
 
 | # | Need | State | Detail |
 |---|---|---|---|
 | 1 | A stability promise for the headers usdBrain builds on: `taps.h`, `hostInputs.h`, `inputWriter.h`, `registry.h`, `rigExecRuntime/runtime.h` | **open** | usdRig marks every layer prototype or beta and promises nothing for these headers. brainRig compiles against `hostInputs.h`, `registry.h` and `rigExecRuntime/runtime.h` as they are at the pinned ref, and the pin (format 77, ABI 16) is the only guard: a change that keeps both numbers but alters a signature or a layout breaks brainRig at compile time at best. `taps.h` and `inputWriter.h` are not used by this pass. |
-| 2 | Taps in the bake: a way for a bake to publish chosen op outputs by name, so a brain can tap them | **open** | No bake publishes op outputs. The shipped fixtures publish none; the brainRig tests publish outputs of op nodes the file already runs by editing the `.rigexec` in memory before opening it (`libs/brainRig/tests/testRigDrive.cpp`). `TapReader` and the rig pin work against whatever a file publishes, so nothing in usdBrain changes when the bake learns to do it, but until then no real asset has taps. |
+| 2 | Taps in the bake: a way for a bake to publish chosen op outputs by name, so a brain can tap them | **solved by a local patch, pending upstreaming** | Unpatched usdRig publishes no op outputs from a bake (only a test hook injects them). The 77-line patch [`docs/usdrig-patches/0001-bake-authored-op-outputs.patch`](usdrig-patches/README.md) to `libs/rigExec/internal/bakedOpNodes.cpp` lets a `RigExecRoot` author `custom string[] rigExec:bake:opOutputs = ["<primPath>.<port>", ...]`, and the bake publishes those ports under that text; the runtime reader needs no change. Demonstrated end to end: `two_bone_ik_taps.rigexec` publishes the IK solver's frames (`rig:PointFrameArray`) and a scalar mover (`std:Float`), and a brain taps both. Until it is upstream, a bake with taps needs a patched usdRig. |
 | 3 | Avar ops from a plugin: registering the blend ops' avar outputs as rigExec ops from outside usdRig | **answered: the op half works from outside, the authoring and bake half does not** | See below. |
+| 4 | Taps in a DCC: the native, USD-bound evaluator (`RigExecRigEvaluator`) reporting op outputs | **open** | The native evaluator has no tap API: `SetTaps` exists only on the op-core `RigExecEvaluator`. A DCC binding that drives the native evaluator cannot read a brain's taps from it; an evaluation observer can stand in for scalar signals (a property value read after each evaluation), not for solver frames. |
+
+Facts from the real bakes that the brain side relies on: a control exposes
+`<control>.posed:space` (matrix4d) as a host input besides its scalar
+avars, which are in degrees for rotations; an anim layer's influence is
+the host input `<layer>.rigExec:influence` (float), which a LayerDrive
+writes; a rig's published property values (`GetPropertyValues`) are not
+op outputs and cannot be tapped.
 
 ### Item 3: avar ops from a plugin
 

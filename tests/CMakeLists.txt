@@ -164,6 +164,24 @@ set_tests_properties(brainE2ECApiC99 PROPERTIES
     FIXTURES_REQUIRED brainE2EExample)
 brain_e2e_uses_brain_c(brainE2ECApiC99)
 
+# The trace API from C99, against the shared library: records the example,
+# saves, streams, reads, verifies, resumes and diffs.
+add_executable(brainE2ETraceCApiC99Test brainE2ETraceCApi.c)
+brain_apply_flags(brainE2ETraceCApiC99Test)
+target_link_libraries(brainE2ETraceCApiC99Test PRIVATE brain_c)
+set_target_properties(brainE2ETraceCApiC99Test PROPERTIES
+    C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+    LINKER_LANGUAGE C)
+if (NOT MSVC)
+    target_compile_options(brainE2ETraceCApiC99Test PRIVATE
+        -Wpedantic -Wstrict-prototypes)
+endif()
+add_test(NAME brainE2ETraceCApiC99
+    COMMAND brainE2ETraceCApiC99Test "${_brain_e2e_example}" "${CMAKE_CURRENT_BINARY_DIR}")
+set_tests_properties(brainE2ETraceCApiC99 PROPERTIES
+    FIXTURES_REQUIRED brainE2EExample)
+brain_e2e_uses_brain_c(brainE2ETraceCApiC99)
+
 # The same driver against the static library, linked as C++ so the
 # standard library the archive needs comes along.
 add_executable(brainE2ECApiStaticTest brainE2ECApi.c)
@@ -199,5 +217,56 @@ if (TARGET brainRig)
                 ENVIRONMENT_MODIFICATION
                 "PATH=path_list_prepend:${rigExec_LIBRARY_DIR};PATH=path_list_prepend:$<TARGET_FILE_DIR:brain_c>")
         endif()
+    endif()
+endif()
+
+# e. The rig bridge, brain_rig_c: its fixtures (the ball rig with published
+# op outputs, a brain and a hardware bridge compiled against it), its C99
+# driver linked to the library alone, and the same loop bit for bit
+# against the C++ libraries.
+if (TARGET brain_rig_c)
+    set(_brain_rig_fixtures "${CMAKE_CURRENT_BINARY_DIR}/rigFixtures")
+    file(MAKE_DIRECTORY "${_brain_rig_fixtures}")
+    brain_e2e_executable(brainE2ERigFixtures brainE2ERigFixtures.cpp)
+    target_link_libraries(brainE2ERigFixtures PRIVATE
+        brainCompile brainBinary brainOps brainRig
+        rigExec::rigExecRuntime rigExec::rigExecBuiltins)
+    set_target_properties(brainE2ERigFixtures PROPERTIES
+        BUILD_RPATH "${rigExec_LIBRARY_DIR}")
+    add_test(NAME brainE2ERigFixtures
+        COMMAND brainE2ERigFixtures "${PROJECT_SOURCE_DIR}" "${_brain_rig_fixtures}")
+    set_tests_properties(brainE2ERigFixtures PROPERTIES
+        FIXTURES_SETUP brainE2ERigFixtureFiles)
+
+    add_executable(brainE2ERigCApiC99Test brainE2ERigCApi.c)
+    brain_apply_flags(brainE2ERigCApiC99Test)
+    target_link_libraries(brainE2ERigCApiC99Test PRIVATE brain_rig_c)
+    set_target_properties(brainE2ERigCApiC99Test PROPERTIES
+        C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
+        LINKER_LANGUAGE C)
+    if (NOT MSVC)
+        target_compile_options(brainE2ERigCApiC99Test PRIVATE
+            -Wpedantic -Wstrict-prototypes)
+    endif()
+    add_test(NAME brainE2ERigCApiC99
+        COMMAND brainE2ERigCApiC99Test "${_brain_rig_fixtures}")
+    set_tests_properties(brainE2ERigCApiC99 PROPERTIES
+        FIXTURES_REQUIRED brainE2ERigFixtureFiles)
+
+    brain_e2e_executable(brainE2ERigCApiCompareTest brainE2ERigCApiCompare.cpp)
+    target_link_libraries(brainE2ERigCApiCompareTest PRIVATE
+        brain_rig_c brainRuntime brainBinary brainOps brainRig
+        rigExec::rigExecRuntime rigExec::rigExecBuiltins)
+    set_target_properties(brainE2ERigCApiCompareTest PROPERTIES
+        BUILD_RPATH "${rigExec_LIBRARY_DIR}")
+    add_test(NAME brainE2ERigCApiCompare
+        COMMAND brainE2ERigCApiCompareTest "${_brain_rig_fixtures}")
+    set_tests_properties(brainE2ERigCApiCompare PROPERTIES
+        FIXTURES_REQUIRED brainE2ERigFixtureFiles)
+    if (WIN32)
+        foreach(_test brainE2ERigFixtures brainE2ERigCApiC99 brainE2ERigCApiCompare)
+            set_tests_properties(${_test} PROPERTIES ENVIRONMENT_MODIFICATION
+                "PATH=path_list_prepend:${rigExec_LIBRARY_DIR};PATH=path_list_prepend:$<TARGET_FILE_DIR:brain_rig_c>")
+        endforeach()
     endif()
 endif()

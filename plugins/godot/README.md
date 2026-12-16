@@ -2,9 +2,19 @@
 
 A GDExtension that runs usdBrain programs (`.brainexec`) on rigExec rigs
 (`.rigexec`) inside Godot 4.7 or later. It is a thin layer over the C API
-([`capi/brain_c.h`](../../capi/brain_c.h), walked through in
-[docs/c-api.md](../../docs/c-api.md)), linked statically, plus the USD-free
-rigExec runtime: no OpenUSD is needed at run time.
+([`capi/brain_c.h`](../../capi/brain_c.h)) and its rig bridge
+([`capi/brain_rig_c.h`](../../capi/brain_rig_c.h)), both walked through in
+[docs/c-api.md](../../docs/c-api.md), linked statically
+(`usdBrain::brain_rig_c_static`, which carries the USD-free rigExec runtime):
+no OpenUSD is needed at run time.
+
+The extension is C++ and could call brainRig directly, but it goes through
+the rig bridge like the Unity and Unreal plugins: one tested rig path for all
+three engines (taps through brainRig's `TapReader`, joint matrices copied
+without allocating, the pin check, the registry set-up), where the plugin
+had kept a port of the tap conversion table of its own before. The engine
+side stays behind the `RigBackend` seam, so the core tests still run a
+mock rig.
 
 - godot-cpp **10.0.1-stable**, built for the Godot **4.7** API
   (`compatibility_minimum = "4.7"`). godot-cpp 10 is versioned apart from
@@ -47,13 +57,14 @@ plugins/godot/
 `src/core` holds everything that can be tested without the engine: the
 fixed-step clock (`fixed_step.h`), the matrix conversion and pose
 interpolation (`xform.h`), the program tables (`program_info.h`), the rig
-runtime and tap reader (`rig_runtime.h`), the action sampling
+runtime over the rig bridge (`rig_runtime.h`), the action sampling
 (`input_bindings.h`) and the character loop (`character_core.h`).
 
 ## Building
 
 You need an installed usdBrain package built with brainRig (the root
-project with `-DUSDBRAIN_WITH_RIGEXEC=ON`, installed to `<usdbrain-prefix>`),
+project with `-DUSDBRAIN_WITH_RIGEXEC=ON`, installed to `<usdbrain-prefix>`;
+the extension links its `brain_rig_c_static`),
 the rigExec SDK (`<rigexec-prefix>`), CMake, Python 3 (godot-cpp's binding
 generator) and git (godot-cpp is fetched at configure time; pass
 `-DGODOT_CPP_DIR=<godot-cpp checkout>` to use your own).
@@ -217,17 +228,20 @@ for tick in ticks_to_replay:
   per-tick inputs. Bind and push by tick, not by frame, for replays; what
   Godot's physics feeds back is as deterministic as Godot's physics.
 - **Allocation.** After warm-up the core's step allocates nothing
-  (measured with a counting `operator new`); rigExec's evaluation and its
-  joint-pose accessor do (about 28 allocations per step on the tutorial
-  ball), and the Godot layer allocates when it builds signal arguments.
+  (measured with a counting `operator new`); inside the rig bridge,
+  rigExec's evaluation and its joint-pose accessor do (a vector and one
+  path string per joint per evaluation), and the Godot layer allocates when
+  it builds signal arguments. Reading the poses back copies from the
+  bridge's storage and allocates nothing.
 
 ## Verification
 
-What was run where it was built (Linux x86_64, GCC 13, against the
-committed usdBrain tree and the rigExec SDK 0.2.0, `.rigexec` format 77):
+What was run where it was built (Linux x86_64, GCC 13, against an install
+of the usdBrain tree with the rig bridge, C API version 2, and the rigExec
+SDK 0.2.0, `.rigexec` format 77), after the move to the rig bridge:
 
-- `ctest` in a build with `-DUSDBRAIN_GODOT_BUILD_TESTS=ON`: the asset
-  generator and six core suites (`fixedStep`, `xform`, `bindings`,
+- `ctest` in a build with `-DUSDBRAIN_GODOT_BUILD_TESTS=ON` (7 of 7, and 8
+  of 8 with `godotHeadless`): the asset generator and six core suites (`fixedStep`, `xform`, `bindings`,
   `character`, `rollbackAndDeterminism`, `rig`): accumulator behaviour at
   several physics and tick rates, non-integer ratios, spikes and bad
   deltas; the matrix convention checked numerically and against the

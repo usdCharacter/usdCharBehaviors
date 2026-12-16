@@ -313,6 +313,17 @@ enum class ManipCommit : uint8_t { None = 0, Animation = 1, Default = 2, Layer =
 enum class OnTrip : uint8_t { HoldPose = 0, Damp = 1, ZeroTorque = 2 };
 enum class BridgeKind : uint8_t { Ros2Control = 0, Custom = 1 };
 
+/// The stage's up axis (UsdGeom `upAxis` stage metadata), as the compiler
+/// recorded it. USD allows Y and Z only.
+enum class UpAxis : uint8_t { Y = 0, Z = 1 };
+
+/// USD's fallbacks for a stage that authors no `upAxis` or
+/// `metersPerUnit` (UsdGeomGetFallbackUpAxis in a generic installation,
+/// and UsdGeomLinearUnits::centimeters): what a program, a BrainDesc and
+/// an upgraded version 1 file hold until a compiler records the stage's.
+inline constexpr UpAxis kFallbackUpAxis = UpAxis::Y;
+inline constexpr double kFallbackMetersPerUnit = 0.01;
+
 /// Format 2. A Safety prim: the limits brainRobot's JointLoop holds on
 /// every inner step. Lengths are radians, seconds, N·m.
 struct SafetyDef {
@@ -395,6 +406,13 @@ struct Program {
     /// Format 2. BrainRoot brain:innerRate: Hz of the robot joint loop; 0
     /// means none. Informational: a JointLoop steps at its bridge's rate.
     double innerRate = 0;
+    /// Format 2. The conventions of the stage the program was compiled
+    /// from (UsdGeom upAxis and metersPerUnit), recorded so an importer
+    /// need not ask for them. Informational: the brain converts nothing,
+    /// so rig values, rig input vectors and sensor origins are in these
+    /// units and this up axis. metersPerUnit is finite and above 0.
+    UpAxis upAxis = kFallbackUpAxis;
+    double metersPerUnit = kFallbackMetersPerUnit;
 
     std::vector<SlotDef> slots;
     std::vector<SourceDef> sources;

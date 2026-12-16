@@ -6,8 +6,8 @@
 USDBRAINRUNTIME_API DECLARE_LOG_CATEGORY_EXTERN(LogUsdBrain, Log, All);
 
 /**
- * Loads the native library (usdbrain_unreal) and checks that it is the one
- * the plugin was compiled against. On Windows the DLL is delay-loaded and
+ * Loads the native library (brain_rig_c) and checks that it is not older
+ * than the headers the plugin was compiled against. On Windows the DLL is delay-loaded and
  * loaded here by full path, after the two rigExec DLLs it imports; on Linux
  * and Mac the dynamic linker loads it with the module. Every other part of
  * the plugin asks IsNativeLibraryLoaded before its first native call.

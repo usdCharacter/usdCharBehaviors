@@ -391,10 +391,19 @@ RunLoop(const std::vector<uint8_t> &rigBytes, bool check,
             const std::string eventLine =
                 "event " + std::to_string(r.started) + " " +
                 ValueText(record.ballPosSlot) + " " + ValueText(record.rollSlot);
+            // Only events: a drag's release is logged too (RigHost
+            // forwards it to the other host).
             const size_t before = (*records)[tick - 1].events;
-            CHECK(log.lines.size() - before == (starts ? 1u : 0u));
-            if (starts && log.lines.size() > before)
-                CHECK(log.lines.back() == eventLine);
+            size_t events = 0;
+            std::string lastEvent;
+            for (size_t k = before; k < log.lines.size(); ++k)
+                if (log.lines[k].compare(0, 6, "event ") == 0) {
+                    ++events;
+                    lastEvent = log.lines[k];
+                }
+            CHECK(events == (starts ? 1u : 0u));
+            if (starts && events)
+                CHECK(lastEvent == eventLine);
         }
         previousPos = tapValue(r.tapBallPos);
         previousRoll = tapValue(r.tapRoll);
@@ -541,6 +550,11 @@ RunLoopThroughC(const std::vector<uint8_t> &rigBytes,
                          const brain_value *payload, size_t payloadCount) {
         cHost::EmitEvent(static_cast<Engine *>(ctx)->log, event, phase, payload,
                          payloadCount);
+    };
+    // RigHost forwards a drag's release to its other host: so does this.
+    host.drag_released = [](void *ctx, uint32_t rigInput, const brain_value *value,
+                            uint8_t commit) {
+        cHost::DragReleased(static_cast<Engine *>(ctx)->log, rigInput, value, commit);
     };
     brain_instance *brain =
         brain_create(cProgram, &host, brain_program_seed(cProgram), &cError);

@@ -92,7 +92,9 @@ SamePrograms(const Program &a, const Program &b, std::string *where)
         a.manipCommit != b.manipCommit ||
         a.manipLayerInput != b.manipLayerInput ||
         a.manipPauseWhileHeld != b.manipPauseWhileHeld ||
-        std::memcmp(&a.innerRate, &b.innerRate, sizeof(double)) != 0)
+        std::memcmp(&a.innerRate, &b.innerRate, sizeof(double)) != 0 ||
+        a.upAxis != b.upAxis ||
+        std::memcmp(&a.metersPerUnit, &b.metersPerUnit, sizeof(double)) != 0)
         return differ("header");
     if (!SameList(a.slots, b.slots, [](const SlotDef &x, const SlotDef &y) {
             return x.type == y.type && x.initial == y.initial &&

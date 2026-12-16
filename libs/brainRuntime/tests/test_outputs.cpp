@@ -998,6 +998,97 @@ TestHeldRigInputs()
     CHECK(brain->GetSlot(held) == Value::Bool(false));
 }
 
+
+/// SetHeld: the held flag and GetHeldRigInputs follow it, the brain's
+/// own write does not stop, and it survives snapshots and replays.
+void
+TestSetHeld()
+{
+    Builder b;
+    const uint32_t held = b.Slot(Value::Bool(false));
+    b.Binding(CF(1), 1, 0);
+    b.p.manipHeldSlot = held;
+    b.p.manipPauseWhileHeld = true;
+    b.p.manipReleaseBlendTicks = 2;
+    const auto program = b.Done();
+    MockHost host;
+    auto brain = Make(program, &host);
+    auto step = [&]() {
+        brain->Tick();
+        return host.Take();
+    };
+    CHECK(!brain->SetHeld(kNone, true));
+    CHECK(brain->SetHeld(50, false)); // nothing held it: no entry
+    CHECK(step() == "set 1 d 1; commit");
+    std::vector<uint8_t> fresh(brain->GetSnapshotMaxSize(0));
+    fresh.resize(brain->Snapshot(fresh.data(), fresh.size()));
+    CHECK(!fresh.empty());
+    brain->SetRecording(true);
+
+    // Sampled at the next tick; the brain keeps writing, no pause.
+    CHECK(brain->SetHeld(1, true));
+    CHECK(brain->SetHeld(7, false));
+    CHECK(brain->SetHeld(7, true)); // the later call wins
+    uint32_t inputs[4] = {99, 99, 99, 99};
+    CHECK(brain->GetHeldRigInputs(inputs, 4) == 0);
+    CHECK(brain->GetSlot(held) == Value::Bool(false));
+    CHECK(step() == "set 1 d 1; commit");
+    CHECK(brain->GetSlot(held) == Value::Bool(true));
+    CHECK(brain->GetHeldRigInputs(inputs, 4) == 2 && inputs[0] == 1 && inputs[1] == 7);
+    CHECK(step() == "set 1 d 1; commit");
+
+    std::vector<uint8_t> snap(brain->GetSnapshotMaxSize(1));
+    snap.resize(brain->Snapshot(snap.data(), snap.size()));
+    CHECK(!snap.empty());
+
+    // A drag on the hold-only input takes the kind of its value; its
+    // release leaves the hold alone and reports as usual.
+    CHECK(brain->PushDrag(7, Value::Float3(1, 2, 3), true));
+    CHECK(step() == "set 1 d 1; set 7 v3d 1 2 3; commit");
+    CHECK(brain->PushDrag(7, Value(), false));
+    CHECK(step() == "set 1 d 1; set 7 v3d 1 2 3; commit; released 7 float3(1,2,3) commit 0");
+    CHECK(brain->GetHeldRigInputs(inputs, 4) == 2);
+    CHECK(step() == "set 1 d 1; reset 7; commit");
+    CHECK(brain->SetHeld(1, false));
+    CHECK(brain->SetHeld(7, false));
+    CHECK(step() == "set 1 d 1; commit"); // no release for a hold
+    CHECK(brain->GetSlot(held) == Value::Bool(false));
+    CHECK(brain->GetHeldRigInputs(inputs, 4) == 0);
+    // The hold-only entry is gone: the state is the fresh one again.
+    std::vector<uint8_t> after(brain->GetSnapshotMaxSize(0));
+    after.resize(brain->Snapshot(after.data(), after.size()));
+    CHECK(after.size() == fresh.size());
+
+    // The holds come back with a restore.
+    CHECK(brain->Restore(snap.data(), snap.size()));
+    CHECK(brain->GetSlot(held) == Value::Bool(true));
+    CHECK(brain->GetHeldRigInputs(inputs, 4) == 2 && inputs[0] == 1 && inputs[1] == 7);
+
+    // A replay of the recording reproduces every tick.
+    const std::vector<InputEvent> events = brain->GetRecording();
+    size_t holds = 0;
+    for (const InputEvent &e : events)
+        holds += e.kind == InputEvent::Kind::Held;
+    CHECK(holds == 4);
+    MockHost replayHost;
+    auto replica = Make(program, &replayHost);
+    replica->Tick();
+    replayHost.Take();
+    std::vector<std::string> original = {
+        "set 1 d 1; commit", "set 1 d 1; commit", "set 1 d 1; set 7 v3d 1 2 3; commit",
+        "set 1 d 1; set 7 v3d 1 2 3; commit; released 7 float3(1,2,3) commit 0",
+        "set 1 d 1; reset 7; commit", "set 1 d 1; commit"};
+    for (const std::string &expect : original) {
+        replica->ReplayNextTick(events);
+        replica->Tick();
+        CHECK(replayHost.Take() == expect);
+    }
+    CHECK(replica->GetSlot(held) == Value::Bool(false));
+    std::vector<uint8_t> replayed(replica->GetSnapshotMaxSize(0));
+    replayed.resize(replica->Snapshot(replayed.data(), replayed.size()));
+    CHECK(replayed == after);
+}
+
 } // namespace
 
 int
@@ -1015,6 +1106,7 @@ main()
     TestLayerFadeWithCrossFade();
     TestNaNBitsAreCanonical();
     TestHeldRigInputs();
+    TestSetHeld();
     TestConversions();
     TestProceduralRoot();
     TestCreateRefusesRigWrites();

@@ -1,6 +1,8 @@
 # Fails when the shared library LIBRARY exports a defined symbol that is
 # not a function HEADER declares with BRAIN_C_API, or lacks one of those.
-#   cmake -DNM=<nm> -DLIBRARY=<libbrain_c.so> -DHEADER=<brain_c.h>
+# HEADER may name several headers separated by '|' (brain_rig_c exports
+# brain_c.h's functions and brain_rig_c.h's).
+#   cmake -DNM=<nm> -DLIBRARY=<libbrain_c.so> -DHEADER=<brain_c.h>[|...]
 #         -P checkSymbols.cmake
 cmake_minimum_required(VERSION 3.26)
 
@@ -61,7 +63,12 @@ endif()
 
 # Every function the header declares with BRAIN_C_API is exported.
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/brainCApiFunctions.cmake")
-brain_c_api_functions("${HEADER}" _declared)
+string(REPLACE "|" ";" _headers "${HEADER}")
+set(_declared)
+foreach(_header IN LISTS _headers)
+    brain_c_api_functions("${_header}" _functions)
+    list(APPEND _declared ${_functions})
+endforeach()
 list(LENGTH _declared _declared_count)
 set(_missing)
 foreach(_function IN LISTS _declared)

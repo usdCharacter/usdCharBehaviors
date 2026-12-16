@@ -3,8 +3,11 @@
 
 /// The rig side of a character: what the brain's rig callbacks write to,
 /// what is evaluated after each tick, and where taps and joint poses are
-/// read back. RigBackend is the seam the core drives; RigRuntime is the
-/// real one over rigExec::RigExecRuntimeReader. No Godot header.
+/// read back. RigBackend is the seam the core drives (the tests drive a
+/// mock); RigRuntime is the real one over the usdBrain package's rig
+/// bridge, brain_rig_c.h, linked statically: the same C code the Unity and
+/// Unreal plugins call, with brainRig's TapReader behind the taps. No Godot
+/// header.
 
 #include "brain_c.h"
 #include "core/xform.h"
@@ -59,9 +62,9 @@ public:
     virtual const std::string &GetLastError() const = 0;
 };
 
-/// A .rigexec played by rigExec::RigExecRuntimeReader, with the builtin op
-/// libraries registered. One per character: a reader holds the evaluated
-/// state.
+/// A .rigexec opened through brain_rig_c (rigExec's runtime reader, with
+/// the builtin op libraries registered). One per character: a rig holds the
+/// evaluated state.
 class RigRuntime final : public RigBackend {
 private:
     /// Passkey: only the factory can name it, so only Create constructs.
@@ -73,9 +76,9 @@ public:
     /// Use Open.
     explicit RigRuntime(_FactoryTag);
 
-    /// Opens \p bytes. The process-wide op registry is set up with
-    /// rigExec's builtin libraries the first time (under a lock). Null
-    /// with the reader's message in \p error.
+    /// Opens \p bytes (brain_rig_open). The process-wide op registry is set
+    /// up the first time, under brain_rig_c's lock. Null with the library's
+    /// message in \p error.
     static std::unique_ptr<RigRuntime>
     Open(const uint8_t *bytes, size_t size, std::string *error);
 
@@ -103,10 +106,11 @@ public:
     /// message.
     bool CheckProgram(const ProgramInfo &program, std::string *error) const;
 
-    /// Resolves \p program's taps against the published op outputs. False
-    /// with a message naming the tap when an output index is past the
-    /// outputs or its type cannot become the tap's value type. Allocates;
-    /// call at bind time.
+    /// Resolves \p program's taps against the published op outputs
+    /// (brain_rig_bind_taps, with brainRig's TapReader and its conversion
+    /// table). False with a message naming the tap when an output index is
+    /// past the outputs or its type cannot become the tap's value type.
+    /// Allocates; call at bind time.
     bool BindTaps(const ProgramInfo &program, std::string *error);
 
     /// CheckProgram, then BindTaps.
@@ -122,7 +126,7 @@ public:
     const std::string &GetLastError() const override { return _lastError; }
 
     /// Refused writes and resets since Open.
-    size_t GetFailureCount() const { return _failures; }
+    size_t GetFailureCount() const;
 
     struct Impl;
 
@@ -133,9 +137,7 @@ private:
     std::vector<std::string> _opOutputNames;
     std::vector<std::string> _jointPaths;
     uint64_t _tableHash = 0;
-    size_t _failures = 0;
     std::string _lastError;
-    std::string _scratch;
 };
 
 } // namespace usdbrain

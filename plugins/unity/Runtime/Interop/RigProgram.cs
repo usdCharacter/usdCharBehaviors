@@ -124,16 +124,15 @@ namespace UsdBrain
         }
 
         /// <summary>
-        /// Resolves the taps of the program in <paramref name="brainexec"/> against this rig's
-        /// published op outputs, once. Throws <see cref="BrainException"/> with the reason when
-        /// a tap does not fit.
+        /// Resolves the taps of <paramref name="program"/> against this rig's published op
+        /// outputs, once. The loaded program is shared, not reparsed. Throws
+        /// <see cref="BrainException"/> with the reason when a tap does not fit.
         /// </summary>
-        public void BindTaps(ReadOnlySpan<byte> brainexec)
+        public void BindTaps(BrainProgram program)
         {
-            int ok;
-            IntPtr error;
-            fixed (byte* p = brainexec)
-                ok = BrainRigC.brain_rig_bind_taps(NativePtr, p, (UIntPtr)brainexec.Length, out error);
+            if (program == null)
+                throw new ArgumentNullException(nameof(program));
+            int ok = BrainRigC.brain_rig_bind_taps(NativePtr, program.NativePtr, out IntPtr error);
             if (ok == 0)
                 throw new BrainException(NativeText.TakeError(error, "the taps do not fit this rig"));
             if (error != IntPtr.Zero)

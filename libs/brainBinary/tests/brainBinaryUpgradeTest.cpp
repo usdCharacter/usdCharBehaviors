@@ -298,6 +298,8 @@ TestVersion1File(const char *path)
     CHECK(program.manipCommit == ManipCommit::None);
     CHECK(program.manipLayerInput == kNone && !program.manipPauseWhileHeld);
     CHECK(program.innerRate == 0);
+    // USD's fallback stage conventions: a version 1 file recorded none.
+    CHECK(program.upAxis == UpAxis::Y && program.metersPerUnit == 0.01);
     CHECK(program.inertializers.empty() && program.safeties.empty() &&
           program.bridges.empty());
     for (const TransitionDef &t : program.transitions)
@@ -324,7 +326,7 @@ TestVersion1File(const char *path)
     const size_t refBytes = 1 + 4 + (1 + 4 + 16);
     const size_t perOutput = 4 * (4 + 1) + 8 + refBytes + 4 + refBytes + 1 + 4 + 1;
     const size_t perTransition = 4;
-    const size_t tail = 1 + 4 + 1 + 8 + 3 * 4;
+    const size_t tail = 1 + 4 + 1 + 8 + 1 + 8 + 3 * 4;
     CHECK(v2.size() == v1.size() + program.outputs.size() * perOutput +
                            program.transitions.size() * perTransition + tail);
 

@@ -399,6 +399,8 @@ BuildRichProgram()
     p.manipLayerInput = 8;
     p.manipPauseWhileHeld = true;
     p.innerRate = 999.5;
+    p.upAxis = UpAxis::Z;
+    p.metersPerUnit = 0.0254;
     {
         InertializeDef i;
         i.triggerInput = 30;
@@ -698,6 +700,7 @@ struct Differ {
                BRAIN_TEST_SAME(sensors) && BRAIN_TEST_SAME(goals) &&
                BRAIN_TEST_PLAIN(manipCommit) && BRAIN_TEST_PLAIN(manipLayerInput) &&
                BRAIN_TEST_PLAIN(manipPauseWhileHeld) && BRAIN_TEST_BITS(innerRate) &&
+               BRAIN_TEST_PLAIN(upAxis) && BRAIN_TEST_BITS(metersPerUnit) &&
                BRAIN_TEST_SAME(inertializers) && BRAIN_TEST_SAME(safeties) &&
                BRAIN_TEST_SAME(bridges);
     }

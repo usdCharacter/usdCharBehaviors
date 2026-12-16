@@ -12,7 +12,7 @@
 #include "RigProgramAsset.h"
 #include "UsdBrainRuntimeModule.h"
 
-#include "brain_rig.h"
+#include "brain_rig_c.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -61,7 +61,7 @@ bool FUsdBrainNativeLibraryTest::RunTest(const FString& Parameters)
         return false;
     }
     TestEqual(TEXT("C API version"), brain_api_version(), static_cast<uint32>(BRAIN_C_API_VERSION));
-    TestEqual(TEXT("brain_rig API version"), brain_rig_api_version(), static_cast<uint32>(BRAIN_RIG_API_VERSION));
+    TestEqual(TEXT("brain_rig API version"), brain_rig_api_version(), static_cast<uint32>(BRAIN_RIG_C_API_VERSION));
     char* Error = nullptr;
     const uint8 Junk[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     TestNull(TEXT("junk is not a program"), brain_load(Junk, sizeof(Junk), &Error));

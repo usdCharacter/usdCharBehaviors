@@ -1,5 +1,5 @@
-// The full headless loop through usdbrain_unreal's C API, as the Unreal
-// plugin runs it, against the real rolling-ball rig:
+// The full headless loop through brain_rig_c, the usdBrain package's rig
+// bridge, as the Unreal plugin runs it, against the real rolling-ball rig:
 //
 //   brain_rig_open / brain_rig_driver_create   (the importer's checks)
 //   brain_push_input_from                      (the channel adapter)
@@ -13,7 +13,7 @@
 // refusals, and determinism of the fixed-step clock whatever the frames.
 //
 // usage: testShim <fixture dir>
-#include "brain_rig.h"
+#include "brain_rig_c.h"
 
 #include "BrainCoreBasis.h"
 #include "BrainCoreClock.h"
@@ -213,7 +213,7 @@ std::vector<double>
 Joints(const brain_rig *rig)
 {
     std::vector<double> joints(size_t(brain_rig_joint_count(rig)) * 16);
-    brain_rig_joint_pose_matrices(rig, joints.data(), brain_rig_joint_count(rig));
+    brain_rig_joint_pose_matrices_d(rig, joints.data(), brain_rig_joint_count(rig));
     return joints;
 }
 
@@ -250,7 +250,7 @@ void
 TestTables(const std::vector<uint8_t> &rigBytes)
 {
     char *error = nullptr;
-    CHECK(brain_rig_api_version() == BRAIN_RIG_API_VERSION);
+    CHECK(brain_rig_api_version() == BRAIN_RIG_C_API_VERSION);
     CHECK(brain_api_version() == BRAIN_C_API_VERSION);
     CHECK(brain_rig_open(nullptr, 0, &error) == nullptr && error);
     brain_free_string(error);
@@ -292,12 +292,12 @@ TestTables(const std::vector<uint8_t> &rigBytes)
     }
     CHECK(sawRoot);
     std::vector<double> rest(size_t(joints) * 16);
-    CHECK(brain_rig_joint_rest_matrices(rig, rest.data(), joints) == joints);
-    CHECK(brain_rig_joint_pose_matrices(rig, nullptr, 0) == joints);
+    CHECK(brain_rig_joint_rest_matrices_d(rig, rest.data(), joints) == joints);
+    CHECK(brain_rig_joint_pose_matrices_d(rig, nullptr, 0) == joints);
     CHECK(brain_rig_execute(rig, &error) == 1 && !error);
     std::printf("tables: %u host inputs, %u op outputs, %u joints\n",
                 brain_rig_host_input_count(rig), brain_rig_op_output_count(rig), joints);
-    brain_rig_free(rig);
+    brain_rig_close(rig);
 }
 
 void
@@ -325,27 +325,23 @@ TestRigPin(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_t> &oth
 
     Engine engine;
     const brain_host host = MakeHost(&engine);
-    CHECK(brain_rig_driver_create(other, brainBytes.data(), brainBytes.size(), &host, 0, 1,
-                                  &error) == nullptr &&
+    CHECK(brain_rig_driver_create(other, program, &host, 0, &error) == nullptr &&
           Contains(error, "recompile"));
     brain_free_string(error);
-    CHECK(brain_rig_driver_create(rig, exampleBytes.data(), exampleBytes.size(), &host, 0, 1,
-                                  &error) == nullptr &&
-          error);
+    CHECK(brain_rig_driver_create(rig, example, &host, 0, &error) == nullptr && error);
     brain_free_string(error);
     const uint8_t junk[8] = {0};
-    CHECK(brain_rig_driver_create(rig, junk, sizeof(junk), &host, 0, 1, &error) == nullptr && error);
+    CHECK(brain_load(junk, sizeof(junk), &error) == nullptr && error);
     brain_free_string(error);
     brain_host zero;
     std::memset(&zero, 0, sizeof(zero));
-    CHECK(brain_rig_driver_create(rig, brainBytes.data(), brainBytes.size(), &zero, 0, 1,
-                                  &error) == nullptr &&
+    CHECK(brain_rig_driver_create(rig, program, &zero, 0, &error) == nullptr &&
           Contains(error, "struct_size"));
     brain_free_string(error);
     brain_program_free(example);
     brain_program_free(program);
-    brain_rig_free(other);
-    brain_rig_free(rig);
+    brain_rig_close(other);
+    brain_rig_close(rig);
 }
 
 void
@@ -357,19 +353,22 @@ TestLoop(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_t> &brain
     brain_rig *rig = brain_rig_open(rigBytes.data(), rigBytes.size(), &error);
     Engine engine;
     const brain_host host = MakeHost(&engine);
+    brain_program *loaded = brain_load(brainBytes.data(), brainBytes.size(), nullptr);
     brain_rig_driver *driver =
-        rig ? brain_rig_driver_create(rig, brainBytes.data(), brainBytes.size(), &host, 0, 1, &error)
-            : nullptr;
+        rig && loaded ? brain_rig_driver_create(rig, loaded, &host,
+                                                brain_program_seed(loaded), &error)
+                      : nullptr;
     if (error)
         std::printf("driver: %s\n", error);
     CHECK(driver && !error);
     if (!driver) {
         brain_free_string(error);
-        brain_rig_free(rig);
+        brain_program_free(loaded);
+        brain_rig_close(rig);
         return;
     }
     brain_instance *brain = brain_rig_driver_brain(driver);
-    const brain_program *program = brain_rig_driver_program(driver);
+    const brain_program *program = loaded;
     const uint32_t move = brain_program_find_channel(program, "Move");
     const uint32_t player = brain_program_find_source(program, "Player");
     const uint32_t machine = 0;
@@ -389,9 +388,8 @@ TestLoop(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_t> &brain
     CHECK(brain_rig_driver_evaluate(driver, &error) == 1);
     CHECK(brain_rig_driver_taps_fed(driver) == 2);
 
-    uint8_t kind = 0;
-    double last[16];
-    CHECK(brain_rig_driver_last_input(driver, tx, &kind, last) == 0);
+    brain_value lastWrite;
+    CHECK(brain_get_last_rig_write(brain, tx, &lastWrite) == 0);
 
     int startedEvents = 0;
     uint32_t previousState = idle;
@@ -411,7 +409,7 @@ TestLoop(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_t> &brain
         const int capsuleBefore = engine.capsuleCalls;
         const int queriesBefore = engine.queries;
         CHECK(brain_rig_driver_step(driver, &error) == 1);
-        CHECK(brain_rig_driver_rig_write_failures(driver) == 0);
+        CHECK(brain_rig_failure_count(rig) == 0);
         CHECK(brain_tick_count(brain) == tick);
 
         // Bit for bit the C++ loop.
@@ -452,8 +450,10 @@ TestLoop(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_t> &brain
         }
         previousState = state;
 
-        // What the brain last wrote to tx, as the driver saw it.
-        CHECK(brain_rig_driver_last_input(driver, tx, &kind, last) == 1 && kind == 0);
+        // What the brain last wrote to tx.
+        CHECK(brain_get_last_rig_write(brain, tx, &lastWrite) == 1 &&
+              lastWrite.type == BRAIN_FLOAT);
+        const double last[1] = {double(lastWrite.f[0])};
         if (tick >= kDragFirst && tick <= kDragLast)
             CHECK(last[0] == 7.0);
         else if (MoveAt(tick, m) && tick < kDragFirst)
@@ -488,8 +488,9 @@ TestLoop(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_t> &brain
         }
     }
 
-    brain_rig_driver_free(driver);
-    brain_rig_free(rig);
+    brain_rig_driver_destroy(driver);
+    brain_program_free(loaded);
+    brain_rig_close(rig);
 }
 
 /// Restore a snapshot after mispredicted ticks and replay: from the first
@@ -500,6 +501,7 @@ TestRollback(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_t> &b
     const uint64_t kFrom = 8, kWrong = 5, kLast = 20;
     struct Run {
         brain_rig *rig = nullptr;
+        brain_program *program = nullptr;
         brain_rig_driver *driver = nullptr;
         Engine engine;
         uint32_t move = 0, spare = BRAIN_NONE;
@@ -507,13 +509,15 @@ TestRollback(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_t> &b
         bool Open(const std::vector<uint8_t> &rigData, const std::vector<uint8_t> &brainData)
         {
             rig = brain_rig_open(rigData.data(), rigData.size(), nullptr);
+            program = brain_load(brainData.data(), brainData.size(), nullptr);
             const brain_host host = MakeHost(&engine);
-            driver = rig ? brain_rig_driver_create(rig, brainData.data(), brainData.size(), &host,
-                                                   0, 1, nullptr)
+            driver = rig && program
+                         ? brain_rig_driver_create(rig, program, &host,
+                                                   brain_program_seed(program), nullptr)
                          : nullptr;
             if (!driver)
                 return false;
-            move = brain_program_find_channel(brain_rig_driver_program(driver), "Move");
+            move = brain_program_find_channel(program, "Move");
             // A double host input no output writes: a drag on it is the
             // only write, so a rollback past the drag must reset it.
             const uint32_t tx = brain_rig_find_host_input(rig, "/BallAsset/Rig/Controls/Move.avars:tx");
@@ -538,8 +542,9 @@ TestRollback(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_t> &b
         }
         ~Run()
         {
-            brain_rig_driver_free(driver);
-            brain_rig_free(rig);
+            brain_rig_driver_destroy(driver);
+            brain_program_free(program);
+            brain_rig_close(rig);
         }
     };
     const auto truth = [](uint64_t tick, float *x, float *y) {
@@ -574,11 +579,7 @@ TestRollback(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_t> &b
     CHECK(brain_tick_count(brain) == kFrom);
     const uint32_t pending = brain_pending_rig_resets(brain, nullptr, 0);
     CHECK(pending >= 1);
-    uint8_t kind = 0;
-    double last[16];
-    CHECK(brain_rig_driver_last_input(rolled.driver, rolled.spare, &kind, last) == 1);
-    CHECK(brain_rig_driver_apply_pending_resets(rolled.driver) == pending);
-    CHECK(brain_rig_driver_last_input(rolled.driver, rolled.spare, &kind, last) == 0);
+    CHECK(brain_rig_apply_pending_resets(rolled.rig, brain) == pending);
     rolled.engine.suppressEvents = true;
     for (uint64_t tick = kFrom + 1; tick <= kLast; ++tick) {
         float x, y;
@@ -609,18 +610,22 @@ TestFrameChopping(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_
         brain_rig *rig = brain_rig_open(rigBytes.data(), rigBytes.size(), nullptr);
         Engine engine;
         const brain_host host = MakeHost(&engine);
+        brain_program *program = brain_load(brainBytes.data(), brainBytes.size(), nullptr);
         brain_rig_driver *driver =
-            brain_rig_driver_create(rig, brainBytes.data(), brainBytes.size(), &host, 0, 1, nullptr);
+            rig && program ? brain_rig_driver_create(rig, program, &host,
+                                                     brain_program_seed(program), nullptr)
+                           : nullptr;
         CHECK(driver);
         if (!driver) {
-            brain_rig_free(rig);
+            brain_program_free(program);
+            brain_rig_close(rig);
             return result;
         }
         brain_instance *brain = brain_rig_driver_brain(driver);
-        const uint32_t move = brain_program_find_channel(brain_rig_driver_program(driver), "Move");
+        const uint32_t move = brain_program_find_channel(program, "Move");
         brain_rig_driver_evaluate(driver, nullptr);
         UsdBrainCore::FFixedStepClock clock;
-        clock.Configure(brain_program_tick_rate(brain_rig_driver_program(driver)), 1000);
+        clock.Configure(brain_program_tick_rate(program), 1000);
         uint64_t step = 0;
         for (size_t frame = 0; step < kSteps; ++frame) {
             const uint32_t steps = clock.Advance(frameTimes[frame % frameTimes.size()]);
@@ -634,8 +639,9 @@ TestFrameChopping(const std::vector<uint8_t> &rigBytes, const std::vector<uint8_
             }
         }
         result.snapshot = Snapshot(brain);
-        brain_rig_driver_free(driver);
-        brain_rig_free(rig);
+        brain_rig_driver_destroy(driver);
+        brain_program_free(program);
+        brain_rig_close(rig);
         return result;
     };
     const Result at60 = run({1.0 / 60.0});

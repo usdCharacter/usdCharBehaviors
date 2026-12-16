@@ -39,7 +39,8 @@ class RigExecRuntimeReader;
 namespace brain {
 
 /// A brain::Host whose rig calls go to a rigExec::RigExecHostInputs and
-/// whose other calls (sensors, events, capsule moves) go to another Host.
+/// whose other calls (sensors, events, capsule moves, drag releases) go
+/// to another Host.
 /// Nothing throws: a refused write returns false, is counted, and leaves
 /// its reason in GetLastError. Used from the thread that ticks the brain,
 /// which must be the thread that owns the evaluator behind the inputs.
@@ -71,6 +72,12 @@ public:
     void EmitEvent(uint32_t output, EventPhase phase, const Value *payload,
                    size_t payloadCount) override;
     void MoveCapsule(const float velocity[3], float dt) override;
+    /// Forwarded to the other host's MoveCapsuleOutput, so it still learns
+    /// which output moved.
+    void MoveCapsuleOutput(uint32_t output, const float velocity[3],
+                           float dt) override;
+    void OnDragReleased(uint32_t rigInput, const Value &value,
+                        ManipCommit commit) override;
 
     /// The reason of the last refused rig write; empty when none failed
     /// since construction or ClearErrors.

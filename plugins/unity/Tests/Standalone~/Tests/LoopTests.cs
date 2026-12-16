@@ -114,7 +114,7 @@ namespace UsdBrain.Tests
             List<Record.Tick> reference = Record.Parse(Record.Load("reference_c.txt"));
             byte[] brainBytes = Env.Fixture("ball.brainexec");
             using var program = BrainProgram.Load(brainBytes);
-            using var core = new BrainCharacterCore(program, brainBytes, Env.Fixture("ball.rigexec"),
+            using var core = new BrainCharacterCore(program, Env.Fixture("ball.rigexec"),
                                                     new RigSpaceConversion(RigUpAxis.Y, 1.0));
             var listener = new ScriptListener(core);
             core.Listener = listener;
@@ -192,7 +192,7 @@ namespace UsdBrain.Tests
         {
             byte[] brainBytes = Env.Fixture("ball.brainexec");
             using var program = BrainProgram.Load(brainBytes);
-            using var core = new BrainCharacterCore(program, brainBytes, Env.Fixture("ball.rigexec"),
+            using var core = new BrainCharacterCore(program, Env.Fixture("ball.rigexec"),
                                                     new RigSpaceConversion(RigUpAxis.Y, 1.0));
             var listener = new ScriptListener(core);
             core.Listener = listener;
@@ -279,7 +279,7 @@ namespace UsdBrain.Tests
         {
             byte[] brainBytes = Env.Fixture("ball.brainexec");
             using var program = BrainProgram.Load(brainBytes);
-            using var core = new BrainCharacterCore(program, brainBytes, Env.Fixture("ball.rigexec"),
+            using var core = new BrainCharacterCore(program, Env.Fixture("ball.rigexec"),
                                                     new RigSpaceConversion(RigUpAxis.Z, 0.01));
             var listener = new QuietListener(core);
             core.Listener = listener;

@@ -53,6 +53,7 @@ constexpr uint8_t kManipCommitCount = 4;
 constexpr uint8_t kOnTripCount = 3;
 constexpr uint8_t kBridgeKindCount = 2;
 constexpr uint8_t kJointSourceCount = 3;
+constexpr uint8_t kUpAxisCount = 2;
 
 // Fewest bytes one element of each kind encodes to (strings and nested
 // vectors empty). A count is refused unless count * this fits in the
@@ -685,6 +686,8 @@ IoPayload(A &a, typename A::template Arg<Program> &p)
         a.U32(p.manipLayerInput);
         a.Bool(p.manipPauseWhileHeld, "the manip pauseWhileHeld flag");
         a.F64(p.innerRate);
+        a.Enum(p.upAxis, kUpAxisCount, "the up axis");
+        a.F64(p.metersPerUnit);
         IoTable(a, p.inertializers, kInertializeMin, "the inertializer table");
         IoTable(a, p.safeties, kSafetyMin, "the safety table");
         IoTable(a, p.bridges, kBridgeMin, "the bridge table");
@@ -694,7 +697,8 @@ IoPayload(A &a, typename A::template Arg<Program> &p)
 /// Format 1 to 2: decodes the version 1 payload, in which none of the
 /// fields version 2 added exist, and encodes the same program as version
 /// 2 with those fields at their defaults (no clip on any layer drive, no
-/// inertializers, manip commit none, inner rate 0, no safeties, no
+/// inertializers, manip commit none, inner rate 0, USD's fallback stage
+/// conventions (up axis Y, 0.01 metres per unit), no safeties, no
 /// bridges). The program is not validated here: ReadProgram validates the
 /// result as it does any file.
 bool

@@ -111,6 +111,17 @@ public:
     /// Capsule locomotion: desired velocity (character space, metres per
     /// second) for this tick of \p dt seconds.
     virtual void MoveCapsule(const float velocity[3], float dt) = 0;
+    /// MoveCapsule with the index of the capsule Locomotion output it comes
+    /// from, which is what the runtime calls, once per active capsule
+    /// output in output order. The default forwards to MoveCapsule, so a
+    /// host written before it existed is unchanged; a host with several
+    /// capsule outputs overrides this one to tell them apart.
+    virtual void MoveCapsuleOutput(uint32_t output, const float velocity[3],
+                                   float dt)
+    {
+        (void)output;
+        MoveCapsule(velocity, dt);
+    }
     /// A drag on rig input \p rigInput was released on this tick:
     /// \p value is the last value it held and \p commit the program's
     /// ManipCommit, which says what the host should keep of it (none,
@@ -136,13 +147,14 @@ struct SlotMeta {
 
 /// One recorded input, for replay, rollback and golden tests.
 struct InputEvent {
-    enum class Kind : uint8_t { Input, Drag, Tap, SensorAnswer, SourceEnabled };
+    enum class Kind : uint8_t { Input, Drag, Tap, SensorAnswer, SourceEnabled, Held };
     Kind kind = Kind::Input;
     /// The tick that consumed it; for SensorAnswer the tick whose query
     /// took the answer (it lands in the slot one tick later).
     uint64_t tick = 0;
     uint32_t index = 0;  // channel, rig input, tap, sensor or source
-    /// Input: source; Drag: held (0 or 1); SourceEnabled: enabled (0 or 1)
+    /// Input: source; Drag, Held: held (0 or 1); SourceEnabled: enabled
+    /// (0 or 1)
     uint32_t source = 0;
     float confidence = 1;
     Value value;
@@ -199,9 +211,22 @@ public:
     /// release of an input with no drag behind it that no output targets.
     bool PushDrag(uint32_t rigInput, const Value &value, bool held);
 
-    /// The rig host inputs a drag is holding as of the last tick, in
-    /// ascending order: the ones behind the manip held flag. Returns
-    /// their number and writes at most \p cap of them to \p out.
+    /// Marks rig host input \p rigInput held, or no longer held, from
+    /// outside the brain: for a host that applies a manipulation itself
+    /// (a DCC that keys the dragged value) and only wants the brain to
+    /// know. Sampled at the next tick boundary, like PushDrag; a later
+    /// call before the tick replaces an earlier one. While held, the input
+    /// counts toward the manip held flag and GetHeldRigInputs, exactly as
+    /// a held drag does; nothing else changes: the brain's own write to
+    /// the input still goes out, pauseWhileHeld does not pause it, and no
+    /// release is reported. Independent of PushDrag on the same input.
+    /// Part of a snapshot and of a recording (InputEvent::Kind::Held).
+    /// False, changing nothing, only for kNone.
+    bool SetHeld(uint32_t rigInput, bool held);
+
+    /// The rig host inputs a drag or SetHeld is holding as of the last
+    /// tick, in ascending order: the ones behind the manip held flag.
+    /// Returns their number and writes at most \p cap of them to \p out.
     size_t GetHeldRigInputs(uint32_t *out, size_t cap) const;
 
     /// Tap \p tap's value from the rig's last evaluation. Several feeds
@@ -229,6 +254,10 @@ public:
 
     uint64_t GetTick() const; // ticks run so far
     float GetDt() const;
+    /// The seed the instance was created with (Program::seed unless Create
+    /// was given another): what its random ops draw from, and part of what
+    /// a snapshot must match to restore.
+    uint64_t GetSeed() const;
 
     const Value &GetSlot(uint32_t slot) const;
     SlotMeta GetSlotMeta(uint32_t slot) const;
@@ -258,6 +287,19 @@ public:
     /// state. Returns the size needed; writes only when \p cap is large
     /// enough.
     size_t Snapshot(uint8_t *out, size_t cap) const;
+    /// An upper bound of Snapshot's size over every state this instance
+    /// can be in while at most \p dragOnlyInputs rig inputs that no output
+    /// of the program writes are dragged, blending back from a drag or
+    /// held by SetHeld (PushDrag or SetHeld on such an input adds one
+    /// entry to the state until its release blend ends and its hold is
+    /// cleared). A constant of the instance, so a rollback
+    /// buffer can be sized once; the parts of a snapshot that vary are
+    /// the transitions fired in the last tick (at most the sum of the
+    /// reachable machines' maxTransitionsPerTick), the pushes pending for
+    /// the next tick (at most one per In channel and source) and those
+    /// drag-only inputs. A host that lets any rig input be dragged passes
+    /// the rig's host input count. Saturates at SIZE_MAX.
+    size_t GetSnapshotMaxSize(size_t dragOnlyInputs) const;
     /// False, changing nothing, for bytes from another program (one whose
     /// content differs at all, even with tables of the same sizes),
     /// another seed or another snapshot layout, and for damaged bytes or

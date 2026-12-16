@@ -192,6 +192,14 @@ Brain::Impl::SampleInputs()
     }
 
     auto sample = [this](TargetState &t) {
+        if (t.hostHeldPending) {
+            if (recording)
+                Record(events, InputEvent::Kind::Held, state.tick, t.rigInput,
+                       t.hostHeldNext, 1, Value());
+            t.hostHeld = t.hostHeldNext;
+            t.hostHeldPending = false;
+            t.hostHeldNext = false;
+        }
         if (!t.pending)
             return;
         if (recording)
@@ -507,9 +515,9 @@ Brain::Impl::CommitSlots()
     if (p.manipHeldSlot != kNone) {
         bool held = false;
         for (const TargetState &t : st.targets)
-            held |= t.dragMode == kDragHeld;
+            held |= t.dragMode == kDragHeld || t.hostHeld;
         for (const TargetState &t : st.extraTargets)
-            held |= t.dragMode == kDragHeld;
+            held |= t.dragMode == kDragHeld || t.hostHeld;
         WriteSlot(p.manipHeldSlot, Value::Bool(held), 1, kNone);
     }
 }

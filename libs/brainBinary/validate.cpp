@@ -491,6 +491,10 @@ ValidateProgram(const Program &p, std::string *error)
                "input is named");
     if (!std::isfinite(p.innerRate) || p.innerRate < 0 || p.innerRate > 100000)
         c.Fail("the inner rate must be in [0, 100000] Hz");
+    if (uint8_t(p.upAxis) > uint8_t(UpAxis::Z))
+        c.Fail("the up axis is unknown");
+    if (!std::isfinite(p.metersPerUnit) || !(p.metersPerUnit > 0))
+        c.Fail("metersPerUnit must be finite and above 0");
     for (const SlotDef &s : p.slots) {
         if (uint8_t(s.type) >= kValueTypeCount)
             c.Fail("slot '" + s.label + "' has an unknown type");

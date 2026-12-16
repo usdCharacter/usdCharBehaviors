@@ -16,7 +16,7 @@
 namespace brain {
 
 inline constexpr int kOpMaxInputs = 4;
-inline constexpr int kOpMaxOutputs = 2;
+inline constexpr int kOpMaxOutputs = 3;
 
 struct OpContext {
     float dt = 0;        // seconds per tick, fixed

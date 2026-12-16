@@ -143,6 +143,21 @@ RigHost::MoveCapsule(const float velocity[3], float dt)
 }
 
 void
+RigHost::MoveCapsuleOutput(uint32_t output, const float velocity[3], float dt)
+{
+    if (_other)
+        _other->MoveCapsuleOutput(output, velocity, dt);
+}
+
+void
+RigHost::OnDragReleased(uint32_t rigInput, const Value &value,
+                        ManipCommit commit)
+{
+    if (_other)
+        _other->OnDragReleased(rigInput, value, commit);
+}
+
+void
 RigHost::ClearErrors()
 {
     _failureCount = 0;

@@ -96,6 +96,20 @@ public:
     bool Read(const rigExec::RigExecRuntimeReader &reader, RigInputFn rigInput,
               void *ctx, double *angles, size_t count);
 
+    /// Read over joint matrices the caller already copied out of
+    /// \p reader after its last Execute: \p poses and \p rests hold 16
+    /// doubles per joint (the reader's float matrices widened, row-major,
+    /// in its joint order), \p jointCount joints each; they may be null
+    /// when the bridge has no PoseMatrix joint. Allocates nothing (an
+    /// OpOutput joint reads through a scratch reserved at Create), so a
+    /// host that keeps the matrices anyway (brain_rig_c does) reads the
+    /// angles without the allocation Read makes. The same angles as Read,
+    /// bit for bit, for the same matrices.
+    bool ReadMatrices(const rigExec::RigExecRuntimeReader &reader,
+                      const double *poses, const double *rests,
+                      size_t jointCount, RigInputFn rigInput, void *ctx,
+                      double *angles, size_t count);
+
 private:
     /// Create's key to the constructor: nothing else can make one.
     struct _FactoryTag {

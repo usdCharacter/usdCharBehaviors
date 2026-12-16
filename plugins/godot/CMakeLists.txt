@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
 project(usdBrainGodot VERSION 0.1.0 LANGUAGES C CXX)
 
-# The Godot plugin of usdBrain: a GDExtension over brain_c (linked
-# statically) and rigExecRuntime. It is built on its own, against an
-# installed usdBrain package and the rigExec SDK:
+# The Godot plugin of usdBrain: a GDExtension over brain_c and the rig
+# bridge brain_rig_c (usdBrain::brain_rig_c_static, linked statically: the
+# rig code the Unity and Unreal plugins call through the shared library).
+# It is built on its own, against an installed usdBrain package and the
+# rigExec SDK:
 #
 #   cmake -S plugins/godot -B <build> \
 #         -DCMAKE_PREFIX_PATH="<usdbrain-prefix>;<rigexec-prefix>"
@@ -35,15 +37,17 @@ set(USDBRAIN_GODOT_USE_BUILD_PROFILE ON CACHE BOOL
 
 find_package(usdBrain CONFIG REQUIRED)
 find_package(rigExec CONFIG REQUIRED)
-if (NOT TARGET usdBrain::brain_c_static)
-    message(FATAL_ERROR "the usdBrain package has no brain_c_static target")
+if (NOT TARGET usdBrain::brain_rig_c_static)
+    message(FATAL_ERROR
+        "the usdBrain package has no brain_rig_c_static target: build it with "
+        "USDBRAIN_WITH_RIGEXEC=ON")
 endif()
 
 # brain_c.h may gain callbacks and lookups (brain_host only grows at its
 # end). What this copy of the header has is detected, so the plugin builds
 # against the first API version and uses the later additions when present.
 include(CheckCXXSourceCompiles)
-get_target_property(_brain_c_includes usdBrain::brain_c_static INTERFACE_INCLUDE_DIRECTORIES)
+get_target_property(_brain_c_includes usdBrain::brain_rig_c_static INTERFACE_INCLUDE_DIRECTORIES)
 set(CMAKE_REQUIRED_INCLUDES ${_brain_c_includes})
 set(CMAKE_REQUIRED_DEFINITIONS -DBRAIN_C_STATIC)
 # Compile only: the checks are about declarations, not about linking.
@@ -104,10 +108,9 @@ target_include_directories(usdbrain_godot_core PUBLIC src)
 target_compile_definitions(usdbrain_godot_core PUBLIC ${USDBRAIN_GODOT_API_DEFINES})
 target_compile_options(usdbrain_godot_core PRIVATE
     ${USDBRAIN_GODOT_WARNINGS} ${USDBRAIN_GODOT_EXACT_FP})
-target_link_libraries(usdbrain_godot_core PUBLIC
-    usdBrain::brain_c_static
-    rigExec::rigExecRuntime
-    rigExec::rigExecBuiltins)
+# brain_rig_c_static brings brain_c, brainRig's TapReader and rigExec's
+# static runtime, and links rigExecBuiltins and rigExecOpCore.
+target_link_libraries(usdbrain_godot_core PUBLIC usdBrain::brain_rig_c_static)
 
 # The shared rigExec libraries the extension loads beside itself.
 set(USDBRAIN_GODOT_RUNTIME_LIBS rigExec::rigExecOpCore rigExec::rigExecBuiltins)

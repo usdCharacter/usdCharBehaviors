@@ -11,8 +11,11 @@ namespace UsdBrain.Interop
         /// <summary>Statically linked into the player on iOS, tvOS and WebGL.</summary>
         public const string Name = "__Internal";
 #else
-        /// <summary>usdbrain_unity.dll, libusdbrain_unity.so or libusdbrain_unity.dylib / .bundle.</summary>
-        public const string Name = "usdbrain_unity";
+        /// <summary>
+        /// The usdBrain package's brain_rig_c library (brain_c.h and the rig bridge
+        /// brain_rig_c.h): brain_rig_c.dll, libbrain_rig_c.so or libbrain_rig_c.dylib.
+        /// </summary>
+        public const string Name = "brain_rig_c";
 #endif
     }
 
@@ -28,7 +31,8 @@ namespace UsdBrain.Interop
     public static unsafe class BrainC
     {
         public const uint None = 0xffffffffu;
-        public const uint ApiVersion = 1;
+        /// <summary>BRAIN_C_API_VERSION of the brain_c.h these bindings follow.</summary>
+        public const uint ApiVersion = 2;
 
         [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint brain_api_version();
@@ -124,6 +128,8 @@ namespace UsdBrain.Interop
         public static extern int brain_set_source_enabled(IntPtr brain, uint source, int enabled);
         [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
         public static extern int brain_get_source_enabled(IntPtr brain, uint source);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int brain_set_held(IntPtr brain, uint rigInput, int held);
         [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
         public static extern uint brain_held_rig_inputs(IntPtr brain, uint* inputs, uint cap);
         [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
@@ -226,5 +232,99 @@ namespace UsdBrain.Interop
         public static extern int brain_joint_loop_reset(IntPtr loop, double* positions, double* efforts, uint count);
         [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
         public static extern byte brain_joint_loop_trip(IntPtr loop);
+
+        // ---- API version 2 ----------------------------------------------------------------
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int brain_api_has(byte* name);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern byte brain_program_up_axis(IntPtr program);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern double brain_program_meters_per_unit(IntPtr program);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern byte brain_program_channel_semantic(IntPtr program, uint channel);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int brain_program_channel_range(IntPtr program, uint channel, float* min, float* max);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern byte brain_program_source_kind(IntPtr program, uint source);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int brain_program_source_priority(IntPtr program, uint source);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int brain_program_source_enabled(IntPtr program, uint source);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int brain_program_source_is_upstream(IntPtr program, uint source);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern byte brain_program_tap_reduce(IntPtr program, uint tap);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern float brain_program_tap_confidence(IntPtr program, uint tap);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_find_output(IntPtr program, byte* label);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_output_rig_input(IntPtr program, uint output);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_output_event_window(IntPtr program, uint output);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_output_payload_count(IntPtr program, uint output);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_output_payload_slot(IntPtr program, uint output, uint k);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern byte brain_program_output_locomotion_mode(IntPtr program, uint output);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_entry_machine(IntPtr program);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_find_machine(IntPtr program, byte* label);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_machine_parent_state(IntPtr program, uint machine);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_machine_initial_state(IntPtr program, uint machine);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_state_machine(IntPtr program, uint state);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_state_child_machine(IntPtr program, uint state);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_find_state(IntPtr program, uint machine, byte* label);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_transition_count(IntPtr program);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern IntPtr brain_program_transition_label(IntPtr program, uint transition);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_program_transition_target(IntPtr program, uint transition);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern uint brain_get_fired_transitions(IntPtr brain, uint* transitions, uint cap);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int brain_is_blending(IntPtr brain, uint machine);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int brain_get_slot_meta(IntPtr brain, uint slot, ulong* tick, float* confidence, uint* source);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern float brain_get_dt(IntPtr brain);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern UIntPtr brain_snapshot_max_size(IntPtr brain, uint dragOnlyInputs);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int brain_set_recording(IntPtr brain, int on);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int brain_is_recording(IntPtr brain);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern UIntPtr brain_recording_count(IntPtr brain);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern UIntPtr brain_read_recording(IntPtr brain, UIntPtr first, BrainInputEvent* events, UIntPtr cap);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern void brain_clear_recording(IntPtr brain);
+        [DllImport(BrainLibrary.Name, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int brain_replay_next_tick(IntPtr brain, BrainInputEvent* events, UIntPtr count);
+    }
+
+    /// <summary>
+    /// brain_input_event: one recorded input (48 bytes, explicit offsets as the header
+    /// gives them).
+    /// </summary>
+    [StructLayout(LayoutKind.Explicit, Size = 48)]
+    public struct BrainInputEvent
+    {
+        /// <summary>A brain_input_event_kind: input, drag, tap, sensor answer, source switch.</summary>
+        [FieldOffset(0)] public byte Kind;
+        [FieldOffset(4)] public uint Index;
+        [FieldOffset(8)] public ulong Tick;
+        [FieldOffset(16)] public uint Source;
+        [FieldOffset(20)] public float Confidence;
+        [FieldOffset(24)] public BrainValue Value;
     }
 }

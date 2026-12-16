@@ -1,15 +1,21 @@
-# Tests of usdbrain_unreal and of the Unreal plugin's engine-independent core.
-# They need a usdBrain source tree (USDBRAIN_SOURCE_DIR) for the shared test
-# headers (tests/exampleBrain.h, tests/rigSupport.h) and the rig fixture.
-if (NOT USDBRAIN_SOURCE_DIR OR NOT EXISTS "${USDBRAIN_SOURCE_DIR}/tests/exampleBrain.h")
+# Tests of the Unreal plugin's engine-independent core and of its use of
+# brain_rig_c. They need a usdBrain source tree (USDBRAIN_SOURCE_DIR) for
+# the fixture writer (tests/brainE2ERigFixtures.cpp, which the repository's
+# own rig bridge tests use too), its shared headers and the rig fixture.
+if (NOT USDBRAIN_SOURCE_DIR OR NOT EXISTS "${USDBRAIN_SOURCE_DIR}/tests/brainE2ERigFixtures.cpp")
     message(FATAL_ERROR
         "USDBRAIN_UNREAL_BUILD_TESTS needs USDBRAIN_SOURCE_DIR, a usdBrain source tree")
 endif()
 
 set(_core_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../UsdBrain/Source/UsdBrainRuntime/Private/Core")
 file(GLOB _core_sources CONFIGURE_DEPENDS "${_core_dir}/*.cpp")
-get_target_property(_brain_c_includes usdBrain::brain_c_static INTERFACE_INCLUDE_DIRECTORIES)
+get_target_property(_brain_c_includes usdBrain::brain_rig_c INTERFACE_INCLUDE_DIRECTORIES)
 
+if (MSVC)
+    set(_warnings /W4)
+else()
+    set(_warnings -Wall -Wextra -Wshadow)
+endif()
 # The core, built as Unreal builds it: no exceptions, no RTTI, warnings as
 # errors (Unreal's own warning set is stricter than -Wall about shadowing
 # and conversions).
@@ -25,7 +31,7 @@ target_compile_options(usdbrain_unreal_core PRIVATE ${_core_flags})
 
 # The fixtures: the published ball rig, a brain authored against it, and
 # the example brain. Written at test time, before every other test.
-add_executable(brainRigFixtures fixtureGen.cpp)
+add_executable(brainRigFixtures "${USDBRAIN_SOURCE_DIR}/tests/brainE2ERigFixtures.cpp")
 target_include_directories(brainRigFixtures PRIVATE "${USDBRAIN_SOURCE_DIR}/tests")
 target_link_libraries(brainRigFixtures PRIVATE
     usdBrain::brainCompile usdBrain::brainRig usdBrain::brainBinary
@@ -41,13 +47,14 @@ target_link_libraries(testUnrealCore PRIVATE usdbrain_unreal_core)
 target_compile_options(testUnrealCore PRIVATE ${_core_flags})
 add_test(NAME unrealCore COMMAND testUnrealCore)
 
-# The shim through its C API, compared with the C++ libraries run directly.
+# The plugin's loop through brain_rig_c, compared with the C++ libraries
+# run directly, with the core's clock and basis conversion.
 add_executable(testUnrealShim testShim.cpp)
 target_link_libraries(testUnrealShim PRIVATE
-    usdbrain_unreal usdbrain_unreal_core
+    usdBrain::brain_rig_c usdbrain_unreal_core
     usdBrain::brainRuntime usdBrain::brainRig usdBrain::brainBinary
     rigExec::rigExecRuntime rigExec::rigExecBuiltins)
-target_compile_options(testUnrealShim PRIVATE ${USDBRAIN_UNREAL_WARNINGS})
+target_compile_options(testUnrealShim PRIVATE ${_warnings})
 add_test(NAME unrealShim COMMAND testUnrealShim "${_fixtures}")
 set_tests_properties(unrealShim PROPERTIES FIXTURES_REQUIRED unrealFixtureFiles)
 
@@ -71,10 +78,13 @@ endif()
 add_test(NAME unrealPoseHandoff COMMAND testUnrealPoseHandoff)
 set_tests_properties(unrealPoseHandoff PROPERTIES ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1")
 
-# What the shared library exports: brain_* only.
-if (UNIX)
+# What the staged library exports: brain_* of its three headers, nothing else
+# (the repository's own symbol check, run on the library the plugin ships).
+find_program(USDBRAIN_UNREAL_NM NAMES nm)
+if (UNIX AND USDBRAIN_UNREAL_NM)
     add_test(NAME unrealExports
-        COMMAND "${CMAKE_COMMAND}" "-DLIBRARY=$<TARGET_FILE:usdbrain_unreal>"
-                "-DHEADERS=${_brain_c_includes}/brain_c.h|${CMAKE_CURRENT_SOURCE_DIR}/../include/brain_rig.h"
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/checkExports.cmake")
+        COMMAND "${CMAKE_COMMAND}" "-DNM=${USDBRAIN_UNREAL_NM}"
+                "-DLIBRARY=$<TARGET_FILE:usdBrain::brain_rig_c>"
+                "-DHEADER=${USDBRAIN_SOURCE_DIR}/capi/brain_c.h|${USDBRAIN_SOURCE_DIR}/capi/brain_trace_c.h|${USDBRAIN_SOURCE_DIR}/capi/brain_rig_c.h"
+                -P "${USDBRAIN_SOURCE_DIR}/capi/tests/checkSymbols.cmake")
 endif()

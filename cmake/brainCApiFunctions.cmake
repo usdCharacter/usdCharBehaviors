@@ -31,7 +31,8 @@ function(brain_c_api_functions header out)
     # Every use of the macro outside the preprocessor lines is a
     # declaration this found.
     string(REGEX REPLACE "#[ \t]*define[ \t]+BRAIN_C_API[^\n]*" "" _rest "${_text}")
-    string(REGEX MATCHALL "BRAIN_C_API" _uses "${_rest}")
+    # The bare macro only: BRAIN_C_API_VERSION in a comment is no use.
+    string(REGEX MATCHALL "BRAIN_C_API([^A-Za-z0-9_]|$)" _uses "${_rest}")
     list(LENGTH _uses _use_count)
     # "defined(BRAIN_C_BUILD)" and the like do not contain the bare macro.
     if (NOT _use_count EQUAL _count)

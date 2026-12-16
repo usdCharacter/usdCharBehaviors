@@ -5,7 +5,7 @@
 #include "RigProgramAsset.h"
 #include "UsdBrainRuntimeModule.h"
 
-#include "brain_rig.h"
+#include "brain_rig_c.h"
 
 namespace
 {
@@ -46,7 +46,7 @@ bool CheckProgramAgainst(const brain_program* Program, const URigProgramAsset* R
     {
         OutError = UsdBrain::TakeNativeError(Error, TEXT("the program does not fit the rig"));
     }
-    brain_rig_free(NativeRig);
+    brain_rig_close(NativeRig);
     return bOk;
 }
 } // namespace

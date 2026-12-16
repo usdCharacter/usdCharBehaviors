@@ -98,27 +98,19 @@ bool UBrainComponent::AnswerSensor_Implementation(int32 Sensor, FBrainValue& Res
     FRotator EyesRotation;
     Owner->GetActorEyesViewPoint(Origin, EyesRotation);
     FVector Forward = Binding.Kind == static_cast<uint8>(ESensorKind::Sight) ? EyesRotation.Vector() : Owner->GetActorForwardVector();
-    uint8 OriginKind = 0;
-    double OriginValues[16];
-    if (Binding.OriginInput != BRAIN_NONE && State->Driver &&
-        brain_rig_driver_last_input(State->Driver, Binding.OriginInput, &OriginKind, OriginValues))
+    // The value the brain last wrote to the origin input, before its
+    // conversion to the input's kind: a Float3 point (a matrix input's
+    // translation is written from one too).
+    brain_value OriginValue;
+    if (Binding.OriginInput != BRAIN_NONE && State->Brain &&
+        brain_get_last_rig_write(State->Brain, Binding.OriginInput, &OriginValue) &&
+        OriginValue.type == BRAIN_FLOAT3)
     {
-        const double* Point = nullptr;
-        if (OriginKind == 4) // matrix4d: the translation row
-        {
-            Point = OriginValues + 12;
-        }
-        else if (OriginKind == 6 || OriginKind == 7) // double3, float3
-        {
-            Point = OriginValues;
-        }
-        if (Point)
-        {
-            double Local[3];
-            State->RigBasis.PointToUnreal(Point, Local);
-            const FVector ComponentPoint(Local[0], Local[1], Local[2]);
-            Origin = CharacterSpace ? CharacterSpace->GetComponentTransform().TransformPosition(ComponentPoint) : ComponentPoint;
-        }
+        const double Point[3] = {OriginValue.f[0], OriginValue.f[1], OriginValue.f[2]};
+        double Local[3];
+        State->RigBasis.PointToUnreal(Point, Local);
+        const FVector ComponentPoint(Local[0], Local[1], Local[2]);
+        Origin = CharacterSpace ? CharacterSpace->GetComponentTransform().TransformPosition(ComponentPoint) : ComponentPoint;
     }
 
     FCollisionQueryParams Params(SCENE_QUERY_STAT(UsdBrainSensor), false, Owner);

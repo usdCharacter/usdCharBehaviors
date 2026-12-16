@@ -3,7 +3,9 @@
 usdBrain turns an authored brain into a compiled program, and ticks that
 program against a rig. This page covers the pipeline, the rule that keeps
 OpenUSD out of the runtime, and how the libraries depend on each other.
-What one tick does is in [tick.md](tick.md).
+What one tick does is in [tick.md](tick.md); how a DCC runs a brain on a
+live stage and bakes it is in [dcc.md](dcc.md); debugger recordings are in
+[trace.md](trace.md).
 
 ## The pipeline
 
@@ -67,7 +69,15 @@ Stage by stage:
    - `brain::RigHost` (brainRig) over `rigExec::RigExecHostInputs`, which the
      `.rigexec` reader and a DCC's evaluator adapter both implement;
    - the callback host inside `brain_c`, over an engine's C function
-     pointers (`brain_host`).
+     pointers (`brain_host`); the rig bridge of `brain_rig_c`
+     (`brain_rig_make_host`) puts brainRig's `RigHost` behind those
+     callbacks for an engine that plays a `.rigexec`.
+
+   A third wraps either: `brain::TraceHost` (brainTrace) forwards every
+   call and, while a `TraceRecorder` is attached, logs it into a
+   `.braintrace` recording ([trace.md](trace.md)), which `TraceReader`
+   seeks, resumes and `VerifyTrace` re-simulates bit for bit (the
+   `braintrace` tool, `tools/braintrace`; `brain_trace_c.h` from C).
 
    Values come back from the rig as taps: `brain::TapReader` (brainRig)
    reads the rig's published op outputs after each evaluation and the caller
@@ -85,10 +95,13 @@ taps->Visit([&](uint32_t tap, const brain::Value &v) { brain->FeedTap(tap, v); }
 ## The USD boundary
 
 The rule: **brainBinary, brainOps, brainCompile, brainRuntime, brainRobot,
-brainRig, brainRigOps and brain_c include no OpenUSD header and name no
-OpenUSD type.** OpenUSD stays on the authoring side: the schemas
-(`libs/usdBrain`), the scene walk (`libs/brainLoader`) and the compiler
-front end (`tools/brainc`).
+brainRig, brainRigOps, brainTrace and brain_c include no OpenUSD header and
+name no OpenUSD type.** OpenUSD stays on the authoring side: the schemas
+(`libs/usdBrain`), the scene walk (`libs/brainLoader`), the compiler front
+end (`tools/brainc`), and the DCC live binding (`libs/brainScene`,
+`tools/brainbake`; [dcc.md](dcc.md)), and the translators to engine
+assets (`translators/`, `brainxlate`;
+[translators/README.md](../translators/README.md)).
 An engine that ships a `.brainexec` links no OpenUSD and no TBB.
 
 Rules that follow from it:
@@ -111,7 +124,7 @@ Three checks, all registered with ctest; the first also runs in every build.
 
 | Check | What it does | When |
 |---|---|---|
-| `boundaryNoUsdHeaders` | `cmake/checkNoUsdHeaders.cmake` scans every C and C++ source and header under `libs/brainBinary`, `libs/brainOps`, `libs/brainCompile`, `libs/brainRuntime`, `libs/brainRig`, `libs/brainRigOps`, `libs/brainRobot`, `capi`, `tests`, `tools` (without `tools/brainc`, which is USD-bound) and `cmake/consumerTest`. Outside comments, it refuses an `#include` of `pxr/` in either form (`<pxr/...>`, `"pxr/..."`) and the identifiers `SdfPath`, `TfToken`, `VtValue`, `UsdStage`, `UsdPrim` as whole words. Each hit is reported as `file:line`. | target `boundaryNoUsdHeadersCheck`, part of `ALL` and a dependency of every band library, so the build stops before compiling; ctest; `bin/lint` |
+| `boundaryNoUsdHeaders` | `cmake/checkNoUsdHeaders.cmake` scans every C and C++ source and header under `libs/brainBinary`, `libs/brainOps`, `libs/brainCompile`, `libs/brainRuntime`, `libs/brainRig`, `libs/brainRigOps`, `libs/brainRobot`, `libs/brainTrace`, `capi`, `tests`, `tools` (without `tools/brainc` and `tools/brainbake`, which are USD-bound) and `cmake/consumerTest`. Outside comments, it refuses an `#include` of `pxr/` in either form (`<pxr/...>`, `"pxr/..."`) and the identifiers `SdfPath`, `TfToken`, `VtValue`, `UsdStage`, `UsdPrim` as whole words. Each hit is reported as `file:line`. | target `boundaryNoUsdHeadersCheck`, part of `ALL` and a dependency of every band library, so the build stops before compiling; ctest; `bin/lint` |
 | `boundaryNoUsdLinkage` | `cmake/checkNoUsdLinkage.cmake` inspects the built `brain_c` shared library: `ldd` and `readelf -d` must show no dependency named `libusd_*`, `libpxr*` or `libtbb*`, and `nm -D` no undefined symbol of the `pxr` namespace. | ctest, on Linux. Skipped (not failed) when the `brain_c` target is not in the build, the host is not Linux, or none of the tools is installed |
 | `boundaryCheckSelfTest` | `cmake/checkNoUsdHeadersSelfTest.cmake` runs the scanner on scratch directories: planted violations (both include forms, each identifier position, after block comments, beside strings, inside macro continuations) must fail with the right `file:line`, and files with the words only in comments, in longer identifiers or in prose must pass. | ctest; `bin/lint` |
 
@@ -193,7 +206,8 @@ the compiler may not fuse or reorder float operations.
 | Version | Defined in | Read by |
 |---|---|---|
 | `.brainexec` format | `kBrainFormatVersion`, `libs/brainBinary/program.h` | the root `CMakeLists.txt` (regex), exported as `usdBrain_FORMAT_VERSION`; `brain_format_version()` |
-| C API | `BRAIN_C_API_VERSION`, `capi/brain_c.h` | the root `CMakeLists.txt` (regex), exported as `usdBrain_C_API_VERSION`; `brain_api_version()` |
+| C API | `BRAIN_C_API_VERSION`, `capi/brain_c.h` | the root `CMakeLists.txt` (regex), exported as `usdBrain_C_API_VERSION`; `brain_api_version()`, and `brain_api_has()` for single additions ([versions](c-api.md#versions)) |
+| Rig bridge C API | `BRAIN_RIG_C_API_VERSION`, `capi/brain_rig_c.h` | the same, exported as `usdBrain_RIG_C_API_VERSION`; `brain_rig_api_version()` |
 | `.rigexec` format | `RigExecFormatVersion`, rigExec's `rigExecBinary/format.h` | brainRig (`MakeRigPin`, `CheckRigPin`); the root `CMakeLists.txt` reads it from the installed header, exported as `usdBrain_RIGEXEC_FORMAT_VERSION` |
 | Op registry ABI | `kRigExecRegistryAbiVersion`, rigExec's `rigExec/api/registry.h` | the same, exported as `usdBrain_RIGEXEC_REGISTRY_ABI_VERSION` |
 

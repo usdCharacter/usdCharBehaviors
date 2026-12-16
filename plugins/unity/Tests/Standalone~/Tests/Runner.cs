@@ -67,9 +67,9 @@ namespace UsdBrain.Tests
         {
             NativeDir = Path.GetFullPath(nativeDir);
             FixtureDir = Path.GetFullPath(fixtureDir);
-            string file = OperatingSystem.IsWindows() ? "usdbrain_unity.dll"
-                        : OperatingSystem.IsMacOS() ? "libusdbrain_unity.dylib"
-                        : "libusdbrain_unity.so";
+            string file = OperatingSystem.IsWindows() ? "brain_rig_c.dll"
+                        : OperatingSystem.IsMacOS() ? "libbrain_rig_c.dylib"
+                        : "libbrain_rig_c.so";
             s_library = NativeLibrary.Load(Path.Combine(NativeDir, file));
             NativeLibrary.SetDllImportResolver(typeof(BrainC).Assembly, (name, assembly, path) =>
                 name == BrainLibrary.Name ? s_library : IntPtr.Zero);

@@ -74,10 +74,11 @@ TestDefaultRoundTrip()
     std::vector<uint8_t> bytes;
     CHECK(WriteProgram(empty, &bytes, &error));
     // Header, the fixed fields, fourteen empty tables, the format 2 tail
-    // (manip commit, layer input, pause flag, inner rate, three empty
-    // tables), checksum.
+    // (manip commit, layer input, pause flag, inner rate, up axis,
+    // metersPerUnit, three empty tables), checksum.
     CHECK(bytes.size() == internal::kV1SlotCountOffset + 14 * 4 +
-                              (1 + 4 + 1 + 8 + 3 * 4) + internal::kChecksumSize);
+                              (1 + 4 + 1 + 8 + 1 + 8 + 3 * 4) +
+                              internal::kChecksumSize);
     Program back = BuildRichProgram();
     CHECK(ReadExact(bytes, &back, &error));
     CHECK(ProgramsEqual(empty, back));

@@ -213,7 +213,7 @@ namespace UsdBrain.Tests
         {
             byte[] brainBytes = Env.Fixture("ball.brainexec");
             using var program = BrainProgram.Load(brainBytes);
-            using var core = new BrainCharacterCore(program, brainBytes, Env.Fixture("ball.rigexec"),
+            using var core = new BrainCharacterCore(program, Env.Fixture("ball.rigexec"),
                                                     new RigSpaceConversion(RigUpAxis.Y, 0.5));
             int root = Array.FindIndex(core.Rig!.JointPaths, p => p == "/BallAsset/Rig/Joints/Root");
             Check.True(root >= 0, "the ball has a Root joint");

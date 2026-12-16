@@ -11,6 +11,7 @@
 
 #include <cinttypes>
 #include <cstring>
+#include <limits>
 
 using namespace brain;
 using namespace brainTest;
@@ -1235,6 +1236,16 @@ TestRefusals()
     p = base.p;
     p.innerRate = -1;
     refused(p, "inner rate");
+    // The stage conventions.
+    p = base.p;
+    p.upAxis = UpAxis(2);
+    refused(p, "up axis is unknown");
+    p = base.p;
+    p.metersPerUnit = 0;
+    refused(p, "metersPerUnit must be finite and above 0");
+    p = base.p;
+    p.metersPerUnit = std::numeric_limits<double>::quiet_NaN();
+    refused(p, "metersPerUnit must be finite and above 0");
 }
 
 } // namespace

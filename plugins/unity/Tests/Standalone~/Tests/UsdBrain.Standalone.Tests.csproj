@@ -4,7 +4,7 @@
        references, rollback, allocations and the pose math. A console program with its
        own small runner, so it needs no test framework package.
 
-       dotnet run -c Release -p:NativeDir=<dir of libusdbrain_unity> -p:FixtureDir=<dir> -->
+       dotnet run -c Release -p:NativeDir=<dir of libbrain_rig_c> -p:FixtureDir=<dir> -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>

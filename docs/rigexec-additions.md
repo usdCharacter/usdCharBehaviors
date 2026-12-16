@@ -204,8 +204,9 @@ time. [tick.md](tick.md#clips) has the brain's side exactly.
    sample a clip's source (an anim layer's children or a
    `UsdSkelAnimation`) into `ClipData`; triangulate a 2D blend space;
    connect the ops into the layer stack so their `values` reach avars with
-   the layer's `rigExec:blend` and influence, before IK, constraints and
-   springs as layers are today.
+   the layer's `rigExec:blend` and influence (the host input
+   `<layer>.rigExec:influence`, a float, in today's bakes), before IK,
+   constraints and springs as layers are today.
 4. **In the `.rigexec`**, three things `brainRigOpsRigexec` pins as
    missing: a step per op node, so it runs; a place for an output bound
    that comes from the rig description (or declared payload fields and a
@@ -220,3 +221,11 @@ time. [tick.md](tick.md#clips) has the brain's side exactly.
 6. **Op state in rollback.** The clip player's last time and the
    inertializer's blends are op state. A host that rolls a brain back
    needs to snapshot and restore the rig's op state with it.
+7. **Published op outputs from the bake, and taps in the native
+   evaluator.** A brain reads these ops' `weightOut`, `sampleWeights` and
+   `rootDelta` as taps. A bake publishes op outputs only with the local
+   patch `docs/usdrig-patches/0001-bake-authored-op-outputs.patch`
+   (`rigExec:bake:opOutputs` on the `RigExecRoot`), which is not upstream;
+   and the USD-bound `RigExecRigEvaluator` a DCC drives has no tap API
+   (only the op-core `RigExecEvaluator` has `SetTaps`)
+   ([compat.md](compat.md#still-needed-from-usdrig)).

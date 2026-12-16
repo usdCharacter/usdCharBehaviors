@@ -8,7 +8,7 @@
 #include "Core/BrainCoreLabels.h"
 #include "Core/BrainCorePoseHandoff.h"
 
-#include "brain_rig.h"
+#include "brain_rig_c.h"
 
 #include <vector>
 
@@ -39,7 +39,8 @@ struct FBrainSensorBinding
 struct FBrainComponentState
 {
     /** The rig and the brain bound to it (Rig and Driver are null for a
-     *  program pinned to no rig, which then owns Brain and Program). */
+     *  program pinned to no rig, which then owns Brain). The program is
+     *  loaded once and shared with the driver (OwnedProgram). */
     brain_rig* Rig = nullptr;
     brain_rig_driver* Driver = nullptr;
     brain_instance* Brain = nullptr;
@@ -95,5 +96,5 @@ struct FBrainComponentState
 
     /** Rollback: steps before this tick count are resimulation. */
     uint64 ResimulateUntilTick = 0;
-    uint32 ReportedRigFailures = 0;
+    uint64 ReportedRigFailures = 0;
 };

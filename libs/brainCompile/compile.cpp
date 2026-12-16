@@ -350,6 +350,15 @@ private:
                                " Hz is not in [0, 100000]");
         else
             p.innerRate = d.innerRate;
+        if (uint8_t(d.upAxis) > uint8_t(UpAxis::Z))
+            Error("bad-value", "the up axis is neither Y nor Z");
+        else
+            p.upAxis = d.upAxis;
+        if (!std::isfinite(d.metersPerUnit) || !(d.metersPerUnit > 0))
+            Error("bad-value", "metersPerUnit " + std::to_string(d.metersPerUnit) +
+                               " is not a finite value above 0");
+        else
+            p.metersPerUnit = d.metersPerUnit;
     }
 
     void Slots()

@@ -15,3 +15,10 @@ libs/brainOps/ops.cpp | lock | std::unique_lock<std::shared_mutex> lock(r.mutex)
 libs/brainOps/ops.cpp | lock | std::shared_lock<std::shared_mutex> lock(r.mutex);
 libs/brainOps/ops.cpp | lock | std::shared_lock<std::shared_mutex> lock(r.mutex);
 libs/brainOps/ops.cpp | lock | std::shared_lock<std::shared_mutex> lock(r.mutex);
+
+# rigExec's process-wide op registry, built once by brain_rig_init_registry
+# or the first brain_rig_open. The lock is taken there, when a rig is
+# opened, never in a tick, an execute or a tap feed.
+capi/brain_rig_c.cpp | lock | std::mutex &
+capi/brain_rig_c.cpp | lock | static std::mutex mutex;
+capi/brain_rig_c.cpp | lock | std::lock_guard<std::mutex> lock(RegistryMutex());

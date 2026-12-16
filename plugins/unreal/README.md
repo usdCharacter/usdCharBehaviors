@@ -19,10 +19,8 @@ engine-independent core are built and tested; see
 
 ```
 plugins/unreal/
-  Native/                       usdbrain_unreal: brain_c + the brain_rig C shim (CMake)
-    include/brain_rig.h         the shim's C API
-    src/brain_rig.cpp
-    tests/                      ctest: shim loop, core, TSan handoff, exports
+  Native/                       stages usdBrain's brain_rig_c library into the plugin (CMake)
+    tests/                      ctest: the loop through brain_rig_c, core, TSan handoff, exports
   UsdBrain/                     the Unreal plugin
     UsdBrain.uplugin
     Source/ThirdParty/UsdBrainNative/   External module over the prebuilt library
@@ -48,42 +46,33 @@ the STL and, in rigExec's case, exceptions and a strict exact floating-point
 rule (`-ffp-contract=off`, no fast math). Compiling them inside Unreal Build
 Tool would put all of that at the mercy of UBT's settings. Instead:
 
-- `Native/` builds **one** shared library, `usdbrain_unreal`, with the
-  platform's own toolchain: `brain_c_static` linked whole, plus `brain_rig`,
-  a small C shim over rigExecRuntime and brainRig (the brain has a C API,
-  the rig runtime does not). Only `brain_*` symbols are exported (a version
-  script on Linux, `-exported_symbol` on Mac, a generated `.def` on
-  Windows). Nothing C++ crosses it, no exception leaves it.
+- The plugin links **one** shared library, the usdBrain package's
+  `brain_rig_c` (`usdBrain::brain_rig_c`): `brain_c` plus the rig bridge
+  `brain_rig_c.h`, a C API over rigExec's runtime and brainRig (the brain
+  has a C API; the rig runtime does not), built with the platform's own
+  toolchain by the usdBrain build. It exports only the `brain_*` functions
+  of its two headers; nothing C++ crosses it, no exception leaves it.
+  `Native/` compiles nothing: it stages that library.
 - rigExec's two shared libraries (`rigExecBuiltins`, `rigExecOpCore`) are
   staged beside it.
-- The plugin includes `brain_c.h` and `brain_rig.h` and calls C.
+- The plugin includes `brain_c.h` and `brain_rig_c.h` and calls C.
 
-The Unity plugin (`plugins/unity/native/`) carries a similar shim written
-at the same time. Its prefix is the same (`brain_rig_`) and this header is
-self-contained, so the two should be merged into the repository's `capi/`
-as one rig C API.
-
-### The shim's API (`Native/include/brain_rig.h`)
-
-| Function | What it does |
-|---|---|
-| `brain_rig_api_version`, `brain_rig_rigexec_format`, `brain_rig_registry_abi` | versions of the shim and of the rigExec runtime built in (what a program's rig pin is compared with) |
-| `brain_rig_open`, `brain_rig_free` | open a `.rigexec` with the built-in op libraries (first Execute included) |
-| `brain_rig_host_input_count/_name/_kind`, `brain_rig_find_host_input`, `brain_rig_op_output_count/_name` | the rig's tables |
-| `brain_rig_table_hash`, `brain_rig_check_program` | the hash a program is pinned to; `brain_program_check_rig` against this rig |
-| `brain_rig_execute` | run the rig |
-| `brain_rig_joint_count/_path/_parent`, `brain_rig_joint_pose_matrices`, `brain_rig_joint_rest_matrices` | joints and their asset-space matrices (16 doubles, row-major, row-vector) |
-| `brain_rig_driver_create`, `brain_rig_driver_free` | a brain instance bound to a rig: loads the program, checks the pin, binds taps, creates the instance; the engine's `brain_host` gets sensors, events and capsule moves, the driver owns the rig writes |
-| `brain_rig_driver_brain`, `brain_rig_driver_program` | the `brain_instance` and `brain_program` for every other brain_c call |
-| `brain_rig_driver_step` | `brain_tick`, rig Execute, taps fed back |
-| `brain_rig_driver_evaluate`, `brain_rig_driver_taps_fed` | Execute and feed taps without a tick |
-| `brain_rig_driver_apply_pending_resets` | after `brain_restore`: reset on the rig what `brain_pending_rig_resets` lists |
-| `brain_rig_driver_last_input` | the value the brain last set on a rig input (sensor origins) |
-| `brain_rig_driver_rig_write_failures`, `brain_rig_driver_last_rig_error` | rig writes the reader refused |
+The rig bridge was written once for the three engine plugins; this plugin
+had its own shim (`brain_rig.h`) before it, which the bridge replaced. The
+calls it uses: `brain_rig_open` and the table functions at import,
+`brain_rig_check_program` for the import-time pin check,
+`brain_rig_driver_create` with the loaded `brain_program` (shared, not
+reparsed), `brain_rig_driver_step` per fixed step,
+`brain_rig_joint_pose_matrices_d` for the pose bridge,
+`brain_rig_apply_pending_resets` after a restore, `brain_rig_failure_count`
+and `brain_rig_last_error` for refused writes, and `brain_get_last_rig_write`
+for a sensor's origin. Every function is listed in
+[docs/c-api.md](../../docs/c-api.md#the-rig-bridge-brain_rig_c).
 
 ## Building the native library
 
-You need a usdBrain install built with `USDBRAIN_WITH_RIGEXEC=ON` and the
+You need a usdBrain install built with `USDBRAIN_WITH_RIGEXEC=ON` (it holds
+`brain_rig_c` and, beside it, rigExec's two shared libraries) and the
 USD-free rigExec SDK it was built against, both for the target platform.
 Placeholders: `<repo>` is this repository, `<rigexec-sdk>` the rigExec SDK
 prefix, `<usdbrain-prefix>` where usdBrain is installed.
@@ -101,7 +90,6 @@ cmake --install build\core --config Release --prefix <usdbrain-prefix>
 
 cmake -S <repo>\plugins\unreal\Native -B build\unreal-native -G "Visual Studio 17 2022" -A x64 ^
       -DCMAKE_PREFIX_PATH="<usdbrain-prefix>;<rigexec-sdk>"
-cmake --build build\unreal-native --config Release
 cmake --install build\unreal-native --config Release --prefix <repo>\plugins\unreal\UsdBrain
 ```
 
@@ -110,18 +98,18 @@ DLL frees its own strings (`brain_free_string`), so the CRT never matters
 across the boundary anyway. The install stages:
 
 ```
-UsdBrain/Source/ThirdParty/UsdBrainNative/include/brain_c.h, brain_rig.h
-UsdBrain/Source/ThirdParty/UsdBrainNative/lib/Win64/usdbrain_unreal.lib
-UsdBrain/Binaries/ThirdParty/UsdBrainNative/Win64/usdbrain_unreal.dll
+UsdBrain/Source/ThirdParty/UsdBrainNative/include/brain_c.h, brain_rig_c.h
+UsdBrain/Source/ThirdParty/UsdBrainNative/lib/Win64/brain_rig_c.lib
+UsdBrain/Binaries/ThirdParty/UsdBrainNative/Win64/brain_rig_c.dll
                                                  rigExecBuiltins.dll, rigExecOpCore.dll
 ```
 
 `UsdBrainNative.Build.cs` links the import library, marks the DLL
 delay-loaded and lists the three DLLs as runtime dependencies (packaging
 copies them). `FUsdBrainRuntimeModule::StartupModule` loads
-`rigExecOpCore.dll`, `rigExecBuiltins.dll`, then `usdbrain_unreal.dll` by
-full path, and refuses to run if the library's API versions differ from the
-headers the plugin was compiled with.
+`rigExecOpCore.dll`, `rigExecBuiltins.dll`, then `brain_rig_c.dll` by
+full path, and refuses to run if the library's API versions are older than
+the headers the plugin was compiled with.
 
 ### Linux and Mac
 
@@ -131,11 +119,10 @@ cmake -S <repo> -B build/core -DUSDBRAIN_WITH_RIGEXEC=ON -DUSDBRAIN_BUILD_TESTS=
 cmake --build build/core -j && cmake --install build/core --prefix <usdbrain-prefix>
 cmake -S <repo>/plugins/unreal/Native -B build/unreal-native -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_PREFIX_PATH="<usdbrain-prefix>;<rigexec-sdk>"
-cmake --build build/unreal-native -j
 cmake --install build/unreal-native --prefix <repo>/plugins/unreal/UsdBrain
 ```
 
-This stages `libusdbrain_unreal.so` (or `.dylib`) with an `$ORIGIN`
+This stages `libbrain_rig_c.so` (or `.dylib`) with an `$ORIGIN`
 (`@loader_path`) run path and the two rigExec libraries into
 `UsdBrain/Binaries/ThirdParty/UsdBrainNative/<Linux|LinuxArm64|Mac>/`. On
 Linux the library uses the system libstdc++ while Unreal uses its own
@@ -144,8 +131,9 @@ and libstdc++ at least as new as the build machine's (build on the oldest
 distribution you ship to).
 
 The Native tests (`-DUSDBRAIN_UNREAL_BUILD_TESTS=ON
--DUSDBRAIN_SOURCE_DIR=<repo>`, then `ctest`) need a usdBrain source tree for
-shared test headers and the rig fixture.
+-DUSDBRAIN_SOURCE_DIR=<repo>`, then `cmake --build` and `ctest`) need a
+usdBrain source tree for the fixture writer (`tests/brainE2ERigFixtures.cpp`),
+its shared test headers, the rig fixture and the symbol check.
 
 ## Enabling and packaging the plugin
 
@@ -314,23 +302,24 @@ the state). Snapshots are for one run of one build; never save them.
 
 ## What was verified, and where
 
-Built and run on Linux x86-64 (GCC, CMake, `-j2`), against usdBrain's last
-committed tree and the rigExec SDK, with `ctest` in the Native build:
+Built and run on Linux x86-64 (GCC, CMake, `-j2`), against an install of
+the usdBrain tree with the unified rig bridge (`brain_rig_c`, C API
+version 2) and the rigExec SDK, with `ctest` in the Native build (5 of 5
+passed):
 
 | Test | What it shows |
 |---|---|
-| `unrealFixtures` | writes `ball.rigexec` (usdRig's tutorial rolling ball, two op outputs published), `ball_one.rigexec`, `ball.brainexec` (rig bindings, two taps, a tap-guarded machine, an event, a capsule locomotion, a raycast sensor, Out channels) and the repository's example brain |
-| `unrealShim` | the full headless loop through the C API only: 30 steps compared **bit for bit** (snapshot and every joint matrix) with the same loop run through the C++ libraries; Root joint follows `tx`; capsule called every tick; sensor answered on its period and landing next tick; event fired with its payload; drag and release; rollback with a drag on a third input, pending resets applied, replay identical to a straight run; rig-pin refusals with the C API's "recompile" message; 90 steps identical at 60, 144, 30 Hz and jittered frames with a 250 ms spike, through `FFixedStepClock`; basis conversion on the real joint matrices |
+| `unrealFixtures` | the repository's fixture writer: `ball.rigexec` (usdRig's tutorial rolling ball, two op outputs published), `ball_one.rigexec`, `ball.brainexec` (rig bindings, two taps, a tap-guarded machine, an event, a capsule locomotion, a raycast sensor, Out channels, a hardware bridge) and the repository's example brain |
+| `unrealShim` | the full headless loop through `brain_rig_c` only: 30 steps compared **bit for bit** (snapshot and every joint matrix) with the same loop run through the C++ libraries; Root joint follows `tx`; capsule called every tick; sensor answered on its period and landing next tick; event fired with its payload; drag and release; rollback with a drag on a third input, pending resets applied, replay identical to a straight run; rig-pin refusals with the C API's "recompile" message; 90 steps identical at 60, 144, 30 Hz and jittered frames with a 250 ms spike, through `FFixedStepClock`; basis conversion on the real joint matrices |
 | `unrealCore` | the core compiled with `-fno-exceptions -fno-rtti -Wall -Wextra -Wshadow -Wconversion -Werror` (also clean under clang 18 with `-Wshadow-all`): clock at several frame rates, spikes and bad input; labels; input latch; sensor answer shaping and the fov cone; quaternion/matrix agreement; basis conversion numerics; local pose composition against a parent chain with an undriven bone |
 | `unrealPoseHandoff` | 200 000 frames through the triple buffer under **ThreadSanitizer**: no race, no torn or backwards frame |
-| `unrealExports` | the library exports exactly the 96 `brain_*` functions the two headers declare and nothing else |
+| `unrealExports` | the staged library exports exactly the `brain_*` functions of `brain_c.h`, `brain_trace_c.h` and `brain_rig_c.h` (199) and nothing else (the repository's own symbol check) |
 
 **Not verified:** every file under `UsdBrain/Source` except `Private/Core`
 was written against the UE 5.4–5.6 API from documentation and memory and
 has not been compiled, run through UHT, or loaded in the editor; the
-Windows `.def` export path and the Mac link options were exercised only as
-far as running `cmake/writeDef.cmake` on Linux (it produces the 96
-entries); the automation tests have not run. A stub engine was deliberately
+Windows and Mac staging (the import library, the `.dll`/`.dylib` names)
+has not run; the automation tests have not run. A stub engine was deliberately
 not used to "compile" it: it would prove nothing about UHT-generated code.
 
 ## Appendix: Unreal APIs assumed

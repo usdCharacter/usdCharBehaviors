@@ -120,7 +120,9 @@ after a push and falls back to its default on the next.
 **Drags.** Pending `PushDrag` samples are taken here, so step 5's held flag
 and step 6's override see the same sample. A held sample starts or updates
 the override. A release moves a held input to *releasing*, or, when
-`manipReleaseBlendTicks` is 0, ends the override at once.
+`manipReleaseBlendTicks` is 0, ends the override at once. Pending
+`SetHeld` calls are taken here too: a host that applies the manipulation
+itself marks the input held or not, with no override of the brain's write.
 
 ### 2. Read taps and sensor answers
 
@@ -242,7 +244,7 @@ t²; `EaseOut` 1 − (1 − t)².
 
 Pending slot writes land in table order, then the manip held slot, if the
 program names one, is written with whether any rig input is being held by a
-drag (as sampled in step 1). Both go through the merge rules below.
+drag or by `SetHeld` (as sampled in step 1). Both go through the merge rules below.
 
 #### Slot writers and merge rules
 
@@ -321,8 +323,10 @@ For each active Locomotion output, in output order:
   `maxSpeed`, and its length is clamped to `maxSpeed`.
 - The output's velocity moves toward that by at most `maxAccel * dt` per
   tick.
-- `Capsule` mode calls `Host::MoveCapsule(velocity, dt)` on every tick it is
-  active, including with a zero velocity.
+- `Capsule` mode calls `Host::MoveCapsuleOutput(output, velocity, dt)` on
+  every tick it is active, including with a zero velocity. Its default
+  forwards to `Host::MoveCapsule(velocity, dt)`, so a host that does not
+  need the output index implements only that.
 - `Procedural` mode with a root input writes the velocity vector to that rig
   input, through the rig-input path below. The root input's kind is
   `vec3d`, `vec3f` or `matrix4d` (the compiler and `ValidateProgram` refuse
@@ -574,6 +578,16 @@ double, Bool → bool, Int → int, Float3 → vec3d, Quatf → matrix4d), and t
 input is forgotten once the drag is over. The brain never reads a dragged
 value; its logic sees only the manip held slot.
 
+**Holds from outside.** `Brain::SetHeld(rigInput, held)` (C
+`brain_set_held`) is for a host that applies the manipulation itself, such
+as a DCC that keys the dragged value: the input counts toward the manip held
+slot and `GetHeldRigInputs` from the tick that samples the call, exactly as
+a held drag does, and nothing else changes. The brain's own write still goes
+out, `pauseWhileHeld` does not pause it, and no release is reported. A hold
+and a drag on the same input are independent; an input that no output
+writes is kept in the state while it is held, like a drag-only input. Holds
+are recorded (`InputEvent::Kind::Held`) and are part of a snapshot.
+
 **What a release keeps.** On the tick that samples a release the host is
 told: `Host::OnDragReleased(rigInput, value, commit)`, once per released
 input, with the last value the drag held and the program's `manipCommit`
@@ -601,8 +615,9 @@ release they resume from where they stood, so the blend runs from the
 dragged value to the value the brain had when the drag began, and the
 brain then catches up at its own pace. Only those two are paused: clip
 time, locomotion, logic and state machines run on, and a held clip input
-does not pause its drive. There is no schema property for the option
-yet (`brain:manip:*` has four); a scene walk sets it in the description.
+does not pause its drive. It is authored as `brain:manip:pauseWhileHeld`
+(a uniform bool on the BrainRoot, false by default), which the scene walk
+reads into the description.
 
 **Conversion to the host kind** (`CanWriteHostKind` in
 `libs/brainBinary/hostKinds.h`, the one table the validator, the compiler
@@ -679,7 +694,8 @@ the compiler allows, publishes an Event (1 while the slot is true), through
 
 Calls reach `Host` only inside `Tick`, on the ticking thread, in this order:
 
-1. `MoveCapsule`, once per active capsule Locomotion output, in output order.
+1. `MoveCapsuleOutput` (by default `MoveCapsule`), once per active capsule
+   Locomotion output, in output order.
 2. `SetRigInput` or `ResetRigInput`, at most one per rig input, in ascending
    input index (clip and inertializer inputs, inputs only a drag targets,
    and the resets a `Restore` queued, are all merged into the same order).
@@ -779,7 +795,7 @@ runs out.
 `Snapshot` writes the whole mutable state as bytes that are a pure function
 of that state; `Restore` puts it back. Contents, in order:
 
-- a magic, a layout version (4) and a **program hash**: table sizes,
+- a magic, a layout version (5) and a **program hash**: table sizes,
   `opStateWords`, tick rate, instance seed, slot types, output kinds, rig
   targets, and a **content hash** of the program, the FNV-1a 64 of its
   `.brainexec` bytes as `WriteProgram` gives them, computed once in
@@ -795,8 +811,8 @@ of that state; `Restore` puts it back. Contents, in order:
   last fire tick, whether its event window is open, whether its clip is
   playing and the clip's position;
 - per rig input: last written value, drag mode and value, release progress,
-  pending drag;
-- drag-only rig inputs;
+  pending drag, and the `SetHeld` hold and pending hold;
+- drag- and hold-only rig inputs;
 - which sources are enabled;
 - pushes not yet sampled, tap accumulators, sensor answers in flight;
 - per sync group: its phase and whether it was playing;
@@ -814,10 +830,15 @@ two `Brain`s made from equal programs (the same file loaded twice, or a
 program and its copy read back from its file) exchange snapshots. Layout
 version 2 added the content hash, version 3 the layer fade, the event
 window flag and the source enables, and version 4 the clip positions, the
-sync phases and the inertializer pulses; snapshots of an older layout are
+sync phases and the inertializer pulses, and version 5 the `SetHeld`
+holds; snapshots of an older layout are
 refused. A snapshot is for rollback inside one run, not a save format. The
 size varies with the state (drag-only inputs, fired transitions, pending
 pushes): ask for it each time by calling `Snapshot(nullptr, 0)`.
+`GetSnapshotMaxSize(dragOnlyInputs)` is an upper bound over every state
+with at most that many drag- or hold-only inputs (the layout above with every
+transition a tick can take fired and a push pending from every source on
+every In channel), for a host that allocates a rollback buffer once.
 
 `Restore` also refuses a state the program cannot be in, so that bytes
 edited by hand (the trailing hash is no secret) cannot make a tick walk

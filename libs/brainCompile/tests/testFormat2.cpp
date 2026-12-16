@@ -88,6 +88,8 @@ struct Base : Builder {
         d.manipLayerInput = 1;
         d.manipPauseWhileHeld = true;
         d.innerRate = 500;
+        d.upAxis = UpAxis::Z;
+        d.metersPerUnit = 1.0;
 
         SafetyDesc s;
         s.label = "Safety";
@@ -169,6 +171,11 @@ TestClean()
     CHECK(p.manipCommit == ManipCommit::Layer && p.manipLayerInput == 1 &&
           p.manipPauseWhileHeld);
     CHECK(p.innerRate == 500);
+    CHECK(p.upAxis == UpAxis::Z && p.metersPerUnit == 1.0);
+    { // a description that sets neither keeps USD's fallbacks
+        const BrainDesc fresh;
+        CHECK(fresh.upAxis == UpAxis::Y && fresh.metersPerUnit == 0.01);
+    }
 
     CHECK(p.safeties.size() == 1 && p.bridges.size() == 1);
     const SafetyDef &s = p.safeties[0];
@@ -468,6 +475,17 @@ TestManipErrors()
         Base b;
         b.d.innerRate = rate;
         CHECK(EXPECT_ERROR(b.d, "bad-value", "inner rate"));
+    }
+    for (double mpu : {0.0, -1.0, std::numeric_limits<double>::infinity(),
+                       std::numeric_limits<double>::quiet_NaN()}) {
+        Base b;
+        b.d.metersPerUnit = mpu;
+        CHECK(EXPECT_ERROR(b.d, "bad-value", "metersPerUnit"));
+    }
+    {
+        Base b;
+        b.d.upAxis = UpAxis(2);
+        CHECK(EXPECT_ERROR(b.d, "bad-value", "up axis"));
     }
 }
 

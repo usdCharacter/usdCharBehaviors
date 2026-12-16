@@ -114,6 +114,7 @@ void Length3(const OpContext &, const Value *in, Value *out) { out[0] = F(std::s
 void Make2(const OpContext &, const Value *in, Value *out) { out[0] = Value::Float2(in[0].f[0], in[1].f[0]); }
 void Make3(const OpContext &, const Value *in, Value *out) { out[0] = Value::Float3(in[0].f[0], in[1].f[0], in[2].f[0]); }
 void Break2(const OpContext &, const Value *in, Value *out) { out[0] = F(in[0].f[0]); out[1] = F(in[0].f[1]); }
+void Break3(const OpContext &, const Value *in, Value *out) { out[0] = F(in[0].f[0]); out[1] = F(in[0].f[1]); out[2] = F(in[0].f[2]); }
 void Scale2(const OpContext &, const Value *in, Value *out) { out[0] = Value::Float2(in[0].f[0] * in[1].f[0], in[0].f[1] * in[1].f[0]); }
 void Scale3(const OpContext &, const Value *in, Value *out) { out[0] = Value::Float3(in[0].f[0] * in[1].f[0], in[0].f[1] * in[1].f[0], in[0].f[2] * in[1].f[0]); }
 void Add3(const OpContext &, const Value *in, Value *out) { out[0] = Value::Float3(in[0].f[0] + in[1].f[0], in[0].f[1] + in[1].f[1], in[0].f[2] + in[1].f[2]); }
@@ -268,6 +269,11 @@ AddBuiltins(Registry &r)
     {
         OpInfo o = Make("vec.break2", {f2}, {f, f}, Break2);
         o.outputNames[0] = "x"; o.outputNames[1] = "y";
+        r.Add(o);
+    }
+    {
+        OpInfo o = Make("vec.break3", {f3}, {f, f, f}, Break3);
+        o.outputNames[0] = "x"; o.outputNames[1] = "y"; o.outputNames[2] = "z";
         r.Add(o);
     }
     r.Add(Make("vec.scale2", {f2, f}, {f2}, Scale2));

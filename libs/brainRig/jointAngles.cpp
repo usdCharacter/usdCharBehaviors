@@ -133,6 +133,11 @@ struct JointAngleReader::Impl {
     bool anyPose = false;
     // Per OpOutput joint: whether the output is a float (else a double).
     std::vector<uint8_t> isFloat;
+    // Read's scratch, sized at Create so a read allocates nothing: the
+    // angles before they are known good, and GetOpOutput's copy (its name
+    // reserved to the longest output read).
+    std::vector<double> values;
+    rigExec::RigExecRuntimeOpOutput scratch;
 };
 
 JointAngleReader::JointAngleReader(_FactoryTag) {}
@@ -159,6 +164,8 @@ JointAngleReader::Create(const Program &program, uint32_t bridge,
     Impl &impl = *out->_impl;
     impl.joints = b.joints;
     impl.isFloat.assign(b.joints.size(), 0);
+    impl.values.assign(b.joints.size(), 0.0);
+    size_t longestName = 0;
     const auto poses = reader.GetJointRestMatrices();
     for (size_t j = 0; j < b.joints.size(); ++j) {
         const BridgeJointDef &joint = b.joints[j];
@@ -188,6 +195,8 @@ JointAngleReader::Create(const Program &program, uint32_t bridge,
                 return fail(who + " names published op output " +
                             std::to_string(joint.index) + " but the rig has " +
                             std::to_string(reader.GetOpOutputCount()));
+            longestName = value.name.size() > longestName ? value.name.size()
+                                                          : longestName;
             if (value.type == rigExecStd::FloatType().Index())
                 impl.isFloat[j] = 1;
             else if (value.type != rigExecStd::DoubleType().Index())
@@ -199,6 +208,7 @@ JointAngleReader::Create(const Program &program, uint32_t bridge,
             break;
         }
     }
+    impl.scratch.name.reserve(longestName);
     return out;
 }
 
@@ -216,40 +226,59 @@ JointAngleReader::Read(const rigExec::RigExecRuntimeReader &reader,
     const Impl &impl = *_impl;
     if (!angles || count != impl.joints.size() || !reader.IsValid())
         return false;
-    std::vector<rigExec::RigExecRuntimeJointMatrix> poses, rests;
+    std::vector<double> poses, rests;
+    size_t jointCount = 0;
     if (impl.anyPose) {
-        poses = reader.GetJointPoseMatrices();
-        rests = reader.GetJointRestMatrices();
+        const auto posed = reader.GetJointPoseMatrices();
+        const auto rest = reader.GetJointRestMatrices();
+        jointCount = posed.size() < rest.size() ? posed.size() : rest.size();
+        poses.resize(jointCount * 16);
+        rests.resize(jointCount * 16);
+        for (size_t j = 0; j < jointCount; ++j) {
+            ToDoubles(posed[j].matrix, poses.data() + j * 16);
+            ToDoubles(rest[j].matrix, rests.data() + j * 16);
+        }
     }
-    // Into a local first: a failure leaves the caller's array alone.
-    std::vector<double> values(count);
+    return ReadMatrices(reader, poses.data(), rests.data(), jointCount,
+                        rigInput, ctx, angles, count);
+}
+
+bool
+JointAngleReader::ReadMatrices(const rigExec::RigExecRuntimeReader &reader,
+                               const double *poses, const double *rests,
+                               size_t jointCount, RigInputFn rigInput,
+                               void *ctx, double *angles, size_t count)
+{
+    Impl &impl = *_impl;
+    if (!angles || count != impl.joints.size() || !reader.IsValid())
+        return false;
+    // Into the reader's own scratch first: a failure leaves the caller's
+    // array alone.
+    double *values = impl.values.data();
     for (size_t j = 0; j < count; ++j) {
         const BridgeJointDef &joint = impl.joints[j];
         switch (joint.source) {
         case JointSource::PoseMatrix: {
-            if (joint.index >= poses.size() || joint.index >= rests.size())
+            if (!poses || !rests || joint.index >= jointCount)
                 return false;
-            double m[16], rest[16], parent[16], parentRest[16];
-            ToDoubles(poses[joint.index].matrix, m);
-            ToDoubles(rests[joint.index].matrix, rest);
             const bool hasParent = joint.parent != kNone;
-            if (hasParent) {
-                if (joint.parent >= poses.size() || joint.parent >= rests.size())
-                    return false;
-                ToDoubles(poses[joint.parent].matrix, parent);
-                ToDoubles(rests[joint.parent].matrix, parentRest);
-            }
-            values[j] = HingeAngle(m, hasParent ? parent : nullptr, rest,
-                                   hasParent ? parentRest : nullptr, joint.axis);
+            if (hasParent && joint.parent >= jointCount)
+                return false;
+            values[j] = HingeAngle(
+                poses + size_t(joint.index) * 16,
+                hasParent ? poses + size_t(joint.parent) * 16 : nullptr,
+                rests + size_t(joint.index) * 16,
+                hasParent ? rests + size_t(joint.parent) * 16 : nullptr,
+                joint.axis);
             break;
         }
         case JointSource::OpOutput: {
-            rigExec::RigExecRuntimeOpOutput value;
-            if (!reader.GetOpOutput(joint.index, &value) || !value.value)
+            if (!reader.GetOpOutput(joint.index, &impl.scratch) ||
+                !impl.scratch.value)
                 return false;
             values[j] = impl.isFloat[j]
-                            ? double(*static_cast<const float *>(value.value))
-                            : *static_cast<const double *>(value.value);
+                            ? double(*static_cast<const float *>(impl.scratch.value))
+                            : *static_cast<const double *>(impl.scratch.value);
             break;
         }
         case JointSource::RigInput:

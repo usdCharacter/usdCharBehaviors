@@ -47,7 +47,14 @@
 extern "C" {
 #endif
 
-#define BRAIN_C_API_VERSION 1
+/* The API version. It is raised once per release whose header added
+ * anything (functions, enumerators, brain_host callbacks): the header only
+ * grows, nothing is removed or changes meaning, so a host compiled against
+ * version N runs on a library of version N or later. A binding that wants
+ * a function newer than the version it requires probes it by name with
+ * brain_api_has instead of looking for the symbol. Version 2 added
+ * everything marked "Version 2" below; docs/c-api.md has the policy. */
+#define BRAIN_C_API_VERSION 2
 #define BRAIN_NONE 0xffffffffu
 
 /* Numbered as brain::ValueType. */
@@ -144,6 +151,89 @@ typedef enum brain_joint_source {
     BRAIN_JOINT_FROM_RIG_INPUT = 2
 } brain_joint_source;
 
+/* Version 2. Numbered as brain::ChannelSemantic, brain::SourceKind,
+ * brain::TapReduce, brain::LocomotionMode and brain::UpAxis: what
+ * brain_program_channel_semantic, brain_program_source_kind,
+ * brain_program_tap_reduce, brain_program_output_locomotion_mode and
+ * brain_program_up_axis return. */
+typedef enum brain_channel_semantic {
+    BRAIN_SEMANTIC_CUSTOM = 0,
+    BRAIN_SEMANTIC_MOVE = 1,
+    BRAIN_SEMANTIC_LOOK = 2,
+    BRAIN_SEMANTIC_ACTION = 3
+} brain_channel_semantic;
+
+typedef enum brain_source_kind {
+    BRAIN_SOURCE_PLAYER = 0,
+    BRAIN_SOURCE_AI = 1,
+    BRAIN_SOURCE_TIMELINE = 2,
+    BRAIN_SOURCE_NETWORK = 3,
+    BRAIN_SOURCE_SCRIPT = 4
+} brain_source_kind;
+
+typedef enum brain_tap_reduce {
+    BRAIN_REDUCE_LATEST = 0,
+    BRAIN_REDUCE_ANY = 1,
+    BRAIN_REDUCE_ALL = 2,
+    BRAIN_REDUCE_MIN = 3,
+    BRAIN_REDUCE_MAX = 4
+} brain_tap_reduce;
+
+typedef enum brain_locomotion_mode {
+    BRAIN_LOCOMOTION_ROOT_MOTION = 0,
+    BRAIN_LOCOMOTION_CAPSULE = 1,
+    BRAIN_LOCOMOTION_PROCEDURAL = 2,
+    BRAIN_LOCOMOTION_LEARNED = 3
+} brain_locomotion_mode;
+
+/* The stage's UsdGeom upAxis. */
+typedef enum brain_up_axis {
+    BRAIN_UP_AXIS_Y = 0,
+    BRAIN_UP_AXIS_Z = 1
+} brain_up_axis;
+
+/* Version 2. Numbered as brain::InputEvent::Kind: one recorded input. */
+typedef enum brain_input_event_kind {
+    BRAIN_EVENT_INPUT = 0,
+    BRAIN_EVENT_DRAG = 1,
+    BRAIN_EVENT_TAP = 2,
+    BRAIN_EVENT_SENSOR_ANSWER = 3,
+    BRAIN_EVENT_SOURCE_ENABLED = 4,
+    BRAIN_EVENT_HELD = 5
+} brain_input_event_kind;
+
+/* Version 2. One input a tick consumed, as brain_read_recording gives it
+ * and brain_replay_next_tick takes it. kind is a brain_input_event_kind;
+ * tick is the tick that consumed it (for a sensor answer, the tick whose
+ * query took it: it lands in the slot one tick later); index is the
+ * channel, rig input, tap, sensor or source; source is the source of an
+ * input, held (0 or 1) of a drag or a brain_set_held and enabled (0 or
+ * 1) of a source switch; confidence is a tap's or a sensor answer's. 48 bytes, natural
+ * alignment 8: kind at 0, three bytes of padding, index at 4, tick at 8,
+ * source at 16, confidence at 20, value at 24. */
+typedef struct brain_input_event {
+    uint8_t kind;
+    uint32_t index;
+    uint64_t tick;
+    uint32_t source;
+    float confidence;
+    brain_value value;
+} brain_input_event;
+
+#if defined(__cplusplus)
+static_assert(sizeof(brain_input_event) == 48, "brain_input_event is 48 bytes");
+static_assert(offsetof(brain_input_event, index) == 4 &&
+                  offsetof(brain_input_event, tick) == 8 &&
+                  offsetof(brain_input_event, source) == 16 &&
+                  offsetof(brain_input_event, confidence) == 20 &&
+                  offsetof(brain_input_event, value) == 24,
+              "brain_input_event layout");
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(brain_input_event) == 48, "brain_input_event is 48 bytes");
+_Static_assert(offsetof(brain_input_event, value) == 24,
+               "brain_input_event layout");
+#endif
+
 typedef struct brain_program brain_program;
 typedef struct brain_instance brain_instance;
 typedef struct brain_joint_loop brain_joint_loop;
@@ -183,10 +273,26 @@ typedef struct brain_host {
     void (BRAIN_C_CALL *drag_released)(void *ctx, uint32_t rig_input,
                                        const brain_value *value,
                                        uint8_t commit);
+    /* Version 2. move_capsule with the index of the capsule Locomotion
+     * output that moves: when this member is within struct_size and not
+     * NULL, the brain calls it in place of move_capsule, once per active
+     * capsule output in output order. A host with one capsule output
+     * needs only move_capsule. */
+    void (BRAIN_C_CALL *move_capsule_output)(void *ctx, uint32_t output,
+                                             const float velocity[3],
+                                             float dt);
 } brain_host;
 
 BRAIN_C_API uint32_t BRAIN_C_CALL brain_api_version(void);
 BRAIN_C_API uint32_t BRAIN_C_CALL brain_format_version(void);
+/* Version 2. 1 when this library implements `name`: a function of this
+ * header (or, in the brain_rig_c library, of brain_rig_c.h), or a
+ * brain_host callback spelled "brain_host.<member>" (for example
+ * "brain_host.move_capsule_output"). 0 for anything else and for NULL. A
+ * binding built against a newer header than the library it loads asks
+ * here before calling a function newer than the library's
+ * brain_api_version. */
+BRAIN_C_API int BRAIN_C_CALL brain_api_has(const char *name);
 
 /* Loads a .brainexec image. NULL with *error set (free it with
  * brain_free_string) on a refused file. error may be NULL. */
@@ -332,8 +438,21 @@ BRAIN_C_API int BRAIN_C_CALL brain_set_source_enabled(
     brain_instance *brain, uint32_t source, int enabled);
 BRAIN_C_API int BRAIN_C_CALL brain_get_source_enabled(
     const brain_instance *brain, uint32_t source);
-/* The rig inputs a drag is holding as of the last tick, ascending: the
- * controls behind the manip held slot. Returns how many there are and
+/* Version 2. Marks a rig input held (held 1) or no longer held (0)
+ * from outside the brain, for a host that applies a manipulation itself
+ * and only wants the brain to know. Sampled at the next tick like
+ * brain_push_drag; a later call before the tick replaces an earlier one.
+ * While held the input counts toward the manip held slot and
+ * brain_held_rig_inputs as a held drag does, but the brain's own write
+ * to it still goes out, pause-while-held does not pause it and no
+ * drag_released is called. Independent of brain_push_drag on the same
+ * input; part of a snapshot and of a recording (BRAIN_EVENT_HELD).
+ * 1 on success; 0 for a NULL or failed brain and for rig_input
+ * 0xFFFFFFFF. */
+BRAIN_C_API int BRAIN_C_CALL brain_set_held(brain_instance *brain,
+                                            uint32_t rig_input, int held);
+/* The rig inputs a drag or brain_set_held is holding as of the last
+ * tick, ascending: the controls behind the manip held slot. Returns how many there are and
  * writes at most cap of them to inputs (which may be NULL when cap is
  * 0). 0 for a NULL brain. */
 BRAIN_C_API uint32_t BRAIN_C_CALL brain_held_rig_inputs(
@@ -467,7 +586,15 @@ BRAIN_C_API int BRAIN_C_CALL brain_get_clip_time(
 /* The value the brain last wrote to rig host input rig_input, before its
  * conversion to the input's kind (a float, bool, int, float3 or quatf).
  * 1 with *value filled; 0, leaving *value alone, when the input was never
- * written, its last action was a reset, or an argument is NULL. */
+ * written, its last action was a reset, or an argument is NULL.
+ *
+ * It only reads, so a brain_host callback may call it on its own
+ * instance. Inside the set_rig_input or reset_rig_input call for input
+ * k it gives this tick's value for the inputs written before k and the
+ * previous tick's for k and after; from commit_rig_inputs on (and so in
+ * drag_released, emit_event and query_sensor) it gives this tick's for
+ * every input: a query_sensor reading its sensor's origin input sees the
+ * origin of the tick that asks. */
 BRAIN_C_API int BRAIN_C_CALL brain_get_last_rig_write(
     const brain_instance *brain, uint32_t rig_input, brain_value *value);
 
@@ -552,6 +679,169 @@ BRAIN_C_API int BRAIN_C_CALL brain_joint_loop_reset(
 /* The loop's brain_trip_reason; BRAIN_TRIP_NONE for a NULL loop. */
 BRAIN_C_API uint8_t BRAIN_C_CALL brain_joint_loop_trip(
     const brain_joint_loop *loop);
+
+/* ---- Version 2 ------------------------------------------------------
+ * Lookups follow the rules above: for a NULL program or an index out of
+ * range a count is 0, an index BRAIN_NONE, a uint8_t 0xff, a string
+ * NULL, a float or double 0 and an int 0. */
+
+/* The stage conventions the compiler recorded: a brain_up_axis and the
+ * stage's metersPerUnit. The brain converts nothing, so rig values, rig
+ * input vectors and sensor origins are in these units and this up axis
+ * (capsule velocities and sensor ranges are metres, as authored). A
+ * program whose stage authored neither, and a format 1 file, hold USD's
+ * fallbacks: Y and 0.01. */
+BRAIN_C_API uint8_t BRAIN_C_CALL brain_program_up_axis(
+    const brain_program *program);
+BRAIN_C_API double BRAIN_C_CALL brain_program_meters_per_unit(
+    const brain_program *program);
+
+/* Channels: the brain_channel_semantic, and the authored range (1 with
+ * *min and *max filled, either may be NULL; 0 for a channel without one).
+ * A pushed value is clamped to the range. */
+BRAIN_C_API uint8_t BRAIN_C_CALL brain_program_channel_semantic(
+    const brain_program *program, uint32_t channel);
+BRAIN_C_API int BRAIN_C_CALL brain_program_channel_range(
+    const brain_program *program, uint32_t channel, float *min, float *max);
+
+/* Sources as authored: the brain_source_kind, the priority, 1 when an
+ * instance starts with the source enabled (brain_get_source_enabled is
+ * the instance's current setting), and 1 for an upstream source (one
+ * brain_set_upstream can link). */
+BRAIN_C_API uint8_t BRAIN_C_CALL brain_program_source_kind(
+    const brain_program *program, uint32_t source);
+BRAIN_C_API int32_t BRAIN_C_CALL brain_program_source_priority(
+    const brain_program *program, uint32_t source);
+BRAIN_C_API int BRAIN_C_CALL brain_program_source_enabled(
+    const brain_program *program, uint32_t source);
+BRAIN_C_API int BRAIN_C_CALL brain_program_source_is_upstream(
+    const brain_program *program, uint32_t source);
+
+/* Taps: the brain_tap_reduce several feeds of one tick are reduced by,
+ * and the confidence the tap's slot takes. */
+BRAIN_C_API uint8_t BRAIN_C_CALL brain_program_tap_reduce(
+    const brain_program *program, uint32_t tap);
+BRAIN_C_API float BRAIN_C_CALL brain_program_tap_confidence(
+    const brain_program *program, uint32_t tap);
+
+/* Outputs. The first output labelled `label`. The rig host input a
+ * RigBinding or a LayerDrive without a clip writes (BRAIN_NONE
+ * otherwise), so a host can map a rig input back to the output behind
+ * it; rig input names are the rig's, not the program's (brain_rig_c's
+ * brain_rig_host_input_name). An Event output's window in ticks (0: it
+ * fires) and its payload: how many values emit_event passes, and the slot
+ * each comes from (its label and type are brain_program_slot_label and
+ * brain_program_slot_type). A Locomotion output's brain_locomotion_mode. */
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_find_output(
+    const brain_program *program, const char *label);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_output_rig_input(
+    const brain_program *program, uint32_t output);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_output_event_window(
+    const brain_program *program, uint32_t output);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_output_payload_count(
+    const brain_program *program, uint32_t output);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_output_payload_slot(
+    const brain_program *program, uint32_t output, uint32_t k);
+BRAIN_C_API uint8_t BRAIN_C_CALL brain_program_output_locomotion_mode(
+    const brain_program *program, uint32_t output);
+
+/* Machine structure. The entry machine (BRAIN_NONE when the program has
+ * none); a machine's parent state (BRAIN_NONE for the entry machine and
+ * for a machine nothing nests) and initial state; the machine a state
+ * belongs to and the machine nested in it (BRAIN_NONE for none). State
+ * labels repeat across machines: brain_program_find_state looks a label
+ * up within one machine (BRAIN_NONE for `machine` searches every state),
+ * and "machine label / state label" names a state unambiguously as long
+ * as machine labels are unique. */
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_entry_machine(
+    const brain_program *program);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_find_machine(
+    const brain_program *program, const char *label);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_machine_parent_state(
+    const brain_program *program, uint32_t machine);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_machine_initial_state(
+    const brain_program *program, uint32_t machine);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_state_machine(
+    const brain_program *program, uint32_t state);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_state_child_machine(
+    const brain_program *program, uint32_t state);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_find_state(
+    const brain_program *program, uint32_t machine, const char *label);
+/* Transitions, numbered program-wide as brain_get_fired_transitions
+ * reports them: count, label and the state each enters. */
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_transition_count(
+    const brain_program *program);
+BRAIN_C_API const char *BRAIN_C_CALL brain_program_transition_label(
+    const brain_program *program, uint32_t transition);
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_program_transition_target(
+    const brain_program *program, uint32_t transition);
+
+/* The transitions the last tick took, in the order taken: returns how
+ * many and writes at most cap of them (transitions may be NULL when cap
+ * is 0). 1 while a transition of `machine` is still cross-fading. 0 for
+ * a NULL brain. */
+BRAIN_C_API uint32_t BRAIN_C_CALL brain_get_fired_transitions(
+    const brain_instance *brain, uint32_t *transitions, uint32_t cap);
+BRAIN_C_API int BRAIN_C_CALL brain_is_blending(
+    const brain_instance *brain, uint32_t machine);
+
+/* A slot's metadata as of the last tick: the tick it was last written
+ * (0 before any write; its age is brain_tick_count minus that), the
+ * smallest confidence among that tick's writers, and the source that
+ * wrote it (a source index for a channel's slot; BRAIN_NONE when several
+ * sources or other writers merged). 1 with the outputs filled (each may
+ * be NULL); 0 for a NULL brain or a slot out of range. */
+BRAIN_C_API int BRAIN_C_CALL brain_get_slot_meta(
+    const brain_instance *brain, uint32_t slot, uint64_t *tick,
+    float *confidence, uint32_t *source);
+
+/* The step in seconds exactly as the brain uses it: the float nearest
+ * 1 / brain_program_tick_rate, the dt move_capsule receives. 0 for a NULL
+ * brain. */
+BRAIN_C_API float BRAIN_C_CALL brain_get_dt(const brain_instance *brain);
+
+/* An upper bound of brain_snapshot's size over every state this instance
+ * can be in while at most drag_only_inputs rig inputs that no output of
+ * the program writes are dragged, blending back from a drag or held by
+ * brain_set_held: allocate
+ * a rollback buffer of this size once. A host that lets the user drag any
+ * rig input passes the rig's host input count. 0 for a NULL brain;
+ * saturates at SIZE_MAX. */
+BRAIN_C_API size_t BRAIN_C_CALL brain_snapshot_max_size(
+    const brain_instance *brain, uint32_t drag_only_inputs);
+
+/* Recording and replay. While recording is on, every input a tick
+ * consumes is appended to the instance's recording: channel pushes,
+ * drags, holds, tap feeds, source switches, and the sensor answers query_sensor
+ * gave. brain_replay_next_tick, called before a brain_tick, pushes the
+ * events of `events` whose tick is brain_tick_count + 1, sensor answers
+ * included: the tick then takes the recorded answer in place of calling
+ * query_sensor for that sensor. So a rollback host records, and after a
+ * brain_restore replays the recording tick by tick to resimulate without
+ * asking the world again. A recording holds answers, not "asked and got
+ * none": a sensor that gave no answer is asked again on replay. Restore
+ * leaves the recording alone; clear it, or skip events by tick.
+ *
+ * brain_set_recording returns 1 (0 for a NULL brain, and for an instance
+ * a brain_trace is attached to: its recording is the trace's then, and
+ * brain_clear_recording leaves it alone too);
+ * brain_is_recording 1 while on. brain_recording_count is the number of
+ * events; brain_read_recording copies at most cap of them from index
+ * `first` and returns how many it copied. brain_replay_next_tick returns
+ * 1, or 0 for a NULL brain, a failed instance, or events NULL with a
+ * count above 0. The recording grows while it is on, so it allocates;
+ * clear it as often as the host can. */
+BRAIN_C_API int BRAIN_C_CALL brain_set_recording(brain_instance *brain,
+                                                 int on);
+BRAIN_C_API int BRAIN_C_CALL brain_is_recording(const brain_instance *brain);
+BRAIN_C_API size_t BRAIN_C_CALL brain_recording_count(
+    const brain_instance *brain);
+BRAIN_C_API size_t BRAIN_C_CALL brain_read_recording(
+    const brain_instance *brain, size_t first, brain_input_event *events,
+    size_t cap);
+BRAIN_C_API void BRAIN_C_CALL brain_clear_recording(brain_instance *brain);
+BRAIN_C_API int BRAIN_C_CALL brain_replay_next_tick(
+    brain_instance *brain, const brain_input_event *events, size_t count);
 
 #ifdef __cplusplus
 }

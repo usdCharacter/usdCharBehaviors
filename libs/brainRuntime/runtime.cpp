@@ -505,7 +505,7 @@ Brain::GetHeldRigInputs(uint32_t *out, size_t cap) const
             (i < st.targets.size() &&
              st.targets[i].rigInput < st.extraTargets[j].rigInput);
         const TargetState &t = fromProgram ? st.targets[i++] : st.extraTargets[j++];
-        if (t.dragMode != kDragHeld)
+        if (t.dragMode != kDragHeld && !t.hostHeld)
             continue;
         if (out && count < cap)
             out[count] = t.rigInput;
@@ -544,11 +544,41 @@ Brain::PushDrag(uint32_t rigInput, const Value &value, bool held)
         t.hostKind = kind;
         target = &*extra.insert(it, t);
     }
+    if (target->hostKind == kHostKindNone) {
+        // A hold-only input from SetHeld: the first drag names its kind.
+        const uint8_t kind = InferHostKind(value.type);
+        if (kind == kHostKindNone)
+            return false;
+        target->hostKind = kind;
+    }
     if (!CanWriteHostKind(value.type, target->hostKind))
         return false;
     target->pending = true;
     target->pendingHeld = true;
     target->pendingValue = Canon(value);
+    return true;
+}
+
+bool
+Brain::SetHeld(uint32_t rigInput, bool held)
+{
+    if (rigInput == kNone)
+        return false;
+    Impl &impl = *_impl;
+    TargetState *target = impl.FindTarget(rigInput);
+    if (!target) {
+        if (!held)
+            return true; // nothing held it
+        std::vector<TargetState> &extra = impl.state.extraTargets;
+        auto it = std::lower_bound(
+            extra.begin(), extra.end(), rigInput,
+            [](const TargetState &t, uint32_t input) { return t.rigInput < input; });
+        TargetState t;
+        t.rigInput = rigInput;
+        target = &*extra.insert(it, t);
+    }
+    target->hostHeldPending = true;
+    target->hostHeldNext = held;
     return true;
 }
 
@@ -734,6 +764,18 @@ Brain::Snapshot(uint8_t *out, size_t cap) const
     return _impl->Snapshot(out, cap);
 }
 
+uint64_t
+Brain::GetSeed() const
+{
+    return _impl->seed;
+}
+
+size_t
+Brain::GetSnapshotMaxSize(size_t dragOnlyInputs) const
+{
+    return _impl->SnapshotMaxSize(dragOnlyInputs);
+}
+
 bool
 Brain::Restore(const uint8_t *in, size_t size)
 {
@@ -782,6 +824,9 @@ Brain::ReplayNextTick(const std::vector<InputEvent> &events)
             break;
         case InputEvent::Kind::Drag:
             PushDrag(e.index, e.value, e.source != 0);
+            break;
+        case InputEvent::Kind::Held:
+            SetHeld(e.index, e.source != 0);
             break;
         case InputEvent::Kind::Tap:
             FeedTap(e.index, e.value);

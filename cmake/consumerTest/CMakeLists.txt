@@ -81,6 +81,16 @@ set(_brainexec "${CMAKE_CURRENT_BINARY_DIR}/consumer.brainexec")
 add_test(NAME consumerCpp COMMAND consumerCpp "${_brainexec}")
 set_tests_properties(consumerCpp PROPERTIES FIXTURES_SETUP consumerBrainexec)
 
+# brainTrace: record, save to memory, read back and verify.
+if (TARGET usdBrain::brainTrace)
+    add_executable(consumerTrace consumerTrace.cpp)
+    target_link_libraries(consumerTrace PRIVATE
+        usdBrain::brainTrace usdBrain::brainCompile usdBrain::brainRuntime)
+    add_test(NAME consumerTrace COMMAND consumerTrace)
+    set_tests_properties(consumerTrace PROPERTIES
+        PASS_REGULAR_EXPRESSION "ticks verified")
+endif()
+
 # The engine loop of docs/c-api.md: the example is extracted from the page,
 # compiled as C against the shared C API, and run on the .brainexec that
 # consumerCpp wrote, so the documented code is code that builds and runs.
@@ -140,5 +150,26 @@ if (TARGET usdBrain::brainRig)
     if (WIN32)
         set_tests_properties(consumerRig PROPERTIES ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:${rigExec_LIBRARY_DIR}")
+    endif()
+endif()
+
+# The rig bridge, as an engine links it: brain_rig_c alone, loading the
+# rigExec libraries installed beside it.
+if (TARGET usdBrain::brain_rig_c)
+    if (NOT usdBrain_RIG_C_API_VERSION MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "usdBrain_RIG_C_API_VERSION is '${usdBrain_RIG_C_API_VERSION}'")
+    endif()
+    add_executable(consumerRigC consumerRigC.c)
+    target_link_libraries(consumerRigC PRIVATE usdBrain::brain_rig_c)
+    target_compile_definitions(consumerRigC PRIVATE ${_definitions}
+        EXPECT_RIGEXEC_FORMAT_VERSION=${usdBrain_RIGEXEC_FORMAT_VERSION})
+    set_target_properties(consumerRigC PROPERTIES C_STANDARD 99)
+    add_test(NAME consumerRigC COMMAND consumerRigC
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec")
+    set_tests_properties(consumerRigC PROPERTIES
+        PASS_REGULAR_EXPRESSION "opened a rig of [1-9][0-9]* joints")
+    if (WIN32)
+        set_tests_properties(consumerRigC PROPERTIES ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:usdBrain::brain_rig_c>")
     endif()
 endif()

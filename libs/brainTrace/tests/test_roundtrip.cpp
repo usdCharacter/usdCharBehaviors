@@ -124,6 +124,25 @@ TestRoundTrip()
     CHECK(traceCodec::EncodeTrace(reader.GetHeader(), frames, &encoded, &error));
     CHECK(encoded == run.stream.bytes);
 
+    // A Brain::SetHeld input (Kind::Held) encodes, decodes and prints.
+    {
+        std::vector<TraceFrame> held = frames;
+        InputEvent e;
+        e.kind = InputEvent::Kind::Held;
+        e.tick = held[3].tick;
+        e.index = 40;
+        e.source = 1;
+        held[3].inputs.push_back(e);
+        std::vector<uint8_t> bytes;
+        CHECK(traceCodec::EncodeTrace(reader.GetHeader(), held, &bytes, &error));
+        TraceReader back = OpenOrDie(bytes, run.program);
+        TraceFrame f;
+        CHECK(back.GetFrame(3, &f) && !f.inputs.empty());
+        CHECK(f.inputs.back().kind == InputEvent::Kind::Held &&
+              f.inputs.back().index == 40 && f.inputs.back().source == 1);
+        CHECK(FormatInputEvent(f.inputs.back()) == "held 40 hold");
+    }
+
     // A run that drains as it goes writes the same file.
     RunOptions drained = o;
     drained.drainEvery = 25;

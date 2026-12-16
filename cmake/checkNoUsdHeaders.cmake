@@ -11,8 +11,10 @@
 # directory that does not exist is skipped, so a library joins the check
 # the moment it has sources. BRAIN_SCAN_EXCLUDE is a comma-separated list
 # of directories under the root that are left out though a scanned
-# directory holds them (default: tools/brainc, the USD-bound compiler
-# front end, which lives beside the USD-free tools).
+# directory holds them (default: tools/brainc and tools/brainbake, the
+# USD-bound compiler and bake front ends, which live beside the USD-free
+# tools; libs/brainLoader and libs/brainScene are USD-bound and not in the
+# band at all).
 #
 # A violation is, outside comments:
 #   - an #include of pxr/ in either form: <pxr/...> or "pxr/..."
@@ -37,9 +39,9 @@ endif()
 if (NOT DEFINED BRAIN_SCAN_DIRS)
     # The USD-free band. Keep in step with docs/architecture.md.
     set(BRAIN_SCAN_DIRS
-        "libs/brainBinary,libs/brainOps,libs/brainCompile,libs/brainRuntime,libs/brainRig,libs/brainRigOps,libs/brainRobot,capi,tests,tools,cmake/consumerTest")
+        "libs/brainBinary,libs/brainOps,libs/brainCompile,libs/brainRuntime,libs/brainRig,libs/brainRigOps,libs/brainRobot,libs/brainTrace,capi,tests,tools,cmake/consumerTest")
     if (NOT DEFINED BRAIN_SCAN_EXCLUDE)
-        set(BRAIN_SCAN_EXCLUDE "tools/brainc")
+        set(BRAIN_SCAN_EXCLUDE "tools/brainc,tools/brainbake")
     endif()
 endif()
 if (NOT DEFINED BRAIN_SCAN_EXCLUDE)
@@ -182,7 +184,7 @@ if (_violations)
     message(FATAL_ERROR
         "USD boundary: ${_count} violation(s) in the USD-free band\n  ${_report}\n"
         "The USD-free band (brainBinary, brainOps, brainCompile, brainRuntime, "
-        "brainRig, brainRigOps, brainRobot, brain_c) includes no OpenUSD header and names no OpenUSD "
+        "brainRig, brainRigOps, brainRobot, brainTrace, brain_c) includes no OpenUSD header and names no OpenUSD "
         "type. Move the code to the USD-bound side (libs/usdBrain, "
         "libs/brainLoader) and hand the band plain ids, values and labels.")
 endif()

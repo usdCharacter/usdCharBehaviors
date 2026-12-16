@@ -124,6 +124,10 @@ namespace UsdBrain
         /// <summary>Releases the drag on <paramref name="rigInput"/>; the brain blends back over the program's release blend.</summary>
         public bool ReleaseDrag(uint rigInput) => BrainC.brain_push_drag(NativePtr, rigInput, null, 0) != 0;
 
+        /// <summary>Marks <paramref name="rigInput"/> held or no longer held from outside, from the next tick: it counts toward the manip held flag, but the brain's own write goes on.</summary>
+        public bool SetHeld(uint rigInput, bool held) =>
+            BrainC.brain_set_held(NativePtr, rigInput, held ? 1 : 0) != 0;
+
         /// <summary>Feeds tap <paramref name="tap"/> a value from the rig's last evaluation.</summary>
         public bool FeedTap(uint tap, in BrainValue value)
         {
@@ -137,7 +141,7 @@ namespace UsdBrain
 
         public bool GetSourceEnabled(uint source) => BrainC.brain_get_source_enabled(NativePtr, source) != 0;
 
-        /// <summary>The rig inputs a drag holds as of the last tick, ascending: returns how many there are and writes at most <paramref name="inputs"/>.Length of them.</summary>
+        /// <summary>The rig inputs a drag or SetHeld holds as of the last tick, ascending: returns how many there are and writes at most <paramref name="inputs"/>.Length of them.</summary>
         public int GetHeldRigInputs(Span<uint> inputs)
         {
             fixed (uint* p = inputs)

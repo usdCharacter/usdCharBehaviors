@@ -15,12 +15,13 @@
 /// damaged bytes. Layout version 2 added the content hash; version 3 the
 /// layer fade step and level, the event window flag and the source
 /// enables; version 4 the clip position of every output, the sync group
-/// phases and the inertializer pulses. The recording buffer, the recording flag, upstream links and
+/// phases and the inertializer pulses; version 5 the SetHeld flags of
+/// every target. The recording buffer, the recording flag, upstream links and
 /// the rig resets a Restore leaves pending are not instance state and are
 /// not in a snapshot.
 ///
 /// Sizes: every count below is bounded by the limits of program.h, and a
-/// drag-only target costs more memory than snapshot bytes, so the size of
+/// drag- or hold-only target costs more memory than snapshot bytes, so the size of
 /// a snapshot fits a 32-bit size_t whenever the instance itself does.
 
 namespace brain {
@@ -30,7 +31,7 @@ using namespace detail;
 namespace {
 
 constexpr uint32_t kMagic = 0x4e535242u; // "BRSN"
-constexpr uint32_t kLayoutVersion = 4;
+constexpr uint32_t kLayoutVersion = 5;
 constexpr uint64_t kFnvBasis = 0xcbf29ce484222325ull;
 constexpr uint64_t kFnvPrime = 0x100000001b3ull;
 
@@ -155,6 +156,9 @@ WriteTarget(Writer &w, const TargetState &t)
     w.U8(t.pending);
     w.U8(t.pendingHeld);
     w.Val(t.pendingValue);
+    w.U8(t.hostHeld);
+    w.U8(t.hostHeldPending);
+    w.U8(t.hostHeldNext);
 }
 
 void
@@ -172,6 +176,9 @@ ReadTarget(Reader &r, TargetState &t)
     t.pending = r.Flag();
     t.pendingHeld = r.Flag();
     t.pendingValue = r.Val();
+    t.hostHeld = r.Flag();
+    t.hostHeldPending = r.Flag();
+    t.hostHeldNext = r.Flag();
     // Every value the input may be sent must fit its kind.
     if ((t.hasLast && !CanWriteHostKind(t.last.type, t.hostKind)) ||
         (t.dragMode != kDragNone &&
@@ -265,7 +272,64 @@ WriteState(Writer &w, const State &st)
     }
 }
 
+// The encoded size of each part of the layout above, as WriteState
+// writes it. GetSnapshotMaxSize adds them up; brainRuntimeRollback and
+// brainE2ERandom check the sum against real snapshots.
+constexpr size_t kValueSize = 1 + 4 + 4 * 4;                   // Val
+constexpr size_t kFrameSize = 4 + 4 + 8 + 8;                   // magic .. trailing hash
+constexpr size_t kSlotSize = kValueSize + 8 + 4 + 4;           // value, meta
+constexpr size_t kMachineSize = 4 + 4 + 4 + 1 + 4 + 4 + 4 + 1 + 1;
+constexpr size_t kOutputSize =
+    1 + 16 + 16 + 1 + 1 + kValueSize + 4 + 1 + 4 + 4 + 12 + 1 + 8 + 1 + 1 + 8;
+constexpr size_t kTargetSize = 4 + 1 + 1 + kValueSize + 1 + kValueSize + 4 + 1 +
+                               1 + kValueSize + 3;             // WriteTarget
+constexpr size_t kTapSize = 4 + kValueSize;
+constexpr size_t kSensorSize = 1 + kValueSize + 4 + 1 + kValueSize + 4;
+constexpr size_t kSyncSize = 8 + 1;
+constexpr size_t kInertSize = 4 + 4 + 4;
+
+/// a + b * c, saturating at SIZE_MAX.
+size_t
+AddMul(size_t a, size_t b, size_t c)
+{
+    const size_t max = ~size_t(0);
+    if (b != 0 && c > (max - a) / b)
+        return max;
+    return a + b * c;
+}
+
 } // namespace
+
+size_t
+Brain::Impl::SnapshotMaxSize(size_t dragOnlyInputs) const
+{
+    const Program &p = *program;
+    size_t inChannels = 0;
+    for (const ChannelDef &ch : p.channels)
+        if (ch.direction == ChannelDirection::In)
+            ++inChannels;
+    const size_t sources = p.sources.size();
+    size_t n = kFrameSize + 8;                                   // tick
+    n = AddMul(n, p.slots.size(), kSlotSize);
+    n = AddMul(n, p.opStateWords, 4);
+    n = AddMul(n, 1, 4 + 4);                                     // goal, switch
+    n = AddMul(n, p.machines.size(), kMachineSize);
+    n = AddMul(n, 1 + firedMax, 4);                              // fired
+    n = AddMul(n, p.outputs.size(), kOutputSize);
+    n = AddMul(n, state.targets.size(), kTargetSize);
+    n = AddMul(n, 1, 4);                                         // extra count
+    n = AddMul(n, dragOnlyInputs, kTargetSize);
+    n = AddMul(n, sources, 1);                                   // enables
+    n = AddMul(n, state.pushSet.size(), 1);                      // push flags
+    if (sources != 0 && inChannels > ~size_t(0) / sources)
+        return ~size_t(0);
+    n = AddMul(n, inChannels * sources, kValueSize);             // pushes
+    n = AddMul(n, p.taps.size(), kTapSize);
+    n = AddMul(n, p.sensors.size(), kSensorSize);
+    n = AddMul(n, state.sync.size(), kSyncSize);
+    n = AddMul(n, p.inertializers.size(), kInertSize);
+    return n;
+}
 
 size_t
 Brain::Impl::Snapshot(uint8_t *out, size_t cap) const

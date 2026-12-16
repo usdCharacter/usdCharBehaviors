@@ -21,6 +21,43 @@
           "path": "libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec",
           "origin": "docs/examples/tutorial_rolling_ball.rigexec",
           "sha256": "16aac40f0c2f7acc6736083059b1a9c830a00b7b7b5e73aae2ef517e6feec207"
+        },
+        {
+          "path": "libs/brainScene/tests/fixtures/two_bone_ik.usda",
+          "origin": "docs/examples/two_bone_ik.usda",
+          "sha256": "74175c6d516705382659ce25e86c659fb099802ff25736fe743be85b9d5af7f9"
+        },
+        {
+          "path": "libs/brainScene/tests/fixtures/anim_layers.usda",
+          "origin": "tests/fixtures/anim_layers.usda",
+          "sha256": "c4135b0683f8e37e544be01f247adf83dfe481fbad55ae4c6a067b987afabdb6"
+        }
+      ]
+    },
+    {
+      "id": "usdrig-bakes",
+      "category": "third-party",
+      "spdx": "MIT",
+      "holder": "Nick Burkard",
+      "source": "https://github.com/usdCharacter/usdRig",
+      "source_commit": "05aec37a8e440f105fa27cd7b344872a10189cf5",
+      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Baked from usdRig stages at 05aec37 (content equal to 590ed15) with OpenUSD v26.08 by RigExecBakeToBinary (default options, the stage's start time); two_bone_ik_taps.rigexec was baked with the local usdRig patch 0001-bake-authored-op-outputs (rigExec:bake:opOutputs), which is not upstream",
+      "notice_in": "README.md",
+      "files": [
+        {
+          "path": "examples/ik/two_bone_ik_taps.rigexec",
+          "origin": "bake of tests: two_bone_ik_taps.usda over docs/examples/two_bone_ik.usda, with patch 0001-bake-authored-op-outputs",
+          "sha256": "398bb6e2cfb608c0156457541d2c2c5ed79ee12a78f2c6230d0b9e7c0a3c01ac"
+        },
+        {
+          "path": "examples/layers/anim_layers.rigexec",
+          "origin": "bake of tests/fixtures/anim_layers.usda",
+          "sha256": "c49b6e8691959eb82629a7f498b941eba38abf8684533ecb7e591425892c4b62"
+        },
+        {
+          "path": "docs/usdrig-patches/0001-bake-authored-op-outputs.patch",
+          "origin": "a local change to libs/rigExec/internal/bakedOpNodes.cpp of usdRig at 05aec37 (rigExec:bake:opOutputs, taps in the bake); a diff of usdRig's own source, not upstream",
+          "sha256": "ccff9f461b66389efab144fe74d7de651cdb8eebf17062cd0bb70efe847cdcf8"
         }
       ]
     },
@@ -30,10 +67,26 @@
       "spdx": "MIT",
       "holder": "Usd Character Collective",
       "globs": [
-        "LICENSE", "README.md", "AGENTS.md", "CONTRIBUTING.md", "STATUS.md",
-        "CMakeLists.txt", ".gitignore", ".gitattributes", ".github/**",
-        "bin/**", "capi/**", "cmake/**", "docs/**", "examples/**",
-        "hardware/**", "libs/**", "plugins/**", "tests/**", "tools/**"
+        "LICENSE",
+        "README.md",
+        "AGENTS.md",
+        "CONTRIBUTING.md",
+        "STATUS.md",
+        "CMakeLists.txt",
+        ".gitignore",
+        ".gitattributes",
+        ".github/**",
+        "bin/**",
+        "capi/**",
+        "cmake/**",
+        "docs/**",
+        "examples/**",
+        "hardware/**",
+        "libs/**",
+        "plugins/**",
+        "tests/**",
+        "tools/**",
+        "translators/**"
       ]
     }
   ]

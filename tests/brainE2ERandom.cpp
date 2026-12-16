@@ -586,13 +586,26 @@ CheckBrain(uint64_t seed, const Program &compiled)
     std::vector<uint64_t> queriesAtRollback;
     std::vector<std::string> rigStates(kTicks + 1);
     size_t linesAtRollback = 0;
+    // Feed drags rig inputs 0 .. kRigInputs, so at most kRigInputs + 1 of
+    // them are drag-only: no snapshot may exceed the bound for that many.
+    const size_t maxSnapshot = cpp->GetBrain().GetSnapshotMaxSize(kRigInputs + 1);
+    if (brain_snapshot_max_size(c->GetBrain(), kRigInputs + 1) != maxSnapshot)
+        return fail("brain_snapshot_max_size differs from GetSnapshotMaxSize", "");
+    size_t largestSnapshot = 0;
     for (uint64_t tick = 1; tick <= kTicks; ++tick) {
         if (!Feed(&input, *loaded, cpp.get(), c.get()))
             return fail("the C API accepts an input the C++ runtime refuses, "
                         "or the reverse, before tick", std::to_string(tick));
+        // Pushes and drags pending: the variable parts are at their
+        // largest between a feed and its tick.
+        largestSnapshot = std::max(largestSnapshot, cpp->Snapshot().size());
         cpp->Tick();
         c->Tick();
         snapshots[tick] = cpp->Snapshot();
+        largestSnapshot = std::max(largestSnapshot, snapshots[tick].size());
+        if (largestSnapshot > maxSnapshot)
+            return fail("a snapshot is larger than GetSnapshotMaxSize on tick",
+                        std::to_string(tick));
         if (snapshots[tick] != c->Snapshot())
             return fail("snapshots differ between the C API and the C++ "
                         "runtime on tick", std::to_string(tick));

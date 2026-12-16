@@ -25,6 +25,8 @@ namespace UsdBrain.Interop
         public IntPtr MoveCapsule;
         /// <summary>Appended after the first version of brain_host.</summary>
         public IntPtr DragReleased;
+        /// <summary>Appended in API version 2: move_capsule with the output's index.</summary>
+        public IntPtr MoveCapsuleOutput;
 
         /// <summary>sizeof(brain_host) with every callback this binding knows.</summary>
         public static uint CurrentSize => (uint)Marshal.SizeOf<BrainHost>();
@@ -56,6 +58,10 @@ namespace UsdBrain.Interop
     /// <summary>void (*move_capsule)(void *ctx, const float velocity[3], float dt)</summary>
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public unsafe delegate void MoveCapsuleCallback(IntPtr ctx, float* velocity, float dt);
+
+    /// <summary>void (*move_capsule_output)(void *ctx, uint32_t output, const float velocity[3], float dt)</summary>
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public unsafe delegate void MoveCapsuleOutputCallback(IntPtr ctx, uint output, float* velocity, float dt);
 
     /// <summary>void (*drag_released)(void *ctx, uint32_t rig_input, const brain_value *value, uint8_t commit)</summary>
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

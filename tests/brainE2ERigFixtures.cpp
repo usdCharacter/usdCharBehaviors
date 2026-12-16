@@ -1,4 +1,6 @@
-// Writes the fixtures the shim tests run against, into the directory given:
+// Writes the fixtures the rig bridge's tests (brainE2ERigCApi,
+// brainE2ERigCApiCompare) and the engine plugins' native tests run
+// against, into the directory given:
 //
 //   ball.rigexec         usdRig's tutorial rolling ball, with two op
 //                        outputs published (roll, movePosed) as
@@ -8,11 +10,14 @@
 //                        channel drives Move.avars:tx / ty, taps read the
 //                        ball back, an Idle/Rolling machine follows the
 //                        taps, a StartedRolling event, a capsule
-//                        locomotion, a raycast sensor and an Out channel
+//                        locomotion, a raycast sensor, an Out channel, and
+//                        a hardware bridge of three joints (the Roll
+//                        joint's hinge angle, the roll op output, the
+//                        value written to Move.avars:tx) behind a Safety
 //   example.brainexec    the repository's example brain (pinned to a rig
 //                        that does not exist), for the refusal tests
 //
-// usage: brainRigFixtures <usdBrain source dir> <out dir>
+// usage: brainE2ERigFixtures <usdBrain source dir> <out dir>
 #include "exampleBrain.h"
 #include "rigSupport.h"
 
@@ -129,6 +134,52 @@ AuthorBallBrain(const rigExec::RigExecRuntimeReader &reader, BrainDesc *out)
     b.d.sensors[sensor].filterTags = {"Wall"};
     b.Channel("AheadOut", ValueType::Float, ahead, ChannelDirection::Out);
 
+    // The robot path: one bridge, one joint per source kind.
+    const char kRollPath[] = "/BallAsset/Rig/Joints/Root/Squash/Roll";
+    const auto poses = reader.GetJointPoseMatrices();
+    uint32_t rollJoint = kNone, squashJoint = kNone;
+    for (size_t j = 0; j < poses.size(); ++j) {
+        if (poses[j].path == kRollPath)
+            rollJoint = uint32_t(j);
+        if (poses[j].path == "/BallAsset/Rig/Joints/Root/Squash")
+            squashJoint = uint32_t(j);
+    }
+    if (rollJoint == kNone || squashJoint == kNone) {
+        std::printf("the rig lacks the Roll and Squash joints\n");
+        return false;
+    }
+    b.d.rigJointCount = uint32_t(poses.size());
+    SafetyDesc safety;
+    safety.label = "BallSafety";
+    safety.guards = {bindTx};
+    safety.maxVelocity = 4;
+    b.d.safeties.push_back(safety);
+    BridgeDesc bridge;
+    bridge.label = "BallBridge";
+    bridge.kind = BridgeKind::Custom;
+    bridge.safety = 0;
+    bridge.rate = 500;
+    BridgeJointDef joint;
+    joint.source = JointSource::PoseMatrix;
+    joint.index = rollJoint;
+    joint.parent = squashJoint;
+    joint.axis[0] = 0;
+    joint.axis[2] = 1;
+    joint.rigJoint = kRollPath;
+    joint.hardwareJoint = "roll_joint";
+    bridge.joints.push_back(joint);
+    joint = BridgeJointDef();
+    joint.source = JointSource::OpOutput;
+    joint.index = uint32_t(rollOutput);
+    joint.hardwareJoint = "roll_output";
+    bridge.joints.push_back(joint);
+    joint = BridgeJointDef();
+    joint.source = JointSource::RigInput;
+    joint.index = uint32_t(tx);
+    joint.hardwareJoint = "tx_written";
+    bridge.joints.push_back(joint);
+    b.d.bridges.push_back(bridge);
+
     *out = b.d;
     return true;
 }
@@ -139,7 +190,7 @@ int
 main(int argc, char **argv)
 {
     if (argc != 3) {
-        std::printf("usage: brainRigFixtures <usdBrain source dir> <out dir>\n");
+        std::printf("usage: brainE2ERigFixtures <usdBrain source dir> <out dir>\n");
         return 2;
     }
     const std::string source = argv[1];
@@ -168,6 +219,11 @@ main(int argc, char **argv)
         published.data(), published.size(), rigExec::RigExecBuiltinRegistrations(), &error);
     if (!reader) {
         std::printf("open: %s\n", error.c_str());
+        return 1;
+    }
+    // A fresh reader lists its joints after its first evaluation.
+    if (!reader->Execute(&error)) {
+        std::printf("execute: %s\n", error.c_str());
         return 1;
     }
     BrainDesc ball;

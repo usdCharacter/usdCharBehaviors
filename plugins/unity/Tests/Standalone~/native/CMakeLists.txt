@@ -1,6 +1,6 @@
-# The native half of the Unity package's standalone tests: the plugin's
-# library itself, the fixture writer with its C++ reference run, and the C
-# reference run. Test-only.
+# The native half of the Unity package's standalone tests: the staged
+# library (native~, the usdBrain package's brain_rig_c), the fixture
+# writer with its C++ reference run, and the C reference run. Test-only.
 #
 #   cmake -S "plugins/unity/Tests/Standalone~/native" -B <build> \
 #         -DCMAKE_PREFIX_PATH="<usdbrain-prefix>;<rigexec-prefix>" \
@@ -28,12 +28,16 @@ target_link_libraries(brainUnityFixtures PRIVATE
     rigExec::rigExecRuntime rigExec::rigExecBuiltins)
 target_compile_options(brainUnityFixtures PRIVATE -Wall -Wextra -Werror)
 set_target_properties(brainUnityFixtures PROPERTIES
-    BUILD_RPATH "$<TARGET_FILE_DIR:usdbrain_unity>")
+    BUILD_RPATH "${USDBRAIN_UNITY_LIB_DIR}")
+add_dependencies(brainUnityFixtures usdbrain_unity)
 
+# The C reference links the package's library alone, from the staged folder.
 add_executable(brainUnityReference brainUnityReference.c)
 set_target_properties(brainUnityReference PROPERTIES
     C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
-    BUILD_RPATH "$<TARGET_FILE_DIR:usdbrain_unity>")
+    BUILD_RPATH "${USDBRAIN_UNITY_LIB_DIR}"
+    SKIP_BUILD_RPATH OFF)
 target_include_directories(brainUnityReference PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(brainUnityReference PRIVATE usdbrain_unity)
+target_link_libraries(brainUnityReference PRIVATE usdBrain::brain_rig_c)
 target_compile_options(brainUnityReference PRIVATE -Wall -Wextra -Werror -pedantic)
+add_dependencies(brainUnityReference usdbrain_unity)

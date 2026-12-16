@@ -1,13 +1,14 @@
 using System.IO;
 using UnrealBuildTool;
 
-/// The prebuilt usdbrain_unreal library (brain_c and the brain_rig shim over
-/// rigExecRuntime) and its two rigExec shared libraries. Nothing here is
-/// compiled by Unreal Build Tool: build plugins/unreal/Native with CMake and
-/// install it into this plugin (see plugins/unreal/README.md), which stages
+/// The prebuilt brain_rig_c library of the usdBrain package (brain_c.h and
+/// the rig bridge brain_rig_c.h, over rigExec's runtime) and its two rigExec
+/// shared libraries. Nothing here is compiled by Unreal Build Tool: install
+/// usdBrain, then stage it into this plugin with plugins/unreal/Native (see
+/// plugins/unreal/README.md), which copies
 ///
-///   Source/ThirdParty/UsdBrainNative/include/{brain_c.h, brain_rig.h}
-///   Source/ThirdParty/UsdBrainNative/lib/Win64/usdbrain_unreal.lib
+///   Source/ThirdParty/UsdBrainNative/include/{brain_c.h, brain_rig_c.h}
+///   Source/ThirdParty/UsdBrainNative/lib/Win64/brain_rig_c.lib
 ///   Binaries/ThirdParty/UsdBrainNative/<Platform>/<the shared libraries>
 public class UsdBrainNative : ModuleRules
 {
@@ -27,24 +28,24 @@ public class UsdBrainNative : ModuleRules
         if (Target.Platform == UnrealTargetPlatform.Win64)
         {
             string BinDir = Path.Combine(BinariesRoot, "Win64");
-            string ImportLib = Path.Combine(ModuleDirectory, "lib", "Win64", "usdbrain_unreal.lib");
+            string ImportLib = Path.Combine(ModuleDirectory, "lib", "Win64", "brain_rig_c.lib");
             RequireStaged(ImportLib);
             PublicAdditionalLibraries.Add(ImportLib);
             // Loaded by full path at module start-up, so a missing or
             // mismatched DLL is reported instead of failing the process.
-            PublicDelayLoadDLLs.Add("usdbrain_unreal.dll");
+            PublicDelayLoadDLLs.Add("brain_rig_c.dll");
             foreach (string Name in DependencyNames)
             {
                 RuntimeDependencies.Add(Path.Combine(BinDir, Name + ".dll"));
             }
-            RuntimeDependencies.Add(Path.Combine(BinDir, "usdbrain_unreal.dll"));
+            RuntimeDependencies.Add(Path.Combine(BinDir, "brain_rig_c.dll"));
             PublicDefinitions.Add("USDBRAIN_NATIVE_DLL_DIR=TEXT(\"Binaries/ThirdParty/UsdBrainNative/Win64\")");
         }
         else if (Target.Platform == UnrealTargetPlatform.Linux || Target.Platform == UnrealTargetPlatform.LinuxArm64)
         {
             string PlatformName = Target.Platform == UnrealTargetPlatform.Linux ? "Linux" : "LinuxArm64";
             string BinDir = Path.Combine(BinariesRoot, PlatformName);
-            string Library = Path.Combine(BinDir, "libusdbrain_unreal.so");
+            string Library = Path.Combine(BinDir, "libbrain_rig_c.so");
             RequireStaged(Library);
             PublicAdditionalLibraries.Add(Library);
             // The library's own RUNPATH is $ORIGIN, so it finds the two
@@ -60,7 +61,7 @@ public class UsdBrainNative : ModuleRules
         else if (Target.Platform == UnrealTargetPlatform.Mac)
         {
             string BinDir = Path.Combine(BinariesRoot, "Mac");
-            string Library = Path.Combine(BinDir, "libusdbrain_unreal.dylib");
+            string Library = Path.Combine(BinDir, "libbrain_rig_c.dylib");
             RequireStaged(Library);
             PublicAdditionalLibraries.Add(Library);
             PublicRuntimeLibraryPaths.Add(BinDir);
@@ -81,7 +82,7 @@ public class UsdBrainNative : ModuleRules
         if (!File.Exists(LibraryPath))
         {
             throw new BuildException(
-                "usdBrain: " + LibraryPath + " is missing. Build plugins/unreal/Native with CMake and run " +
+                "usdBrain: " + LibraryPath + " is missing. Stage the usdBrain package's brain_rig_c with plugins/unreal/Native: " +
                 "'cmake --install <build> --prefix <this plugin's directory>' first (plugins/unreal/README.md).");
         }
     }

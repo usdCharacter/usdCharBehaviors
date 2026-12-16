@@ -418,8 +418,10 @@ TestHostStructSize()
                 ++e2e::Failures();
             }
         };
-        for (uint32_t size : {firstSize, firstSize + 1,
-                              uint32_t(sizeof(brain_host) - 1)}) {
+        // The last size: all of drag_released but its final byte.
+        const uint32_t dragEnd = uint32_t(offsetof(brain_host, drag_released) +
+                                          sizeof(brain_host::drag_released));
+        for (uint32_t size : {firstSize, firstSize + 1, dragEnd - 1}) {
             brain_host old = host;
             old.drag_released = Trap::Released;
             old.struct_size = size;

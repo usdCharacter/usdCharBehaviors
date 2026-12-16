@@ -9,7 +9,15 @@ if (NOT WIN32)
             COMMAND ${CMAKE_COMMAND}
                 "-DNM=${USDBRAIN_NM}"
                 "-DLIBRARY=$<TARGET_FILE:brain_c>"
-                "-DHEADER=${PROJECT_SOURCE_DIR}/capi/brain_c.h"
+                "-DHEADER=${PROJECT_SOURCE_DIR}/capi/brain_c.h|${PROJECT_SOURCE_DIR}/capi/brain_trace_c.h"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/checkSymbols.cmake")
+        if (TARGET brain_rig_c)
+            add_test(NAME brainRigCApiSymbols
+                COMMAND ${CMAKE_COMMAND}
+                    "-DNM=${USDBRAIN_NM}"
+                    "-DLIBRARY=$<TARGET_FILE:brain_rig_c>"
+                    "-DHEADER=${PROJECT_SOURCE_DIR}/capi/brain_c.h|${PROJECT_SOURCE_DIR}/capi/brain_trace_c.h|${PROJECT_SOURCE_DIR}/capi/brain_rig_c.h"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/checkSymbols.cmake")
+        endif()
     endif()
 endif()

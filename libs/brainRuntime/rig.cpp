@@ -292,13 +292,14 @@ Brain::Impl::WriteRig()
     if (rigTouched && host)
         host->CommitRigInputs();
     ReportReleases();
-    // A drag-only target with nothing left to do is dropped, so the state
+    // A drag- or hold-only target with nothing left to do is dropped, so the state
     // does not depend on drags that are over.
     st.extraTargets.erase(
         std::remove_if(st.extraTargets.begin(), st.extraTargets.end(),
                        [](const TargetState &t) {
                            return t.dragMode == kDragNone && !t.hasLast &&
-                                  !t.pending;
+                                  !t.pending && !t.hostHeld &&
+                                  !t.hostHeldPending;
                        }),
         st.extraTargets.end());
 
@@ -368,7 +369,7 @@ Brain::Impl::AccumState(uint32_t s, float weight)
 
 /// Locomotion: the move ref scaled by maxSpeed, its length clamped to
 /// maxSpeed, then the velocity changes by at most maxAccel * dt per tick.
-/// Capsule hands the velocity to Host::MoveCapsule here. Procedural
+/// Capsule hands the velocity to Host::MoveCapsuleOutput here. Procedural
 /// writes it to its root input, if it names one, through BrainValue.
 /// RootMotion and Learned compute it and send it nowhere: the rig ops
 /// they drive belong to a later phase. turnRate and deterministic are
@@ -417,7 +418,7 @@ Brain::Impl::StepLocomotion()
         for (int k = 0; k < 3; ++k)
             vel[k] = CanonNaN(vel[k]);
         if (od.mode == LocomotionMode::Capsule && host)
-            host->MoveCapsule(vel, dt);
+            host->MoveCapsuleOutput(uint32_t(o), vel, dt);
     }
 }
 

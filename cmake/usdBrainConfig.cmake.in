@@ -6,17 +6,25 @@
 # Targets (each exists only if the build that was installed had it):
 #   usdBrain::brain_c         shared library, the C API of brain_c.h
 #   usdBrain::brain_c_static  the same code as a static library
+#   usdBrain::brain_rig_c     shared library engines link: brain_c.h and the
+#                             rig bridge brain_rig_c.h (needs rigExec); it
+#                             loads rigExecBuiltins and rigExecOpCore, which
+#                             are installed beside it
+#   usdBrain::brain_rig_c_static  the same as a static library
 #   usdBrain::brainBinary     .brainexec reader, writer, program validation
 #   usdBrain::brainOps        the logic op registry
 #   usdBrain::brainCompile    neutral description to program
 #   usdBrain::brainRuntime    the deterministic tick
 #   usdBrain::brainRobot      the robot path: JointLoop, Safety on every inner step
+#   usdBrain::brainTrace      .braintrace debugger recordings: record, read, verify
 #   usdBrain::brainRig        adapter over rigExec (needs the rigExec package)
 #   usdBrain::brainRigOps     the blend ops as a rigExec op library (same)
 #
 # Variables:
 #   usdBrain_FORMAT_VERSION                the .brainexec format read and written
 #   usdBrain_C_API_VERSION                 BRAIN_C_API_VERSION of brain_c.h
+#   usdBrain_RIG_C_API_VERSION             BRAIN_RIG_C_API_VERSION of brain_rig_c.h
+#                                          (empty without brain_rig_c)
 #   usdBrain_WITH_RIGEXEC                  ON when brainRig was built
 #   usdBrain_RIGEXEC_VERSION               rigExec package version built against
 #   usdBrain_RIGEXEC_FORMAT_VERSION        its .rigexec format version
@@ -29,6 +37,7 @@
 
 set(usdBrain_FORMAT_VERSION "@USDBRAIN_FORMAT_VERSION@")
 set(usdBrain_C_API_VERSION "@USDBRAIN_C_API_VERSION@")
+set(usdBrain_RIG_C_API_VERSION "@USDBRAIN_CONFIG_RIG_C_API_VERSION@")
 set(usdBrain_WITH_RIGEXEC @USDBRAIN_CONFIG_WITH_RIGEXEC@)
 set(usdBrain_RIGEXEC_VERSION "@USDBRAIN_RIGEXEC_VERSION@")
 set(usdBrain_RIGEXEC_FORMAT_VERSION "@USDBRAIN_RIGEXEC_FORMAT_VERSION@")

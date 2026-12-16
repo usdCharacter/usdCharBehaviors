@@ -69,6 +69,12 @@ Change a golden digest only for a deliberate change of behavior or of the
   the sanitizer runs.
 - A change to the `.brainexec` format, the C API or the schemas updates the
   matching page under `docs/` in the same pull request.
+- The C API headers (`capi/brain_c.h`, `capi/brain_rig_c.h`) only grow:
+  append functions, enumerators and `brain_host` callbacks, never remove or
+  change one, and raise `BRAIN_C_API_VERSION` (or `BRAIN_RIG_C_API_VERSION`)
+  once per release that adds anything
+  ([versions](docs/c-api.md#versions)). `bin/lint` and `docsCApiCurrent`
+  check that a new function is documented, exported and called from C99.
 
 ## Reporting bugs
 

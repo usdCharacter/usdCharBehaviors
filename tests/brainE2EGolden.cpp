@@ -37,11 +37,23 @@ namespace {
 // state, and now also the "released" lines of Host::OnDragReleased. The
 // example's rig calls themselves did not change: brainE2EUpgrade pins
 // their digest from the format 1 tree.
-const uint64_t kGoldenRunDigest = 0xfee09cc694eb002dull;
-const uint64_t kGoldenBrainexecDigest = 0xf9d230a4d3460b71ull;
+//
+// Format 2 then gained the stage conventions in its tail (upAxis,
+// metersPerUnit), still unreleased. That changed all four: the files hold
+// nine more bytes (Y and 0.01, USD's fallbacks), and the run digests hash
+// snapshots, which carry a hash of the file's bytes. No host call
+// changed. The values before: 0xfee09cc694eb002d, 0xf9d230a4d3460b71,
+// 0xc82198d477957517, 0x61593944a3247fa2.
+//
+// Snapshot layout 5 (Brain::SetHeld) then added three bytes per rig
+// target, so the two run digests changed again; the files and every host
+// call did not. The run digests before: 0x4e8a971969ebbd22 (example),
+// 0x74c45578ddb6af26 (blend).
+const uint64_t kGoldenRunDigest = 0x50c80145c78cb93dull;
+const uint64_t kGoldenBrainexecDigest = 0x0e90a1ba7212a935ull;
 // The blend brain, new with format 2.
-const uint64_t kGoldenBlendRunDigest = 0xc82198d477957517ull;
-const uint64_t kGoldenBlendBrainexecDigest = 0x61593944a3247fa2ull;
+const uint64_t kGoldenBlendRunDigest = 0x4ce643704b9b57ecull;
+const uint64_t kGoldenBlendBrainexecDigest = 0xc5e6bf184e6e5e4eull;
 
 /// What a scripted run reached.
 struct Reached {

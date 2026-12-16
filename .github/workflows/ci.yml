@@ -2,10 +2,14 @@
 # Debug and Release) without rigExec, one Linux build against a pinned
 # usdRig with brainRig, a run against the checked standard library, an
 # address and undefined-behaviour sanitizer run, a thread sanitizer run of
-# the concurrency tests, and the textual checks of bin/lint.
+# the concurrency tests, the engine plugins' native libraries and their
+# engine-independent tests, a headless Godot run of the GDExtension, one
+# build against OpenUSD (brainLoader, brainc), and the textual checks of
+# bin/lint.
 #
-# No job needs OpenUSD: this pass of usdBrain is the USD-free band only, and
-# usdRig is built in its USD-free configuration.
+# usdRig is built in its USD-free configuration and cached by commit;
+# OpenUSD is built core-only and cached by tag. The Linux jobs install the
+# Python usd-core package so the usdBrainSchema tests register.
 
 name: usdBrain
 
@@ -32,6 +36,12 @@ env:
   # ref; update both together.
   USDRIG_REF: 590ed152b455e1d022e4e198748bbfedb5559897
   USDRIG_REPOSITORY: usdCharacter/usdRig
+  # OpenUSD for the usd job (brainLoader and brainc), built core-only.
+  OPENUSD_TAG: v26.08
+  # The Godot binary of the headless smoke test and the godot-cpp tag of
+  # the extension (plugins/godot/CMakeLists.txt, USDBRAIN_GODOT_CPP_TAG).
+  GODOT_VERSION: 4.7.2-stable
+  GODOT_CPP_TAG: 10.0.1-stable
 
 jobs:
   lint:
@@ -68,6 +78,15 @@ jobs:
       - name: Install Ninja
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      # The usdBrainSchema tests register when python3 can import pxr.
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Linux'
+        with:
+          python-version: '3.12'
+      - name: Install usd-core
+        if: runner.os == 'Linux'
+        run: python -m pip install usd-core jinja2
 
       # bin/build.sh configures with USDBRAIN_WITH_RIGEXEC=OFF when it is
       # given no rigExec prefix, builds, runs ctest, then installs to a
@@ -114,6 +133,12 @@ jobs:
 
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install usd-core
+        run: python -m pip install usd-core jinja2
 
       # The cache is keyed on a commit. A full commit id is used as it is;
       # a tag or a branch is resolved to the commit it names today (for an
@@ -196,7 +221,8 @@ jobs:
 
   # The op registry is the one thing instances share that is written after
   # start-up. The two concurrency tests make their threads' first action a
-  # compile, a create or a registration, in a fresh process each; under
+  # compile, a create or a registration, in a fresh process each; the robot
+  # joint loop hands targets from a brain thread to a hardware thread. Under
   # ThreadSanitizer a data race in any of it fails the job.
   thread-sanitize:
     name: linux gcc thread
@@ -220,10 +246,15 @@ jobs:
           -DUSDBRAIN_SANITIZE=thread
 
       - name: Build the concurrency tests
-        run: cmake --build build-tsan --target brainOpsThreadsTest brainE2EThreadsTest
+        run: >
+          cmake --build build-tsan --target brainOpsThreadsTest brainE2EThreadsTest
+          brainRobotThreadsTest brainRobotJointLoopTest
 
       - name: Run them
-        run: ctest --test-dir build-tsan -R "^(brainOpsThreadsTest|brainE2EThreads)$" --output-on-failure --no-tests=error
+        run: >
+          ctest --test-dir build-tsan
+          -R "^(brainOpsThreadsTest|brainE2EThreads|brainRobotThreads|brainRobotJointLoop)$"
+          --output-on-failure --no-tests=error
 
   # Any build type but Release and MinSizeRel compiles the repository's
   # own targets with _GLIBCXX_ASSERTIONS (cmake/brainFlags.cmake), so a bad
@@ -242,5 +273,242 @@ jobs:
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install usd-core
+        run: python -m pip install usd-core jinja2
+
       - name: Configure, build and test with library assertions
         run: bin/build.sh --build-dir build-checked --build-type RelWithDebInfo
+
+  # The engine plugins' native sides and their engine-independent tests,
+  # against an install of this tree with rigExec: the Unreal plugin's
+  # Native ctest (the loop through brain_rig_c bit for bit against the C++
+  # libraries, the core under Unreal's flags, the pose handoff under
+  # ThreadSanitizer, the exports), the Unity package's standalone checks
+  # (C and C++ references, the binding check, the C# suite against the
+  # library, the stub compile; .NET comes with the runner image and no
+  # NuGet package is used), and the Godot extension's core tests without
+  # godot-cpp. No engine is involved.
+  plugins:
+    name: plugins (native libraries and core tests)
+    needs: rigexec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RIGEXEC_PREFIX: ${{ github.workspace }}/rigexec-sdk
+      USDBRAIN_PREFIX: ${{ github.workspace }}/usdbrain-prefix
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Resolve the usdRig commit
+        id: usdrig
+        run: |
+          if printf '%s' "${USDRIG_REF}" | grep -Eq '^[0-9a-f]{40}$'; then
+            sha="${USDRIG_REF}"
+          else
+            url="https://github.com/${USDRIG_REPOSITORY}.git"
+            sha="$(git ls-remote "$url" "refs/tags/${USDRIG_REF}^{}" "refs/tags/${USDRIG_REF}" "refs/heads/${USDRIG_REF}" | sort -k 2 -r | head -n 1 | cut -f 1)"
+            [ -n "$sha" ] || { echo "::error::cannot resolve ${USDRIG_REF}"; exit 1; }
+          fi
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+      # Built and saved by the rigexec job, which this job needs.
+      - name: Restore the rigExec SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.RIGEXEC_PREFIX }}
+          key: rigexec-sdk-${{ runner.os }}-${{ runner.arch }}-usdfree-release-${{ steps.usdrig.outputs.sha }}
+          fail-on-cache-miss: true
+
+      - name: Build and install usdBrain with rigExec
+        run: |
+          bin/build.sh --rigexec "$RIGEXEC_PREFIX" --build-dir build --build-type Release --no-tests
+          cmake --install build --prefix "$USDBRAIN_PREFIX"
+
+      - name: Unreal native library and tests
+        run: |
+          cmake -S plugins/unreal/Native -B build-unreal -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$USDBRAIN_PREFIX;$RIGEXEC_PREFIX" \
+            -DUSDBRAIN_UNREAL_BUILD_TESTS=ON -DUSDBRAIN_SOURCE_DIR="$GITHUB_WORKSPACE"
+          cmake --build build-unreal --parallel
+          ctest --test-dir build-unreal --output-on-failure --no-tests=error
+
+      - name: Unity standalone checks
+        run: >
+          "plugins/unity/Tests/Standalone~/run.sh" --prefix "$USDBRAIN_PREFIX"
+          --rigexec "$RIGEXEC_PREFIX" --source "$GITHUB_WORKSPACE" --build build-unity
+
+      - name: Godot core tests
+        run: |
+          cmake -S plugins/godot -B build-godot-core -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$USDBRAIN_PREFIX;$RIGEXEC_PREFIX" \
+            -DUSDBRAIN_GODOT_BUILD_EXTENSION=OFF -DUSDBRAIN_GODOT_BUILD_TESTS=ON
+          cmake --build build-godot-core --parallel
+          ctest --test-dir build-godot-core --output-on-failure --no-tests=error
+
+  # The GDExtension built against godot-cpp and loaded by a headless Godot:
+  # the editor import of the test project, then run_tests.gd. godot-cpp's
+  # build tree and the Godot binary are cached by their versions, so a run
+  # rebuilds only the plugin's own sources.
+  godot-headless:
+    name: godot headless
+    needs: rigexec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RIGEXEC_PREFIX: ${{ github.workspace }}/rigexec-sdk
+      USDBRAIN_PREFIX: ${{ github.workspace }}/usdbrain-prefix
+      GODOT_DIR: ${{ github.workspace }}/godot-bin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Resolve the usdRig commit
+        id: usdrig
+        run: |
+          if printf '%s' "${USDRIG_REF}" | grep -Eq '^[0-9a-f]{40}$'; then
+            sha="${USDRIG_REF}"
+          else
+            url="https://github.com/${USDRIG_REPOSITORY}.git"
+            sha="$(git ls-remote "$url" "refs/tags/${USDRIG_REF}^{}" "refs/tags/${USDRIG_REF}" "refs/heads/${USDRIG_REF}" | sort -k 2 -r | head -n 1 | cut -f 1)"
+            [ -n "$sha" ] || { echo "::error::cannot resolve ${USDRIG_REF}"; exit 1; }
+          fi
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+      # Built and saved by the rigexec job, which this job needs.
+      - name: Restore the rigExec SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.RIGEXEC_PREFIX }}
+          key: rigexec-sdk-${{ runner.os }}-${{ runner.arch }}-usdfree-release-${{ steps.usdrig.outputs.sha }}
+          fail-on-cache-miss: true
+
+      - name: Build and install usdBrain with rigExec
+        run: |
+          bin/build.sh --rigexec "$RIGEXEC_PREFIX" --build-dir build --build-type Release --no-tests
+          cmake --install build --prefix "$USDBRAIN_PREFIX"
+
+      - name: Restore the Godot binary
+        id: godot
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.GODOT_DIR }}
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64
+
+      - name: Download Godot
+        if: steps.godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$GODOT_DIR"
+          curl -fsSL -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip -d "$GODOT_DIR"
+
+      # The whole build tree: godot-cpp's objects dominate it. The key
+      # names the godot-cpp tag and the class profile it was generated
+      # with; the plugin's own sources are rebuilt from the checkout.
+      - name: Restore the extension's build tree
+        uses: actions/cache@v4
+        with:
+          path: build-godot
+          key: godot-ext-${{ env.GODOT_CPP_TAG }}-${{ hashFiles('plugins/godot/build_profile.json') }}-${{ github.sha }}
+          restore-keys: godot-ext-${{ env.GODOT_CPP_TAG }}-${{ hashFiles('plugins/godot/build_profile.json') }}-
+
+      - name: Build the extension and run the tests
+        run: |
+          cmake -S plugins/godot -B build-godot -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$USDBRAIN_PREFIX;$RIGEXEC_PREFIX" \
+            -DUSDBRAIN_GODOT_CPP_TAG="$GODOT_CPP_TAG" -DUSDBRAIN_GODOT_BUILD_TESTS=ON \
+            -DGODOT_EXECUTABLE="$GODOT_DIR/Godot_v${GODOT_VERSION}_linux.x86_64"
+          cmake --build build-godot --parallel
+          ctest --test-dir build-godot --output-on-failure --no-tests=error
+
+  # brainLoader and brainc against OpenUSD, with rigExec, running every
+  # test of the tree. OpenUSD is built core-only from its tag (no Python,
+  # imaging, tools or plugins) against the distribution's TBB and cached by
+  # the tag.
+  usd:
+    name: linux gcc with OpenUSD and rigExec
+    needs: rigexec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      RIGEXEC_PREFIX: ${{ github.workspace }}/rigexec-sdk
+      USD_PREFIX: ${{ github.workspace }}/openusd
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja and TBB
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libtbb-dev
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install usd-core
+        run: python -m pip install usd-core jinja2
+
+      - name: Resolve the usdRig commit
+        id: usdrig
+        run: |
+          if printf '%s' "${USDRIG_REF}" | grep -Eq '^[0-9a-f]{40}$'; then
+            sha="${USDRIG_REF}"
+          else
+            url="https://github.com/${USDRIG_REPOSITORY}.git"
+            sha="$(git ls-remote "$url" "refs/tags/${USDRIG_REF}^{}" "refs/tags/${USDRIG_REF}" "refs/heads/${USDRIG_REF}" | sort -k 2 -r | head -n 1 | cut -f 1)"
+            [ -n "$sha" ] || { echo "::error::cannot resolve ${USDRIG_REF}"; exit 1; }
+          fi
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+      # Built and saved by the rigexec job, which this job needs.
+      - name: Restore the rigExec SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.RIGEXEC_PREFIX }}
+          key: rigexec-sdk-${{ runner.os }}-${{ runner.arch }}-usdfree-release-${{ steps.usdrig.outputs.sha }}
+          fail-on-cache-miss: true
+
+      - name: Restore OpenUSD
+        id: openusd
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.USD_PREFIX }}
+          key: openusd-${{ env.OPENUSD_TAG }}-${{ runner.os }}-${{ runner.arch }}-core-release
+
+      - name: Check out OpenUSD
+        if: steps.openusd.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: PixarAnimationStudios/OpenUSD
+          ref: ${{ env.OPENUSD_TAG }}
+          path: OpenUSD
+
+      - name: Build and install OpenUSD (core only)
+        if: steps.openusd.outputs.cache-hit != 'true'
+        run: |
+          cmake -S OpenUSD -B OpenUSD-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$USD_PREFIX" \
+            -DBUILD_SHARED_LIBS=ON \
+            -DPXR_ENABLE_PYTHON_SUPPORT=OFF \
+            -DPXR_BUILD_IMAGING=OFF -DPXR_BUILD_USD_IMAGING=OFF -DPXR_BUILD_USDVIEW=OFF \
+            -DPXR_BUILD_TESTS=OFF -DPXR_BUILD_EXAMPLES=OFF -DPXR_BUILD_TUTORIALS=OFF \
+            -DPXR_BUILD_USD_TOOLS=OFF -DPXR_BUILD_USD_VALIDATION=OFF -DPXR_BUILD_EXEC=OFF \
+            -DPXR_ENABLE_MATERIALX_SUPPORT=OFF -DPXR_ENABLE_GL_SUPPORT=OFF \
+            -DPXR_ENABLE_PTEX_SUPPORT=OFF -DPXR_ENABLE_OPENVDB_SUPPORT=OFF \
+            -DPXR_BUILD_ALEMBIC_PLUGIN=OFF -DPXR_BUILD_DRACO_PLUGIN=OFF \
+            -DPXR_BUILD_EMBREE_PLUGIN=OFF -DPXR_BUILD_OPENIMAGEIO_PLUGIN=OFF \
+            -DPXR_BUILD_OPENCOLORIO_PLUGIN=OFF -DPXR_BUILD_DOCUMENTATION=OFF
+          cmake --build OpenUSD-build --parallel
+          cmake --install OpenUSD-build
+
+      - name: Configure, build and test with OpenUSD and rigExec
+        run: >
+          bin/build.sh --rigexec "$RIGEXEC_PREFIX" --usd "$USD_PREFIX"
+          --build-dir build-usd --build-type Release --install-test

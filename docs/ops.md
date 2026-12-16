@@ -35,7 +35,7 @@ Reading the table:
 
 <!-- BEGIN GENERATED OP TABLE: brainOpsDoc writes this, do not edit -->
 
-46 ops. Limits: at most 4 inputs and 2 outputs per op.
+47 ops. Limits: at most 4 inputs and 3 outputs per op.
 
 | Op | Version | Inputs (name: type = default) | Outputs | State words | Notes |
 |---|---|---|---|---|---|
@@ -55,6 +55,7 @@ Reading the table:
 | `vec.make2` | 1 | `x`: float = 0<br>`y`: float = 0 | `result`: float2 | 0 | (`x`, `y`) |
 | `vec.make3` | 1 | `x`: float = 0<br>`y`: float = 0<br>`z`: float = 0 | `result`: float3 | 0 | (`x`, `y`, `z`) |
 | `vec.break2` | 1 | `a`: float2 = (0, 0) | `x`: float<br>`y`: float | 0 | the two components |
+| `vec.break3` | 1 | `a`: float3 = (0, 0, 0) | `x`: float<br>`y`: float<br>`z`: float | 0 | the three components: a float3 split across three per-avar bindings |
 | `vec.scale2` | 1 | `a`: float2 = (0, 0)<br>`b`: float = 0 | `result`: float2 | 0 | `a * b`, per component |
 | `vec.scale3` | 1 | `a`: float3 = (0, 0, 0)<br>`b`: float = 0 | `result`: float3 | 0 | `a * b`, per component |
 | `vec.add3` | 1 | `a`: float3 = (0, 0, 0)<br>`b`: float3 = (0, 0, 0) | `result`: float3 | 0 | `a + b`, per component |
@@ -144,7 +145,7 @@ The determinism contract binds every kernel:
   `Value::Float`, `Value::Bool`, … constructors), so equal values stay
   bitwise equal.
 
-Limits: at most 4 inputs (`kOpMaxInputs`), at most 2 outputs
+Limits: at most 4 inputs (`kOpMaxInputs`), at most 3 outputs
 (`kOpMaxOutputs`), at least 1 output, at most 255 state words.
 
 ## Register an external op

@@ -24,11 +24,49 @@ C++ linker. A project that links the static library without CMake defines
 `BRAIN_C_STATIC` itself before including `brain_c.h`; on Windows the
 header would otherwise declare every function `dllimport`.
 
-Check at start-up that the library is the one the plugin was compiled for:
+An engine that plays a `.rigexec` links **`usdBrain::brain_rig_c`**
+instead ([the rig bridge](#the-rig-bridge-brain_rig_c)): one shared
+library that holds `brain_c` and the rig bridge of `brain_rig_c.h`, with
+brainRig, brainRigOps and rigExec's static runtime inside, and exports the
+functions of both headers and nothing else. It is built only with
+`USDBRAIN_WITH_RIGEXEC=ON`, is one plain file with no version symlinks
+(`brain_rig_c.dll`, `libbrain_rig_c.so`, `libbrain_rig_c.dylib`), and
+loads rigExec's two shared libraries, `rigExecBuiltins` and
+`rigExecOpCore`, from its own directory; `cmake --install` puts both beside
+it, so a plugin ships that one directory's three files. A C++ host that
+links statically (the Godot extension) uses `usdBrain::brain_rig_c_static`.
+
+Check at start-up that the library is not older than the header the plugin
+was compiled against:
 
 ```c
-if (brain_api_version() != BRAIN_C_API_VERSION) { /* refuse to load */ }
+if (brain_api_version() < BRAIN_C_API_VERSION) { /* refuse to load */ }
 ```
+
+### Versions
+
+- `BRAIN_C_API_VERSION` (2) and `BRAIN_RIG_C_API_VERSION` (1) are raised
+  once per release whose header added anything; the version of the
+  library is `brain_api_version()` / `brain_rig_api_version()`. Version 2
+  is the first raise: the plugins were written against version 1, whose
+  surface had grown (the `drag_released` callback, the clip, manip and
+  bridge lookups, the joint loop) without a raise, and version 2 adds what
+  is marked "Version 2" in the header. Nothing was tagged before it.
+- The headers only grow. A function, an enumerator or a `brain_host`
+  callback is never removed and never changes meaning; a change of
+  meaning is a new name. So a plugin built against version N runs on a
+  library of version N or later.
+- `brain_host` grows only at its end, and carries its size
+  (`struct_size`): a library reads the callbacks the caller's header had
+  and takes the rest as NULL; a callback lying partly past `struct_size`
+  is NULL too.
+- A binding that wants a function newer than the version it requires asks
+  `brain_api_has("brain_snapshot_max_size")` (a function of either
+  header, or `"brain_host.move_capsule_output"` for an appended callback)
+  instead of probing for the symbol. The names come from the headers at
+  build time, so the answer cannot drift from them.
+- A pull request that adds to a header raises the version once per release
+  and updates this page ([CONTRIBUTING](../CONTRIBUTING.md)).
 
 ## Conventions
 
@@ -248,6 +286,22 @@ and takes the rest as NULL, even one that lies partly inside `struct_size`,
 and a library older than the plugin ignores what it does not know.
 `drag_released` is the first appended callback; a plugin built before it
 existed keeps working unchanged and is never called for a release.
+`move_capsule_output` (version 2) is the second.
+
+The step is `brain_get_dt(brain)`: the float nearest
+`1 / brain_program_tick_rate`, exactly the `dt` `move_capsule` receives.
+
+#### Inside a callback
+
+Callbacks arrive inside `brain_tick`. A callback may call the reading
+functions on its own instance (`brain_get_last_rig_write`,
+`brain_get_slot`, `brain_tick_count`, the `brain_program_*` lookups); it
+must not push, feed, tick, snapshot or restore it. During the
+`set_rig_input` or `reset_rig_input` call for input k,
+`brain_get_last_rig_write` gives this tick's value for the inputs written
+before k and the previous tick's for k and the inputs after it; from
+`commit_rig_inputs` on (so in `drag_released`, `emit_event` and
+`query_sensor`) it gives this tick's value for every input.
 
 #### Drags and what a release keeps
 
@@ -355,6 +409,14 @@ inputs, cap)` lists the rig inputs a drag is holding as of the last tick,
 in ascending order (it returns how many there are and writes at most `cap`
 of them): the controls behind the brain's manip held slot, by index.
 
+A host that applies the manipulation itself (a DCC that keys the dragged
+value, say) calls `brain_set_held(brain, rig_input, 1)` instead, and
+`brain_set_held(brain, rig_input, 0)` when the user lets go. The input then
+counts toward the held slot and `brain_held_rig_inputs` from the next tick,
+like a held drag, but nothing else changes: the brain's own write still goes
+out, pause-while-held does not pause it, and no `drag_released` is called.
+Holds are part of a snapshot and of a recording (`BRAIN_EVENT_HELD`).
+
 ### 5. Root motion bridge
 
 ```c
@@ -368,6 +430,21 @@ acceleration; `dt` is the tick length. Hand it to the engine's character
 controller. The brain does not read back where the capsule ended up; feed
 that through a channel or a tap if the brain needs it. Only capsule mode
 calls this ([limitations](tick.md#known-limitations)).
+
+`move_capsule` does not say which output moves, and its signature cannot
+gain an argument without breaking every host. A program may have several
+capsule Locomotion outputs, and which of them are active changes from tick
+to tick, so call order alone cannot tell them apart. Version 2 therefore
+appends a callback:
+
+```c
+void (BRAIN_C_CALL *move_capsule_output)(void *ctx, uint32_t output, const float velocity[3], float dt);
+```
+
+When it is set (and within `struct_size`), the brain calls it in place of
+`move_capsule`, once per active capsule output, with the output's index.
+`brain_program_output_locomotion_mode` says which Locomotion outputs are
+capsules. A host with one capsule output may keep `move_capsule`.
 
 ### 6. Event bridge
 
@@ -402,6 +479,13 @@ when one output closes and opens on the same tick, the close comes first.
 Do not call back into the same `brain_instance` from the callback; queue the
 event and act on it after `brain_tick` returns.
 
+What an event carries is read at bind time: `brain_program_output_payload_count`
+values, the k-th from slot `brain_program_output_payload_slot(program,
+output, k)` (name it with `brain_program_slot_label`, type it with
+`brain_program_slot_type`), and `brain_program_output_event_window` ticks
+of window (0: it only fires). `brain_program_find_output` finds an output
+by label.
+
 ### 7. World query bridge
 
 ```c
@@ -428,6 +512,16 @@ engine query is the plugin's to define.
 The query must be answered inside the call. For determinism and rollback
 the answer has to be a function of world state the engine can reproduce; an
 asynchronous query should return the latest completed result.
+
+The tick of a query needs no field of its own: `query_sensor` runs inside
+the tick it belongs to, so it is `brain_tick_count(brain) + 1` during the
+call (the count rises when the tick ends), and the answer is in the slot
+on the tick after that. A rollback host that records sensor answers lets
+the brain take them back from the recording
+([below](#recording-and-replay)). The origin of a sensor is its rig input
+as this tick wrote it: `brain_get_last_rig_write(brain,
+brain_program_sensor_origin_input(program, sensor), &value)` inside the
+call ([inside a callback](#inside-a-callback)).
 
 ## Callback order within brain_tick
 
@@ -612,7 +706,7 @@ main(int argc, char **argv)
         printf("usage: engineLoop <file.brainexec> [in-channel-label]\n");
         return 2;
     }
-    if (brain_api_version() != BRAIN_C_API_VERSION) {
+    if (brain_api_version() < BRAIN_C_API_VERSION) {
         printf("brain_c is API %u, this was compiled for %u\n",
                (unsigned)brain_api_version(), (unsigned)BRAIN_C_API_VERSION);
         return 1;
@@ -723,6 +817,19 @@ no output writes, the transitions fired in the last tick), so size every
 call: a buffer that was large enough last tick may be too small now, and a
 return value above `cap` means nothing was written.
 
+A rollback buffer can still be allocated once:
+`brain_snapshot_max_size(brain, drag_only_inputs)` is an upper bound over
+every state the instance can be in while at most `drag_only_inputs` rig
+inputs that no output writes are dragged, blending back from a drag or
+held by `brain_set_held`. It adds up the snapshot layout with every variable part at its largest: every
+transition a tick can take fired (the sum of the reachable machines'
+`maxTransitionsPerTick`), a push pending from every source on every In
+channel, and 79 bytes per drag- or hold-only input. A host that lets the user drag
+any rig input passes the rig's host input count
+(`brain_rig_host_input_count`). `brainRuntimeRollback` checks that the
+bound is reached exactly, and `brainE2ERandom` that no snapshot of its
+random brains exceeds it.
+
 Roll back and resimulate:
 
 ```c
@@ -746,7 +853,7 @@ Rules:
   its tables have the same sizes. Instances created from two loads of the
   same file exchange snapshots freely.
 - Snapshots are for rollback within one run of one build of the library.
-  The layout has a version (3), and a library with another layout version
+  The layout has a version (5), and a library with another layout version
   refuses the bytes; do not store them in save games.
 - A snapshot is also refused when it describes a state the program cannot
   be in (a machine active under a parent state that is not, more fired
@@ -787,6 +894,32 @@ Rules:
 - A failed instance ([above](#a-tick-that-fails)) gives no snapshot;
   restoring one taken earlier is how it recovers.
 
+### Recording and replay
+
+Resimulating after a restore needs the inputs of the replayed ticks again,
+sensor answers included. The brain can record them:
+
+```c
+brain_set_recording(brain, 1);          /* every input a tick consumes */
+/* ... ticks ... */
+size_t n = brain_recording_count(brain);
+brain_read_recording(brain, 0, events, n);   /* brain_input_event[n] */
+
+/* After brain_restore(brain, saved, size), per replayed tick: */
+brain_replay_next_tick(brain, events, n);    /* the events of the next tick */
+brain_tick(brain);
+```
+
+A recording holds channel pushes, drags, holds, tap feeds, source switches and
+the answers `query_sensor` gave, each stamped with the tick that consumed
+it (`brain_input_event`, 48 bytes; layout in the header).
+`brain_replay_next_tick` applies the events of `events` whose tick is the
+next one; a replayed sensor answer is taken in place of calling
+`query_sensor` for that sensor on that tick, so a replay does not ask the
+world again. A recording does not hold "asked and got no answer": such a
+sensor is asked again on replay. Recording appends, so it allocates;
+`brain_clear_recording` empties it, and a restore leaves it alone.
+
 ## The robot path
 
 A robot host that is not ros2_control drives a joint loop from C. The loop
@@ -811,8 +944,13 @@ uint8_t trip = brain_joint_loop_step(loop, dt, measured_positions,
 Where the targets come from depends on the bridge's joints
 (`brain_program_bridge_joint_source`): for `BRAIN_JOINT_FROM_RIG_INPUT`
 the target is `brain_get_last_rig_write` of the joint's index; for the
-other two sources the host reads the evaluated rig (`brainRig`'s
-`JointAngleReader` does it for a `.rigexec` reader). `brain_joint_loop_step`
+other two sources the host reads the evaluated rig. With the rig bridge
+that is one call after each step:
+`brain_rig_joint_angles_publish(angles, rig, brain, loop)` reads all three
+kinds through `brainRig`'s `JointAngleReader` (a hinge angle from the
+rig's copied joint matrices, a published op output, the last rig write)
+and publishes them for the brain's tick
+([the rig bridge](#the-rig-bridge-brain_rig_c)). `brain_joint_loop_step`
 returns `BRAIN_TRIP_NONE` while running. After a trip the commands are
 what the Safety's `onTrip` says, until `brain_joint_loop_reset` succeeds:
 the e-stop request withdrawn (`brain_joint_loop_set_estop(loop, 0)`), a
@@ -820,12 +958,140 @@ target published since the trip, and a finite measured position per
 joint. Publish from one thread and step from one thread; the two may
 differ, and neither call allocates, locks or blocks.
 
+## Recordings (brain_trace_c)
+
+`capi/brain_trace_c.h` records an instance into a `.braintrace`
+([trace.md](trace.md)) and reads, verifies, resumes and diffs recordings,
+over brainTrace's `TraceHost`, `TraceRecorder` and `TraceReader`. It is in
+every library that holds `brain_c` and part of API version 2.
+
+```c
+brain_instance *brain = brain_create_traced(program, &host, seed, &error);
+brain_trace_options options = {sizeof(options), 60, 8u << 20, 30.0, 1};
+brain_trace *trace = brain_trace_attach(brain, &options, &error);
+
+/* Each fixed step: */
+brain_tick(brain);
+brain_trace_capture(trace);              /* allocates nothing once warm */
+
+/* When the user asks, off the tick path: */
+brain_trace_save_ring(trace, "bug.braintrace", &error);
+```
+
+- A brain cannot change its host after it is created, so an instance that
+  may be recorded is made with `brain_create_traced`: its host is wrapped
+  in a `TraceHost`, which only forwards while no trace is attached.
+- `brain_trace_attach` checks the seed (the instance's own), allocates the
+  ring and captures the current state as the first keyframe. While a trace
+  is attached the instance's recording is the trace's:
+  `brain_set_recording` returns 0. `brain_trace_detach` before
+  `brain_destroy`.
+- After a `brain_restore` to an earlier tick the trace notices by itself;
+  after one to the state of the last capture, call
+  `brain_trace_note_restore`. `brain_trace_request_keyframe` makes the next
+  frame a keyframe.
+- Saving: `brain_trace_save_ring` (a file) and `brain_trace_save_ring_bytes`
+  (memory, sized like `brain_snapshot`); streaming:
+  `brain_trace_stream_start`, `brain_trace_stream_drain` between ticks,
+  `brain_trace_stream_finish`. These allocate and do I/O.
+- Reading: `brain_trace_open` (with the program, or NULL for the one the
+  file embeds), `brain_trace_first_tick`, `brain_trace_last_tick`,
+  `brain_trace_frame_count`; `brain_trace_resume` puts a live instance in
+  the recorded state of a tick; `brain_trace_verify` re-simulates the whole
+  recording and returns 1 when it reproduces bit for bit, else the first
+  divergent tick and a one-line message; `brain_trace_diff` compares two
+  recordings.
+
+`brainE2ETraceCApiC99` drives every function from C99.
+
+## The rig bridge (brain_rig_c)
+
+`capi/brain_rig_c.h` is the C API over rigExec's runtime reader and
+brainRig, for an engine that plays the brain's `.rigexec` itself and calls
+C only. It replaced the three bridges the Unreal, Unity and Godot plugins
+each wrote. It is in the `brain_rig_c` library ([linking](#linking)) and
+follows this page's conventions; its version is
+`BRAIN_RIG_C_API_VERSION`, and `brain_api_has` answers for its functions.
+
+```c
+brain_rig *rig = brain_rig_open(rig_bytes, rig_size, &error);
+if (!brain_rig_check_program(rig, program, &error)) { /* refuse the asset */ }
+
+brain_rig_driver *driver =
+    brain_rig_driver_create(rig, program, &engine_host, brain_program_seed(program), &error);
+brain_instance *brain = brain_rig_driver_brain(driver);
+brain_rig_driver_evaluate(driver, &error);        /* the first evaluation */
+
+/* Each fixed step: push inputs, then */
+brain_rig_driver_step(driver, &error);             /* tick, execute, taps */
+brain_rig_joint_pose_matrices_f(rig, poses, joint_count);  /* the pose bridge */
+```
+
+- **Open.** `brain_rig_open` copies nothing it does not need, evaluates
+  the rig once at its defaults, and builds rigExec's process-wide op
+  registry if nothing has, with the built-in libraries and brainRigOps'
+  blend ops. `brain_rig_init_registry(BRAIN_RIG_OPS_BLEND, &error)`
+  called first makes the blend ops a requirement: rigExec cannot add a
+  library to a registry another library of the process built.
+- **Tables.** The rig's host inputs (name, `RigExecHostValueKind`), its
+  published op outputs, `brain_rig_table_hash` (the hash
+  `brain_hash_rig_table` gives for them) and `brain_rig_check_program`
+  (`brain_program_check_rig` with the embedded rigExec's versions). Rig
+  input names live here: every rig input index the brain reports
+  (`brain_program_output_rig_input`, `brain_held_rig_inputs`,
+  `brain_pending_rig_resets`, `drag_released`) indexes this table.
+- **The host.** `brain_rig_make_host(rig, &inner, &host)` fills a
+  `brain_host` whose three rig callbacks write into the rig through
+  brainRig's `RigHost` and whose other callbacks, `drag_released` and
+  `move_capsule_output` included, go to `inner` (copied by its
+  `struct_size`; inner's rig callbacks, when set, observe each write after
+  the rig took it). Refused writes are counted
+  (`brain_rig_failure_count`, `brain_rig_last_error`), since the brain
+  ignores what the callbacks return.
+- **The driver** is one instance on one rig: create checks the pin, binds
+  the taps and creates the instance from a shared `brain_program` (any
+  number of drivers may share one). A step is `brain_tick`,
+  `brain_rig_execute`, `brain_rig_push_history` for a rig with windowed
+  operations, and the taps fed; `brain_rig_driver_evaluate` is the same
+  without the tick and the history push.
+- **Without the driver** a host calls `brain_create` with the made host,
+  `brain_rig_bind_taps`, and per step `brain_tick`, `brain_rig_execute`,
+  `brain_rig_feed_taps`.
+- **Joints.** Count, paths, parents (by path), and 16-value matrices in
+  float (`_f`) or exactly widened (`_d`), posed and rest.
+- **Rollback.** After `brain_restore`, `brain_rig_apply_pending_resets`
+  resets the queued inputs on the rig and commits, for a host that
+  evaluates before the next tick.
+- **The robot path.** `brain_rig_joint_angles_create(rig, program,
+  bridge, &error)` binds a hardware bridge; `_read` gives its angles and
+  `_publish` hands them to a `brain_joint_loop`.
+
+**What allocates.** Nothing a host calls to read a result allocates: the
+joint matrix getters copy from storage the rig keeps, the tap feed and read
+go through brainRig's `TapReader`, which allocates nothing after binding,
+and a joint-angle read uses scratch sized at create. What still allocates
+is inside rigExec: its `Execute`, and its joint matrix accessors, which
+return a fresh vector with one path string per joint
+(`GetJointPoseMatrices`, `GetJointRestMatrices`). `brain_rig_execute`
+calls the pose accessor once per evaluation to fill the rig's copy, and
+the rest accessor runs on the first rest-matrix or joint-angle read after
+an evaluation. `brain_rig_apply_pending_resets` allocates only for more
+than 64 queued inputs.
+
+**Tested by** `brainE2ERigCApiC99` (every function from C99, against the
+library alone), `brainE2ERigCApiCompare` (the loop bit for bit against
+the C++ libraries: snapshots, posed and rest matrices and joint angles on
+every tick, a rollback, and a rollback whose sensor answers come from the
+recording) and `brainRigCApiSymbols` (the exports).
+
 ## Function index
 
-Every function `capi/brain_c.h` declares. `docsCApiCurrent` (ctest) and
-`bin/lint` fail when the header declares one that is missing here, that
-`capi/brain_c.map` does not export, or that the C99 driver
-`tests/brainE2ECApi.c` never calls.
+Every function `capi/brain_c.h`, `capi/brain_trace_c.h` and
+`capi/brain_rig_c.h` declare. `docsCApiCurrent` (ctest) and `bin/lint` fail
+when a header declares one that is missing here, that its library's
+version script (`capi/brain_c.map`, `capi/brain_rig_c.map`) does not
+export, or that its C99 driver (`tests/brainE2ECApi.c`,
+`tests/brainE2ETraceCApi.c`, `tests/brainE2ERigCApi.c`) never calls.
 
 | Function | What it does |
 |---|---|
@@ -854,7 +1120,8 @@ Every function `capi/brain_c.h` declares. `docsCApiCurrent` (ctest) and
 | `brain_feed_tap` | feed a tap's value from the rig's last evaluation |
 | `brain_set_upstream` | link an upstream source to a mind's Out channels, keeping the mind alive while linked; NULL unlinks |
 | `brain_set_source_enabled`, `brain_get_source_enabled` | switch a source on or off from the next tick; read the setting |
-| `brain_held_rig_inputs` | the rig inputs a drag is holding as of the last tick: count, and up to `cap` indices |
+| `brain_set_held` | version 2: mark a rig input held or no longer held from outside, from the next tick; the brain's own write goes on |
+| `brain_held_rig_inputs` | the rig inputs a drag or `brain_set_held` is holding as of the last tick: count, and up to `cap` indices |
 | `brain_tick` | one fixed step; does nothing on a failed instance |
 | `brain_tick_count` | steps run so far |
 | `brain_is_failed`, `brain_last_error` | 1 after an exception escaped a tick, until a restore succeeds; the reason, empty while not failed |
@@ -878,31 +1145,118 @@ Every function `capi/brain_c.h` declares. `docsCApiCurrent` (ctest) and
 | `brain_joint_loop_set_estop` | any thread: request or withdraw the e-stop; a request trips at the next step and the trip latches |
 | `brain_joint_loop_reset` | inner thread: end a trip, when its preconditions hold; resumes from the measured positions |
 | `brain_joint_loop_trip` | any thread: the loop's `brain_trip_reason` |
+| `brain_api_has` | version 2: 1 when the library implements a function of either header, or a `brain_host` callback named `"brain_host.<member>"` |
+| `brain_program_up_axis`, `brain_program_meters_per_unit` | version 2: the stage's `brain_up_axis` and metersPerUnit as the compiler recorded them; USD's fallbacks Y and 0.01 when none were |
+| `brain_program_channel_semantic`, `brain_program_channel_range` | version 2: a channel's `brain_channel_semantic`; its authored range (1 with min and max) |
+| `brain_program_source_kind`, `brain_program_source_priority`, `brain_program_source_enabled`, `brain_program_source_is_upstream` | version 2: a source as authored: `brain_source_kind`, priority, enabled at start, upstream |
+| `brain_program_tap_reduce`, `brain_program_tap_confidence` | version 2: a tap's `brain_tap_reduce` and the confidence its slot takes |
+| `brain_program_find_output`, `brain_program_output_rig_input` | version 2: an output by label; the rig input a RigBinding or plain LayerDrive writes |
+| `brain_program_output_event_window`, `brain_program_output_payload_count`, `brain_program_output_payload_slot` | version 2: an Event output's window in ticks, and the slots of its payload |
+| `brain_program_output_locomotion_mode` | version 2: a Locomotion output's `brain_locomotion_mode` |
+| `brain_program_entry_machine`, `brain_program_find_machine`, `brain_program_machine_parent_state`, `brain_program_machine_initial_state` | version 2: the entry machine, a machine by label, its parent state and initial state |
+| `brain_program_state_machine`, `brain_program_state_child_machine`, `brain_program_find_state` | version 2: a state's machine and nested machine; a state by label within one machine |
+| `brain_program_transition_count`, `brain_program_transition_label`, `brain_program_transition_target` | version 2: transitions: count, label, the state each enters |
+| `brain_get_fired_transitions`, `brain_is_blending` | version 2: the transitions the last tick took; whether a machine is cross-fading |
+| `brain_get_slot_meta` | version 2: a slot's last write tick, confidence and source |
+| `brain_get_dt` | version 2: the step in seconds as the brain uses it |
+| `brain_snapshot_max_size` | version 2: an upper bound of `brain_snapshot` for a given number of drag- or hold-only inputs, to allocate a rollback buffer once |
+| `brain_set_recording`, `brain_is_recording`, `brain_recording_count`, `brain_read_recording`, `brain_clear_recording` | version 2: record the inputs ticks consume, sensor answers included; read and clear the recording |
+| `brain_replay_next_tick` | version 2: push the recorded events of the next tick; replayed sensor answers stand in for `query_sensor` |
+| `brain_create_traced` | recordings: `brain_create` with the host wrapped for recording |
+| `brain_trace_attach`, `brain_trace_detach` | recordings: start recording an instance into a rewind ring; stop and free |
+| `brain_trace_capture`, `brain_trace_note_restore`, `brain_trace_request_keyframe` | recordings: capture the tick that ran; a rollback of zero ticks; force a keyframe |
+| `brain_trace_ring_frame_count`, `brain_trace_ring_first_tick`, `brain_trace_ring_last_tick` | recordings: what the ring holds |
+| `brain_trace_save_ring`, `brain_trace_save_ring_bytes` | recordings: the ring as a `.braintrace` file or in memory |
+| `brain_trace_stream_start`, `brain_trace_stream_drain`, `brain_trace_stream_finish` | recordings: stream to a file as it goes |
+| `brain_trace_open`, `brain_trace_close`, `brain_trace_first_tick`, `brain_trace_last_tick`, `brain_trace_frame_count` | recordings: read one |
+| `brain_trace_resume` | recordings: put a live instance in the recorded state of a tick |
+| `brain_trace_verify`, `brain_trace_diff` | recordings: the determinism check; two recordings compared |
+| `brain_rig_api_version`, `brain_rig_rigexec_format`, `brain_rig_registry_abi` | rig bridge: `BRAIN_RIG_C_API_VERSION`; the embedded rigExec's `.rigexec` format and op registry ABI |
+| `brain_rig_init_registry` | rig bridge: build rigExec's op registry with the built-ins and the `BRAIN_RIG_OPS_*` libraries asked for, or check that it has them |
+| `brain_rig_open`, `brain_rig_close` | rig bridge: open a `.rigexec` (evaluated once at its defaults); close it |
+| `brain_rig_host_input_count`, `brain_rig_host_input_name`, `brain_rig_host_input_kind`, `brain_rig_find_host_input` | rig bridge: the rig's host inputs |
+| `brain_rig_op_output_count`, `brain_rig_op_output_name`, `brain_rig_find_op_output` | rig bridge: its published op outputs |
+| `brain_rig_table_hash`, `brain_rig_check_program` | rig bridge: the table hash a program is pinned to; the import-time pin check |
+| `brain_rig_make_host` | rig bridge: a `brain_host` writing into the rig and forwarding the other callbacks to an inner host |
+| `brain_rig_set_time_moved` | rig bridge: what the commit tells the rig about time |
+| `brain_rig_set_input`, `brain_rig_reset_input`, `brain_rig_commit_inputs` | rig bridge: write the rig's inputs outside a tick |
+| `brain_rig_apply_pending_resets` | rig bridge: after a restore, reset the queued inputs on the rig and commit |
+| `brain_rig_failure_count`, `brain_rig_commit_count`, `brain_rig_last_error`, `brain_rig_clear_errors` | rig bridge: refused writes, commits, the last refusal's reason |
+| `brain_rig_execute`, `brain_rig_is_valid` | rig bridge: evaluate the rig and copy its joint poses; whether the last evaluation succeeded |
+| `brain_rig_windowed_operation_count`, `brain_rig_push_history` | rig bridge: windowed operations, and the history push after a frame |
+| `brain_rig_joint_count`, `brain_rig_joint_path`, `brain_rig_joint_parent` | rig bridge: joints in path order |
+| `brain_rig_joint_pose_matrices_f`, `brain_rig_joint_pose_matrices_d`, `brain_rig_joint_rest_matrices_f`, `brain_rig_joint_rest_matrices_d` | rig bridge: posed and rest matrices, float or widened, copied without allocating |
+| `brain_rig_bind_taps`, `brain_rig_tap_binding_count`, `brain_rig_feed_taps`, `brain_rig_read_taps` | rig bridge: taps through brainRig's `TapReader` |
+| `brain_rig_driver_create`, `brain_rig_driver_destroy`, `brain_rig_driver_brain` | rig bridge: one instance of a shared program on a rig |
+| `brain_rig_driver_step`, `brain_rig_driver_evaluate`, `brain_rig_driver_taps_fed` | rig bridge: tick, execute and feed; execute and feed alone; the values fed |
+| `brain_rig_joint_angles_create`, `brain_rig_joint_angles_destroy`, `brain_rig_joint_angles_count` | rig bridge: a hardware bridge's joints bound to the rig |
+| `brain_rig_joint_angles_read`, `brain_rig_joint_angles_publish` | rig bridge: the bridge's joint angles after an evaluation; the same handed to `brain_joint_loop_publish` |
 
 ## Gaps
 
-Things an integration will want that `brain_c` (API version 1) does not
-expose yet. Each is available in the C++ API.
+What the three engine plugins reported missing, deduplicated, and what
+version 2 did with each. Everything below "Declined" stays C++ only.
 
-- **Tap reduce rules.** A tap's label, slot and value type are available;
-  its reduce rule is not (the brain applies it, so a bridge rarely needs
-  it).
-- **Machine structure.** Machines and states have counts and labels, but
-  nothing says which machine a state belongs to, which machine is the entry
-  machine, or which states nest a machine.
-- **Slot meta** (age, confidence, source), `IsBlending`, fired transitions.
+**Added in version 2**
+
+- Event outputs: payload slot count and slots (labels and types through
+  the slot lookups), window length, find by label.
+- Which capsule output moves: the appended `move_capsule_output` callback
+  (an argument cannot be added to `move_capsule`; a lookup of capsule
+  outputs alone would not do, because which of several are active changes
+  per tick), and `brain_program_output_locomotion_mode`.
+- Channel semantic and range; source kind, priority, authored enabled and
+  upstream flag; tap reduce rule and confidence (label and slot existed).
+- Slot metadata at run time: last write tick (its age is the tick count
+  minus it), confidence, source. Slot type and label existed.
+- Machine structure: entry machine, parent state, initial state, the
+  machine of a state, the machine nested in a state, find a machine, find
+  a state within one machine (labels repeat across machines; machine label
+  and state label together name a state), transitions and the ones fired
+  on the last tick, whether a machine is cross-fading.
+- `brain_snapshot_max_size`, derived from the snapshot layout.
+- The exact float step, `brain_get_dt` (the tick rate existed).
+- `brain_get_last_rig_write` existed; its behaviour inside callbacks is
+  now stated ([inside a callback](#inside-a-callback)).
+- Recording and replay, sensor answers included; and debugger recordings
+  (`brain_trace_c.h`) that a DCC verifies bit for bit.
+- A loaded program shared by several drivers: the rig bridge takes a
+  `brain_program`, never bytes.
+- The stage's up axis and metersPerUnit, recorded in the program
+  ([brainexec-format.md](brainexec-format.md)).
+- `brain_api_has` and the version policy ([versions](#versions)).
+- The rig bridge itself, `brain_rig_c.h`, with the joint angle reader of
+  the robot path.
+
+**Declined, with the reason**
+
+- **Rig input names from the program.** A program holds rig input
+  indices, never names: names are the rig's, and the rig pin is how the
+  two are tied. `brain_rig_host_input_name` gives them.
+- **The tick and timestamp of a sensor query.** Derivable: `query_sensor`
+  runs inside the tick it belongs to (`brain_tick_count + 1`), and the
+  answer lands on the next tick ([world query bridge](#7-world-query-bridge)).
+  A timestamp would be a wall clock, which the brain does not read.
+- **A nav query's target.** The program holds none: a `SensorDef` has a
+  kind, a range, a field of view, an origin input, filter tags and a
+  result slot. Until the schema authors a target, a nav query is answered
+  toward the filter tags, as the plugins do.
+- **A transition's source state.** A `fromAny` transition is listed under
+  every sibling state, so a transition has no one source; the active state
+  before the tick is the host's to keep.
+- **`IsBlending` per output, held controls as names.** The machine-level
+  `brain_is_blending` and `brain_held_rig_inputs` (indices, named through
+  the rig) cover what the plugins asked for.
 - **The robot path's details.** A joint loop's limits, caps and watchdog
-  are the program's and are not readable back; the dynamics hook
+  are the program's and are not readable back, and the dynamics hook
   (`JointLoop::SetDynamics`) and the loop's target and commanded-position
-  getters are C++ only. Reading joint angles from a rig
-  (`brain::JointAngleReader`) is in `brainRig`, C++ only. See
-  [robot.md](robot.md).
-- **A source's authored `enabled`** as the program has it; the instance's
-  current setting is `brain_get_source_enabled`.
-- **Held controls as names.** `brain_held_rig_inputs` gives rig input
-  indices; the spec's token array of held controls is the host's to build
-  from them.
-- **Recording and replay** (`SetRecording`, `ReplayNextTick`).
+  getters are C++ only ([robot.md](robot.md)).
 - **Op registration.** External ops are registered in C++
-  ([ops.md](ops.md#register-an-external-op)).
+  ([ops.md](ops.md#register-an-external-op)); from C, only the libraries
+  `brain_rig_init_registry` names. rigExec's registry takes libraries
+  only while it is built, so a C bridge for arbitrary op libraries would
+  have to pass C++ registration objects.
 - **Compilation.** `brain_c` loads programs; it does not compile them.
+- **Trace queries.** The reader's frame-by-frame state, `Seek`,
+  `LastSlotChange`, `FindStateEntries` and `ListEvents` are C++ only; a
+  plugin's debugger UI over them would need its own C surface.

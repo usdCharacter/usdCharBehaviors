@@ -4,7 +4,7 @@
 #include "EditorFramework/AssetImportData.h"
 #include "UsdBrainRuntimeModule.h"
 
-#include "brain_rig.h"
+#include "brain_rig_c.h"
 
 bool URigProgramAsset::SetRigBytes(const TArray<uint8>& Bytes, FString& OutError)
 {
@@ -49,7 +49,7 @@ bool URigProgramAsset::SetRigBytes(const TArray<uint8>& Bytes, FString& OutError
         const uint32 Parent = brain_rig_joint_parent(Rig, Joint);
         Info.Parent = Parent == BRAIN_NONE ? INDEX_NONE : static_cast<int32>(Parent);
     }
-    brain_rig_free(Rig);
+    brain_rig_close(Rig);
     return true;
 }
 

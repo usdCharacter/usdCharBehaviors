@@ -17,7 +17,7 @@ where.
 
 | Path | Holds |
 |---|---|
-| `native~/` | `usdbrain_unity`, the one native library: `brain_c` (the brain's C API) and `brain_rig_c` (a C shim over the rigExec runtime and brainRig), CMake. The `~` keeps Unity from importing the C++ sources, which IL2CPP would otherwise compile into players. |
+| `native~/` | CMake that stages the one native library, the usdBrain package's `brain_rig_c` (`brain_c.h`, the brain's C API, and `brain_rig_c.h`, its rig bridge over the rigExec runtime and brainRig), with rigExec's two shared libraries. The `~` keeps Unity from importing it. |
 | `Runtime/Interop/` | `UsdBrain.Interop`, no UnityEngine reference: P/Invoke declarations for every function of `brain_c.h` and `brain_rig_c.h`, safe handles, `BrainProgram`, `BrainInstance`, `RigProgram`, the fixed-step clock, the rig-to-engine space conversion and `BrainCharacterCore`, the engine-independent step loop. |
 | `Runtime/` | `UsdBrain.Runtime`: the assets, `BrainCharacter`, the pose job, the world query bridge, the sensor layer map, and (with the Input System) `BrainInputActionBinding`. |
 | `Editor/` | `UsdBrain.Editor`: the `.brainexec` and `.rigexec` importers and the `BrainCharacter` inspector. |
@@ -27,13 +27,14 @@ where.
 
 ## Building the native library
 
-`usdbrain_unity` links `usdBrain::brain_c_static` whole, `usdBrain::brainRig`
-and rigExec's runtime, and exports only the `brain_*` functions (a version
-script on Linux, an export list on macOS, a `.def` file generated from both
-headers on Windows; a post-build step fails a Linux or macOS build that
-exports anything else). rigExec's `rigExecBuiltins` and `rigExecOpCore` are
-shared libraries in the rigExec SDK, so they ship beside it; the install step
-copies them, and the library finds them in its own directory.
+The package loads one library, `brain_rig_c` (`BrainLibrary.Name`), which the
+usdBrain build makes: `brain_c` and the rig bridge, with brainRig and
+rigExec's static runtime inside, exporting only the `brain_*` functions of
+its two headers (checked by the repository's `brainRigCApiSymbols` test).
+rigExec's `rigExecBuiltins` and `rigExecOpCore` are shared libraries, so they
+ship beside it; the usdBrain install puts them next to it, and the library
+finds them in its own directory. `native~/` compiles nothing: it collects
+the three files for `Plugins/<platform>/`.
 
 First build and install usdBrain with brainRig, against the same rigExec SDK
 (see the repository [README](../../README.md)):
@@ -49,21 +50,20 @@ cmake --install build/core --config Release
 Then the plugin:
 
 ```sh
-cmake -S "plugins/unity/native~" -B build/unity-native -DCMAKE_BUILD_TYPE=Release \
+cmake -S "plugins/unity/native~" -B build/unity-native \
       -DCMAKE_PREFIX_PATH="<usdbrain-prefix>;<rigexec-prefix>"
-cmake --build build/unity-native --config Release
-cmake --install build/unity-native --config Release --prefix <out>
+cmake --install build/unity-native --prefix <out>
 ```
 
-`<out>` then holds the library, the two rigExec libraries and
-`include/brain_rig_c.h`. Copy the libraries into `Plugins/<platform>/`.
+`<out>` then holds `brain_rig_c`, the two rigExec libraries and
+`include/brain_c.h`, `include/brain_rig_c.h`. Copy the libraries into
+`Plugins/<platform>/`.
 
 - **Linux (x86_64).** As above with GCC or Clang. Built and tested here.
 - **Windows (x64, MSVC).** Use a Visual Studio 2022 generator,
   `-G "Visual Studio 17 2022" -A x64`, for the core and the plugin, both
   against a Windows build of the rigExec SDK with the same runtime library
-  (`/MD`). The `.def` file is generated at configure time from `brain_c.h` and
-  `brain_rig_c.h`. Not built here.
+  (`/MD`); the DLL is `brain_rig_c.dll`. Not built here.
 - **macOS (universal).** Configure the core, the rigExec SDK and the plugin
   with `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`, or build each architecture
   and join them with `lipo -create`. The library looks for the rigExec
@@ -73,9 +73,10 @@ cmake --install build/unity-native --config Release --prefix <out>
   (`-DCMAKE_TOOLCHAIN_FILE=<ndk>/build/cmake/android.toolchain.cmake
   -DANDROID_ABI=arm64-v8a`) for the core, rigExec and the plugin. Not built here.
 - **iOS, tvOS, WebGL.** Players link native code statically and P/Invoke
-  `__Internal` (`BrainLibrary.Name` switches to it). That needs a static
-  `usdbrain_unity` and static rigExec libraries; neither the plugin's CMake
-  nor the rigExec SDK used here provides them yet.
+  `__Internal` (`BrainLibrary.Name` switches to it). That needs
+  `usdBrain::brain_rig_c_static` and static rigExec libraries; the rigExec
+  SDK used here provides `rigExecBuiltins` and `rigExecOpCore` only as
+  shared libraries.
 
 ## Installing the package
 
@@ -214,27 +215,25 @@ root motion and a `BrainWorldQueryBridge` for sensors. Without Unity,
 
 ## brain_rig_c
 
-`native~/brain_rig_c.h` is the C shim over rigExec's `RigExecRuntimeReader`
-and brainRig, with `brain_c.h`'s conventions (cdecl through `BRAIN_C_CALL`,
-NULL tolerance, no exceptions across it, `char **error` freed with
-`brain_free_string`, `struct_size` handling of `brain_host`). It opens a rig
-with rigExec's builtin ops and evaluates it once; enumerates its host inputs,
-op outputs and joints (with parents derived from joint paths); hashes and
-checks a program against it; makes a `brain_host` whose rig callbacks write
-into the rig in native code and whose other callbacks forward to the caller's;
-evaluates; returns joint matrices as float or double; binds and feeds taps
-with brainRig's `TapReader`; and applies pending rig resets after a restore.
-usdRig has no C ABI over its runtime (its ovRig C headers are scene-level and
-USD-bound), so the shim lives here; it is a candidate for the repository's
-`capi/`.
+The rig bridge is the repository's `capi/brain_rig_c.h`
+([docs/c-api.md](../../docs/c-api.md#the-rig-bridge-brain_rig_c)), written
+once for the Unity, Unreal and Godot plugins; this package's own shim, which
+it was designed from, is gone. `RigProgram` wraps it: open a rig (evaluated
+once at its defaults), its host inputs, op outputs and joints, the program
+check, `brain_rig_make_host` (the rig callbacks write into the rig in native
+code, the others forward to the managed host, `drag_released` and
+`move_capsule_output` included), evaluation, joint matrices as float or
+double, taps bound from a loaded `BrainProgram` and fed with brainRig's
+`TapReader`, and the pending rig resets after a restore. `BrainRigC` binds
+every function, the driver and the joint-angle reader included.
 
 ## What was verified
 
 Run on Linux x86_64 (GCC 13, .NET 8 SDK from apt, no NuGet access) with
 `Tests/Standalone~/run.sh`:
 
-- The native library builds warning-free with `-Wall -Wextra -Werror` and
-  exports only `brain_*` symbols.
+- The native library is the usdBrain package's `brain_rig_c`, staged from
+  an install (its warnings, exports and C API are the repository's tests).
 - The C reference run (through `brain_c` and `brain_rig_c`) and the C++
   reference run (through brainRuntime and brainRig directly) of a 60-tick
   script on the repository's tutorial rolling-ball rig are byte-identical:
@@ -244,10 +243,13 @@ Run on Linux x86_64 (GCC 13, .NET 8 SDK from apt, no NuGet access) with
   the library: struct layouts against the C compiler's `sizeof`/`offsetof`;
   every P/Invoke called (an IL walk from the tests fails on any binding never
   reached, and `check_bindings.py` fails on a header function without a
-  binding); the C# run byte-identical to the C reference; callback phases and
+  binding: 177 functions of `brain_c.h` and `brain_rig_c.h`, all bound); the C# run byte-identical to the C reference; callback phases and
   payloads; rollback with resimulation bit for bit; callback exceptions kept
   out of native code; zero managed allocation over 1000 ticks; the space
-  conversion against `System.Numerics`; the fixed-step clock.
+  conversion against `System.Numerics`; the fixed-step clock; and C API
+  version 2 (the new lookups, `move_capsule_output`, slot metadata, the
+  snapshot bound, recording replayed into a second instance, the driver).
+  28 tests, all passing.
 - The Unity-dependent assemblies, compiled against hand-written stubs of the
   Unity API surface they use (`Tests/Standalone~/UnityStubs`), with and
   without the Input System and Burst defines. This checks syntax, types and

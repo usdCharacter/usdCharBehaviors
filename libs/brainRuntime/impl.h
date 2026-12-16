@@ -175,6 +175,11 @@ struct TargetState {
     bool pending = false;  // a PushDrag waits for the next tick
     bool pendingHeld = false;
     Value pendingValue;
+    // Brain::SetHeld: held from outside, with no value of the brain's own
+    // replaced; it counts toward the manip held flag and GetHeldRigInputs.
+    bool hostHeld = false;
+    bool hostHeldPending = false; // a SetHeld waits for the next tick
+    bool hostHeldNext = false;
     // Scratch of one tick, never in a snapshot: step 1 saw the drag
     // released, and step 6 reports it.
     bool released = false;
@@ -232,7 +237,7 @@ struct State {
     std::vector<uint32_t> fired;
     std::vector<OutputState> outputs;
     std::vector<TargetState> targets;      // program targets, by rigInput
-    std::vector<TargetState> extraTargets; // drag-only targets, by rigInput
+    std::vector<TargetState> extraTargets; // drag- or hold-only targets, by rigInput
     std::vector<uint8_t> sourceEnabled;    // per source, 0 or 1
     std::vector<uint8_t> pushSet;          // [channel * sources + source]
     std::vector<Value> pushValue;
@@ -360,6 +365,7 @@ struct Brain::Impl {
 
     // snapshot.cpp
     size_t Snapshot(uint8_t *out, size_t cap) const;
+    size_t SnapshotMaxSize(size_t dragOnlyInputs) const;
     bool Restore(const uint8_t *in, size_t size);
 };
 

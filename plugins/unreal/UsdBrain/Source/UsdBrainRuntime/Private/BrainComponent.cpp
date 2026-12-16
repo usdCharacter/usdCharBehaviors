@@ -236,15 +236,21 @@ bool UBrainComponent::StartBrain()
             Fail(FString::Printf(TEXT("rig %s: %s"), *RigAsset->GetName(), *UsdBrain::TakeNativeError(Error, TEXT("refused"))));
             return false;
         }
-        State->Driver = brain_rig_driver_create(State->Rig, Program->ProgramBytes.GetData(),
-            static_cast<size_t>(Program->ProgramBytes.Num()), &Host, NativeSeed, bUseProgramSeed ? 1 : 0, &Error);
+        State->OwnedProgram = brain_load(Program->ProgramBytes.GetData(), static_cast<size_t>(Program->ProgramBytes.Num()), &Error);
+        if (!State->OwnedProgram)
+        {
+            Fail(FString::Printf(TEXT("program %s: %s"), *Program->GetName(), *UsdBrain::TakeNativeError(Error, TEXT("refused"))));
+            return false;
+        }
+        const uint64 DriverSeed = bUseProgramSeed ? brain_program_seed(State->OwnedProgram) : NativeSeed;
+        State->Driver = brain_rig_driver_create(State->Rig, State->OwnedProgram, &Host, DriverSeed, &Error);
         if (!State->Driver)
         {
             Fail(FString::Printf(TEXT("program %s: %s"), *Program->GetName(), *UsdBrain::TakeNativeError(Error, TEXT("refused"))));
             return false;
         }
         State->Brain = brain_rig_driver_brain(State->Driver);
-        State->Program = brain_rig_driver_program(State->Driver);
+        State->Program = State->OwnedProgram;
         State->RigBasis = FBasis(MakeConvention(RigAsset->UpAxis, RigAsset->MetersPerUnit));
         State->BrainBasis = FBasis(BrainVectorConvention(RigAsset->UpAxis == EBrainUpAxis::Z ? EUpAxis::Z : EUpAxis::Y));
         State->bUpIsZ = RigAsset->UpAxis == EBrainUpAxis::Z;
@@ -385,14 +391,14 @@ void UBrainComponent::FreeNative()
     }
     if (State->Driver)
     {
-        brain_rig_driver_free(State->Driver);
+        brain_rig_driver_destroy(State->Driver);
     }
     else if (State->Brain)
     {
         brain_destroy(State->Brain);
     }
     brain_program_free(State->OwnedProgram);
-    brain_rig_free(State->Rig);
+    brain_rig_close(State->Rig);
     State.Reset();
 }
 
@@ -480,12 +486,12 @@ bool UBrainComponent::RunFixedStep()
     }
     if (State->Driver)
     {
-        const uint32 Failures = brain_rig_driver_rig_write_failures(State->Driver);
+        const uint64 Failures = brain_rig_failure_count(State->Rig);
         if (Failures != State->ReportedRigFailures)
         {
             State->ReportedRigFailures = Failures;
             UE_LOG(LogUsdBrain, Warning, TEXT("%s: the rig refused a write: %s"), *GetPathName(),
-                UTF8_TO_TCHAR(brain_rig_driver_last_rig_error(State->Driver)));
+                UTF8_TO_TCHAR(brain_rig_last_error(State->Rig)));
         }
     }
     State->bCapsuleActive = State->bCapsuleThisStep;
@@ -627,7 +633,7 @@ void UBrainComponent::PublishPose()
     {
         return;
     }
-    brain_rig_joint_pose_matrices(State->Rig, State->JointMatrices.data(), State->JointCount);
+    brain_rig_joint_pose_matrices_d(State->Rig, State->JointMatrices.data(), State->JointCount);
     State->RigBasis.JointsToUnreal(State->JointMatrices.data(), State->JointCount, State->NewPose.data());
     FPoseFrame& Frame = State->PoseHandoff.BeginWrite();
     Frame.Previous = State->bHavePose ? State->LastPose : State->NewPose;
@@ -1058,7 +1064,7 @@ bool UBrainComponent::RestoreSnapshot(const TArray<uint8>& Bytes)
     State->Inputs.ClearQueued();
     if (State->Driver)
     {
-        brain_rig_driver_apply_pending_resets(State->Driver);
+        brain_rig_apply_pending_resets(State->Rig, State->Brain);
     }
     State->ResimulateUntilTick = FMath::Max(State->ResimulateUntilTick, Before);
     State->bHavePose = false;

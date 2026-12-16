@@ -241,11 +241,18 @@ struct BrainDesc {
     ManipCommit manipCommit = ManipCommit::None;
     uint32_t manipLayerInput = kNone;
     /// Whether the outputs that write a rig input stand still while a
-    /// drag holds it. No schema property yet; false is the behaviour the
-    /// spec describes.
+    /// drag holds it: BrainRoot brain:manip:pauseWhileHeld. False is the
+    /// behaviour the spec describes.
     bool manipPauseWhileHeld = false;
     /// brain:innerRate, Hz; 0 for none.
     double innerRate = 0;
+    /// The stage's UsdGeom upAxis and metersPerUnit, which the scene walk
+    /// fills from the stage (UsdGeomGetStageUpAxis,
+    /// UsdGeomGetStageMetersPerUnit) and the compiler records in the
+    /// program. The defaults are USD's fallbacks for a stage that authors
+    /// neither. metersPerUnit must be finite and above 0.
+    UpAxis upAxis = kFallbackUpAxis;
+    double metersPerUnit = kFallbackMetersPerUnit;
     /// Joint count of the rig's pose matrices and its published op
     /// output count are what bridge joints index; rigJointCount 0 skips
     /// the range check of PoseMatrix joints.

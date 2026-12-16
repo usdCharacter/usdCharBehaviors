@@ -81,10 +81,10 @@ struct Node {
     {
         Value in[kOpMaxInputs];
         Fill(given, in);
-        Value out[kOpMaxOutputs] = {Value::Int(-77), Value::Int(-77)};
+        Value out[kOpMaxOutputs] = {Value::Int(-77), Value::Int(-77), Value::Int(-77)};
         if (info->kernel)
             info->kernel(ctx, in, out);
-        return {out[0], out[1]};
+        return {out[0], out[1], out[2]};
     }
 
     Value Out(const std::vector<Value> &given) { return Run(given)[0]; }
@@ -93,7 +93,7 @@ struct Node {
     {
         Value in[kOpMaxInputs];
         Fill({}, in);
-        Value out[kOpMaxOutputs] = {Value::Int(-77), Value::Int(-77)};
+        Value out[kOpMaxOutputs] = {Value::Int(-77), Value::Int(-77), Value::Int(-77)};
         if (info->emit)
             info->emit(ctx, in, out);
         return out[0];
@@ -314,6 +314,17 @@ VecBreak2()
     Node n("vec.break2");
     const std::vector<Value> out = n.Run({Value::Float2(1.5f, -2)});
     CHECK(out[0] == F(1.5f) && out[1] == F(-2));
+}
+
+void
+VecBreak3()
+{
+    Node n("vec.break3");
+    const std::vector<Value> out = n.Run({Value::Float3(1.5f, -2, 0.25f)});
+    CHECK(out[0] == F(1.5f) && out[1] == F(-2) && out[2] == F(0.25f));
+    // Unconnected: the default (0, 0, 0).
+    const std::vector<Value> zero = n.Run({});
+    CHECK(zero[0] == F(0) && zero[1] == F(0) && zero[2] == F(0));
 }
 
 void
@@ -696,6 +707,7 @@ Table()
         {"vec.make2", {{{kF, kF}, {kF2}, 0, false}, VecMake2}},
         {"vec.make3", {{{kF, kF, kF}, {kF3}, 0, false}, VecMake3}},
         {"vec.break2", {{{kF2}, {kF, kF}, 0, false}, VecBreak2}},
+        {"vec.break3", {{{kF3}, {kF, kF, kF}, 0, false}, VecBreak3}},
         {"vec.scale2", {{{kF2, kF}, {kF2}, 0, false}, VecScale2}},
         {"vec.scale3", {{{kF3, kF}, {kF3}, 0, false}, VecScale3}},
         {"vec.add3", {{{kF3, kF3}, {kF3}, 0, false}, VecAdd3}},

@@ -66,7 +66,7 @@ namespace UsdBrain.Tests
             Program = BrainProgram.Load(brainBytes);
             Rig = RigProgram.Open(Env.Fixture("ball.rigexec"));
             Check.True(Rig.CheckProgram(Program, out string error), "the program fits the rig: " + error);
-            Rig.BindTaps(brainBytes);
+            Rig.BindTaps(Program);
             Brain = BrainInstance.Create(Program, Handler, seed, Rig);
             Move = Program.FindChannel("Move");
             Player = Program.FindSource("Player");

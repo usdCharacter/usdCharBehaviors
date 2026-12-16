@@ -6,7 +6,7 @@
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 
-#include "brain_rig.h"
+#include "brain_rig_c.h"
 
 DEFINE_LOG_CATEGORY(LogUsdBrain);
 
@@ -33,7 +33,7 @@ void FUsdBrainRuntimeModule::StartupModule()
     // rigExecOpCore, then rigExecBuiltins (which imports it), then the
     // library (which imports both): each finds the ones before it already
     // loaded, whatever the DLL search path is.
-    const TCHAR* const Names[] = {TEXT("rigExecOpCore.dll"), TEXT("rigExecBuiltins.dll"), TEXT("usdbrain_unreal.dll")};
+    const TCHAR* const Names[] = {TEXT("rigExecOpCore.dll"), TEXT("rigExecBuiltins.dll"), TEXT("brain_rig_c.dll")};
     FPlatformProcess::PushDllDirectory(*DllDir);
     for (const TCHAR* Name : Names)
     {
@@ -54,12 +54,13 @@ void FUsdBrainRuntimeModule::StartupModule()
     }
 #endif
 
-    if (brain_api_version() != BRAIN_C_API_VERSION || brain_rig_api_version() != BRAIN_RIG_API_VERSION)
+    // The headers only grow: a library at least as new as them serves.
+    if (brain_api_version() < BRAIN_C_API_VERSION || brain_rig_api_version() < BRAIN_RIG_C_API_VERSION)
     {
         GNativeError = FString::Printf(
-            TEXT("usdbrain_unreal is C API %u / brain_rig %u, the plugin was compiled for %u / %u: restage the native library"),
+            TEXT("brain_rig_c is C API %u / rig bridge %u, older than the %u / %u the plugin was compiled for: restage the native library"),
             brain_api_version(), brain_rig_api_version(), static_cast<uint32>(BRAIN_C_API_VERSION),
-            static_cast<uint32>(BRAIN_RIG_API_VERSION));
+            static_cast<uint32>(BRAIN_RIG_C_API_VERSION));
         UE_LOG(LogUsdBrain, Error, TEXT("usdBrain: %s"), *GNativeError);
         return;
     }

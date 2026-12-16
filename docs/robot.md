@@ -25,7 +25,7 @@ joint targets read  --PublishTargets-->   JointLoop::Step(dt, measured)
 | `SafetyDef`, `HardwareBridgeDef` in the program, the compiler's rules | `libs/brainBinary`, `libs/brainCompile` | built and tested |
 | `JointLoop` | `libs/brainRobot` | built and tested, on a desk: no robot and no simulator has run it |
 | Joint angles from an evaluated rig (`JointAngleReader`, `HingeAngle`) | `libs/brainRig` (needs rigExec) | built and tested against the rolling-ball fixture |
-| C API (`brain_joint_loop_*`, `brain_program_bridge_*`) | `capi` | built and tested from C99 |
+| C API (`brain_joint_loop_*`, `brain_program_bridge_*`, and `brain_rig_joint_angles_*` in the rig bridge) | `capi` | built and tested from C99 |
 | ros2_control controller | `hardware/ros2_control` | **unbuilt and untested**: written without a ROS 2 installation |
 
 ## Nothing bypasses Safety
@@ -153,6 +153,35 @@ against each other and checks every set of targets taken is one that was
 published, whole and never older than the last (it is the test to run
 under ThreadSanitizer).
 
+## Authoring a bridge
+
+The scene walk (`libs/brainLoader`, its [README](../libs/brainLoader/README.md))
+compiles a `BrainHardwareBridge` and its `BrainSafety` from the stage:
+
+- **`brain:joints`** lists the bridge's joints in hardware order. A target
+  that is a joint prim of the rig (`RigExecJoint`) becomes a `PoseMatrix`
+  joint: its index and parent come from the rig's joint table (the parent
+  is its nearest ancestor joint), and its rig path is recorded for the
+  bind-time check. A target that is a property is a scalar angle in
+  radians: an `OpOutput` joint when the rig publishes it, else a
+  `RigInput` joint (a double or float host input the brain writes).
+- **`brain:hardwareJoints`** names each joint's hardware interface, one per
+  entry of `brain:joints`.
+- **`brain:hardwareAxes`** (uniform `float3[]`, one per joint) is each
+  `PoseMatrix` joint's hinge axis in its rest frame; `RigExecJoint` has no
+  axis attribute, so it is required for joint-prim targets.
+- **Limits.** The Safety's `brain:limits` names a rig prim at or above the
+  bridge's joints; each joint prim under it carries `physics:lowerLimit` and
+  `physics:upperLimit` in degrees (the `UsdPhysicsRevoluteJoint` names and
+  units), which the program holds in radians, in the joint order of the
+  first bridge that names the Safety. A joint without both, or with them
+  out of order, is the error `joint-limits`. One Safety holds one list, so
+  two bridges naming one Safety with limits list the same joints.
+- **Rates.** A joint loop steps at its bridge's `brain:rate`. The
+  BrainRoot's `brain:innerRate` is informational: the program stores it,
+  and a bridge rate that differs from a non-zero `innerRate` is the
+  warning `inner-rate`.
+
 ## Where joint targets come from
 
 A bridge joint (`BridgeJointDef`) names its source:
@@ -193,7 +222,10 @@ read.
 
 `JointAngleReader::Read` allocates (the reader returns its matrices as
 new vectors). It runs once per brain tick on the brain's thread, outside
-`Brain::Tick` and outside `JointLoop::Step`.
+`Brain::Tick` and outside `JointLoop::Step`. `ReadMatrices` takes matrices
+the host already copied and allocates nothing; the C rig bridge
+(`brain_rig_joint_angles_read`, `brain_rig_joint_angles_publish`) reads
+through it from the matrices it keeps after each evaluation.
 
 ## Dynamics before motors
 

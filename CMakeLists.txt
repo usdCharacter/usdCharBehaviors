@@ -14,6 +14,8 @@ option(USDBRAIN_BUILD_SCHEMAS
        "Install and test the codeless USD schema plugin (libs/usdBrain)" ON)
 option(USDBRAIN_WITH_USD
        "Build the USD-bound scene walk and brainc (needs OpenUSD)" OFF)
+option(USDBRAIN_WITH_RIGEXEC_USD
+       "Build the live-evaluator DCC binding; needs a USD-enabled rigExec SDK" OFF)
 set(USDBRAIN_SANITIZE "" CACHE STRING
     "Sanitizers to build everything with, e.g. address,undefined (GCC and Clang)")
 
@@ -51,6 +53,10 @@ brain_read_constant(USDBRAIN_C_API_VERSION
     "${PROJECT_SOURCE_DIR}/capi/brain_c.h"
     "^[ \t]*#[ \t]*define[ \t]+BRAIN_C_API_VERSION[ \t]+([0-9]+)"
     "the C API version (BRAIN_C_API_VERSION)")
+brain_read_constant(USDBRAIN_RIG_C_API_VERSION
+    "${PROJECT_SOURCE_DIR}/capi/brain_rig_c.h"
+    "^[ \t]*#[ \t]*define[ \t]+BRAIN_RIG_C_API_VERSION[ \t]+([0-9]+)"
+    "the rig bridge's C API version (BRAIN_RIG_C_API_VERSION)")
 message(STATUS "usdBrain ${PROJECT_VERSION}: .brainexec format "
                "${USDBRAIN_FORMAT_VERSION}, C API ${USDBRAIN_C_API_VERSION}")
 
@@ -77,7 +83,9 @@ brain_add_subdirectory(libs/brainOps)
 brain_add_subdirectory(libs/brainCompile)
 brain_add_subdirectory(libs/brainRuntime)
 brain_add_subdirectory(libs/brainRobot)
-brain_add_subdirectory(capi)
+# Debugger recordings (.braintrace) and their command line.
+brain_add_subdirectory(libs/brainTrace)
+brain_add_subdirectory(tools/braintrace)
 
 # The rigExec this build is against, for the package config and the docs.
 set(USDBRAIN_RIGEXEC_VERSION "")
@@ -125,6 +133,9 @@ if (USDBRAIN_WITH_RIGEXEC)
     brain_add_subdirectory(libs/brainRigOps)
 endif()
 
+# The C API, after brainRig: with rigExec it also builds brain_rig_c.
+brain_add_subdirectory(capi)
+
 # The schema plugin compiles nothing and needs no OpenUSD to build or
 # install; its tests register when a Python with pxr is found.
 if (USDBRAIN_BUILD_SCHEMAS)
@@ -137,6 +148,27 @@ if (USDBRAIN_WITH_USD)
     find_package(pxr CONFIG REQUIRED)
     brain_add_subdirectory(libs/brainLoader)
     brain_add_subdirectory(tools/brainc)
+    # Phase 2: the engine-asset translators, USD-bound per the design.
+    brain_add_subdirectory(translators)
+endif()
+
+# The DCC binding over the live, USD-bound rigExec evaluator, and brainbake.
+# Needs the scene walk and brainRig, and a rigExec package built WITH
+# OpenUSD (one that has rigExec::rigExecScene).
+if (USDBRAIN_WITH_RIGEXEC_USD)
+    if (NOT USDBRAIN_WITH_USD OR NOT USDBRAIN_WITH_RIGEXEC)
+        message(FATAL_ERROR
+            "USDBRAIN_WITH_RIGEXEC_USD needs USDBRAIN_WITH_USD=ON and "
+            "USDBRAIN_WITH_RIGEXEC=ON")
+    endif()
+    if (NOT TARGET rigExec::rigExecScene OR NOT TARGET rigExec::rigExecBake)
+        message(FATAL_ERROR
+            "USDBRAIN_WITH_RIGEXEC_USD needs a rigExec package built with "
+            "OpenUSD (RIGEXEC_WITH_USD=ON): the one found at '${rigExec_DIR}' "
+            "has no rigExec::rigExecScene or rigExec::rigExecBake target")
+    endif()
+    brain_add_subdirectory(libs/brainScene)
+    brain_add_subdirectory(tools/brainbake)
 endif()
 
 if (USDBRAIN_BUILD_TESTS)
@@ -145,8 +177,9 @@ endif()
 
 # The libraries of the band that exist in this build, in dependency order.
 set(USDBRAIN_BAND_TARGETS "")
-foreach (_target brainBinary brainOps brainCompile brainRuntime brainRobot
-                 brainRig brainRigOps brain_c brain_c_static)
+foreach (_target brainBinary brainOps brainCompile brainRuntime brainRobot brainTrace
+                 brainRig brainRigOps brain_c brain_c_static brain_rig_c
+                 brain_rig_c_static)
     if (TARGET ${_target})
         list(APPEND USDBRAIN_BAND_TARGETS ${_target})
     endif()
@@ -259,11 +292,22 @@ if (USDBRAIN_INSTALL AND USDBRAIN_BAND_TARGETS)
     brain_install_headers(brainCompile desc.h compile.h hostKinds.h)
     brain_install_headers(brainRuntime runtime.h)
     brain_install_headers(brainRobot jointLoop.h)
+    brain_install_headers(brainTrace format.h recorder.h reader.h script.h)
     brain_install_headers(brainRig rigBinding.h jointAngles.h)
     brain_install_headers(brainRigOps kernels.h ops.h)
     if (TARGET brain_c OR TARGET brain_c_static)
         install(FILES "${PROJECT_SOURCE_DIR}/capi/brain_c.h"
+                      "${PROJECT_SOURCE_DIR}/capi/brain_trace_c.h"
             DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    endif()
+    if (TARGET brain_rig_c)
+        install(FILES "${PROJECT_SOURCE_DIR}/capi/brain_rig_c.h"
+            DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+        # brain_rig_c loads rigExec's two shared libraries from its own
+        # directory: the prefix carries them, so a plugin copies one folder.
+        install(FILES $<TARGET_FILE:rigExec::rigExecBuiltins>
+                      $<TARGET_FILE:rigExec::rigExecOpCore>
+            DESTINATION "$<IF:$<PLATFORM_ID:Windows>,${CMAKE_INSTALL_BINDIR},${CMAKE_INSTALL_LIBDIR}>")
     endif()
 
     install(EXPORT usdBrainTargets
@@ -271,8 +315,12 @@ if (USDBRAIN_INSTALL AND USDBRAIN_BAND_TARGETS)
         DESTINATION "${USDBRAIN_INSTALL_CMAKEDIR}")
 
     set(USDBRAIN_CONFIG_WITH_RIGEXEC OFF)
+    set(USDBRAIN_CONFIG_RIG_C_API_VERSION "")
     if (TARGET brainRig)
         set(USDBRAIN_CONFIG_WITH_RIGEXEC ON)
+    endif()
+    if (TARGET brain_rig_c)
+        set(USDBRAIN_CONFIG_RIG_C_API_VERSION "${USDBRAIN_RIG_C_API_VERSION}")
     endif()
     configure_package_config_file(
         "${PROJECT_SOURCE_DIR}/cmake/usdBrainConfig.cmake.in"

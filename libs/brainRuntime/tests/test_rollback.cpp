@@ -384,11 +384,56 @@ TestPendingInputsComeBack()
     CHECK(freshCalls == calls201);
 }
 
+/// GetSnapshotMaxSize is the size of a snapshot whose variable parts are
+/// all at their largest: every transition a tick can take fired, a push
+/// pending from every source on every In channel, and the drag-only
+/// inputs dragged.
+void
+TestSnapshotMaxSize()
+{
+    Builder b;
+    const uint32_t x = b.Slot(Value::Float(0)), y = b.Slot(Value::Float2(0, 0));
+    const uint32_t out = b.Slot(Value::Float(0));
+    b.Source(0);
+    b.Source(1);
+    b.Source(2);
+    b.Channel(x, Value::Float(0));
+    b.Channel(y, Value::Float2(0, 0));
+    b.OutChannel(out, "Out");
+    const uint32_t m = b.Machine(kNone, 2);
+    const uint32_t s0 = b.State(m, "A"), s1 = b.State(m, "B"), s2 = b.State(m, "C");
+    b.Transition(s0, s1);
+    b.Transition(s1, s2);
+    b.Transition(s2, s0);
+    b.Binding(S(x), 5, kHostKindDouble);
+    const auto program = b.Done();
+    auto brain = Make(program, nullptr);
+    CHECK(brain->GetSeed() == program->seed);
+    std::string why;
+    CHECK(Brain::Create(program, nullptr, 0x1234, &why)->GetSeed() == 0x1234);
+    const size_t fresh = Snap(*brain).size();
+    CHECK(fresh < brain->GetSnapshotMaxSize(0));
+    CHECK(brain->GetSnapshotMaxSize(3) - brain->GetSnapshotMaxSize(0) == 3 * 79);
+    brain->Tick(); // two always-true transitions fire, the machine's cap
+    CHECK(brain->GetFiredTransitions().size() == 2);
+    for (uint32_t source = 0; source < 3; ++source) {
+        CHECK(brain->PushInput(0, source, Value::Float(1)));
+        CHECK(brain->PushInput(1, source, Value::Float2(1, 2)));
+    }
+    for (uint32_t input = 100; input < 104; ++input)
+        CHECK(brain->PushDrag(input, Value::Float(0.5f), true));
+    CHECK(Snap(*brain).size() == brain->GetSnapshotMaxSize(4));
+    CHECK(Snap(*brain).size() < brain->GetSnapshotMaxSize(5));
+    // Saturates rather than wrapping.
+    CHECK(brain->GetSnapshotMaxSize(~size_t(0)) == ~size_t(0));
+}
+
 } // namespace
 
 int
 main()
 {
+    TestSnapshotMaxSize();
     TestBindingSetByAbandonedTicks();
     TestEveryTargetKind();
     TestTwoRestoresBeforeATick();

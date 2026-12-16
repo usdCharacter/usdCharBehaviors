@@ -1,8 +1,0 @@
-/* The exported symbols of usdbrain_unreal: the brain_c API and the
- * brain_rig_* shim, nothing of the static libraries linked into it. */
-{
-    global:
-        brain_*;
-    local:
-        *;
-};

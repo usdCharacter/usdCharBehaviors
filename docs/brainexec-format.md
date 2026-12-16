@@ -130,12 +130,26 @@ not range-check the bytes of fields an output's kind does not use;
 | `u32` | `manipLayerInput` |
 | bool | `manipPauseWhileHeld` |
 | `f64` | `innerRate` (Hz) |
+| enum | `upAxis` (`UpAxis`: y, z): the stage's UsdGeom upAxis |
+| `f64` | `metersPerUnit`: the stage's UsdGeom metersPerUnit, finite and above 0 |
 | vector | inertializers, `InertializeDef`: `u32` triggerInput, `u8` triggerHostKind, `u32` durationInput, `u8` durationHostKind, string label |
 | vector | safeties, `SafetyDef`: index list guards, `f64` maxVelocity, `f64` maxTorque, vector of `f64` lowerLimits, vector of `f64` upperLimits, `f64` watchdog, bool estop, enum onTrip (`OnTrip`: holdPose, damp, zeroTorque), string label |
 | vector | bridges, `HardwareBridgeDef`: enum kind (`BridgeKind`: ros2_control, custom), `u32` safety, vector of joints, `f64` rate, string label. A joint is `BridgeJointDef`: enum source (`JointSource`: poseMatrix, opOutput, rigInput), `u32` index, `u32` parent, three `f32` axis, string rigJoint, string hardwareJoint |
 
-An empty program is therefore 26 bytes longer in version 2 than in
+An empty program is therefore 35 bytes longer in version 2 than in
 version 1, a transition 4 bytes and an output 90 bytes.
+
+`upAxis` and `metersPerUnit` record the conventions of the stage the brain
+was compiled from, so an importer need not ask the user for them. They are
+informational: the runtime converts nothing, and rig values, rig input
+vectors and sensor origins are in those units and that up axis. A
+description that does not set them, and an upgraded version 1 file, carry
+USD's fallbacks for a stage that authors neither: up axis Y (a generic
+installation's `UsdGeomGetFallbackUpAxis`) and 0.01 metres per unit
+(`UsdGeomLinearUnits::centimeters`). They joined version 2 before any
+version 2 file was released or tagged, so they are part of version 2
+itself rather than a version 3; a version 2 file written before them does
+not read (it is shorter than the tail).
 
 Nothing may follow the tail: trailing payload bytes are refused.
 
@@ -226,7 +240,8 @@ What version 2 added is checked the same way:
   written by that one drive or inertializer: no other clip input,
   inertializer input, `rigInput` or `rootInput` names it.
 - **Manip.** `manipCommit` is known, and `manipLayerInput` is set exactly
-  when it is `layer`. `innerRate` is in [0, 100000].
+  when it is `layer`. `innerRate` is in [0, 100000]. `upAxis` is Y or Z
+  and `metersPerUnit` finite and above 0.
 - **Safeties.** Guards are RigBinding outputs; `maxVelocity` and
   `watchdog` are finite and above 0, `maxTorque` finite and not negative;
   the two limit arrays have one length, at most `kMaxBridgeJoints`, each
@@ -298,8 +313,8 @@ version. The step decodes the version 1 payload with them, which leaves
 each version 2 field at its default, and encodes the same program as
 version 2. The defaults: no clip on any layer drive, no inertializers
 (so an inertialize transition stays the instant switch it was), manip
-commit `none`, no pause while held, inner rate 0, no safeties, no
-bridges. A version 1 file therefore loads as exactly the program its
+commit `none`, no pause while held, inner rate 0, up axis Y and 0.01
+metres per unit (USD's fallbacks), no safeties, no bridges. A version 1 file therefore loads as exactly the program its
 source compiles to under version 2, and runs as it did. Nothing is
 validated in the step; `ReadProgram` validates its result like any file.
 A version 1 payload that is cut short or followed by bytes fails the

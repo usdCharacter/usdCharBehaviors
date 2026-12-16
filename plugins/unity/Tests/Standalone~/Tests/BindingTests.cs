@@ -29,10 +29,10 @@ namespace UsdBrain.Tests
             Check.Equal(p, (int)Marshal.OffsetOf<BrainHost>(nameof(BrainHost.Ctx)), "offsetof(ctx)");
             string[] callbacks = { nameof(BrainHost.SetRigInput), nameof(BrainHost.ResetRigInput), nameof(BrainHost.CommitRigInputs),
                                    nameof(BrainHost.QuerySensor), nameof(BrainHost.EmitEvent), nameof(BrainHost.MoveCapsule),
-                                   nameof(BrainHost.DragReleased) };
+                                   nameof(BrainHost.DragReleased), nameof(BrainHost.MoveCapsuleOutput) };
             for (int i = 0; i < callbacks.Length; ++i)
                 Check.Equal(2 * p + i * p, (int)Marshal.OffsetOf<BrainHost>(callbacks[i]), "offsetof(" + callbacks[i] + ")");
-            Check.Equal((uint)(9 * p), BrainHost.CurrentSize, "sizeof(brain_host) with drag_released");
+            Check.Equal((uint)(10 * p), BrainHost.CurrentSize, "sizeof(brain_host) with move_capsule_output");
             Check.Equal((uint)(8 * p), BrainHost.FirstVersionSize, "the first version's size");
 
             // The C compiler's numbers for the brain_c.h the library was built with.
@@ -206,8 +206,7 @@ namespace UsdBrain.Tests
                 rig = BrainRigC.brain_rig_open(r, (UIntPtr)rigBytes.Length, out error);
             Check.True(rig != IntPtr.Zero && error == IntPtr.Zero, "brain_rig_open");
             Check.Equal(1, BrainRigC.brain_rig_check_program(rig, program, out error), "brain_rig_check_program");
-            fixed (byte* b = brainBytes)
-                Check.Equal(1, BrainRigC.brain_rig_bind_taps(rig, b, (UIntPtr)brainBytes.Length, out error), "brain_rig_bind_taps");
+            Check.Equal(1, BrainRigC.brain_rig_bind_taps(rig, program, out error), "brain_rig_bind_taps");
             Check.Equal(2u, BrainRigC.brain_rig_tap_binding_count(rig), "brain_rig_tap_binding_count");
 
             BrainHost inner = default, host = default;

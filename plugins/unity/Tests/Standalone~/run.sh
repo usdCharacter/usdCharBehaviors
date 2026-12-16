@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds and runs everything the Unity package can check without Unity:
-#   1. the native library (native~/) with its exported-symbol check, the fixture
-#      writer with its C++ reference run, and the C reference run; the two
-#      references must be byte-identical;
+#   1. the native library staged from the usdBrain prefix (native~/: brain_rig_c
+#      and rigExec's two shared libraries), the fixture writer with its C++
+#      reference run, and the C reference run; the two references must be
+#      byte-identical;
 #   2. check_bindings.py: every function of brain_c.h and brain_rig_c.h is bound;
 #   3. the engine-independent assembly (Runtime/Interop, as is) and the console
 #      test suite against the native library;
@@ -46,14 +47,14 @@ cmp "$fixtures/reference_c.txt" "$fixtures/reference_cpp.txt"
 echo "the C and C++ references are byte-identical"
 
 echo "== bindings"
-python3 "$here/check_bindings.py" "$prefix/include/brain_c.h" "$here/../../native~/brain_rig_c.h"
+python3 "$here/check_bindings.py" "$prefix/include/brain_c.h" "$prefix/include/brain_rig_c.h"
 
 echo "== engine-independent assembly and its tests"
 export USDBRAIN_UNITY_DOTNET_OUT="$build/dotnet"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 dotnet build "$here/Tests/UsdBrain.Standalone.Tests.csproj" -c Release
 dotnet "$USDBRAIN_UNITY_DOTNET_OUT/bin/UsdBrain.Standalone.Tests/Release/net8.0/UsdBrain.Standalone.Tests.dll" \
-    --native "$native/usdbrain_unity" --fixtures "$fixtures"
+    --native "$native/usdbrain_unity/lib" --fixtures "$fixtures"
 
 echo "== stub compile of the Unity-dependent assemblies (not a Unity compile)"
 for defines in "" "USDBRAIN_INPUT_SYSTEM%3BUSDBRAIN_BURST"; do

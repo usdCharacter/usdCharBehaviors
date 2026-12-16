@@ -10,8 +10,11 @@ repository's layout:
 
   usd-free-include   a `pxr/` include in the USD-free band. The band is the
                      BRAIN_SCAN_DIRS list of cmake/checkNoUsdHeaders.cmake
-                     minus its BRAIN_SCAN_EXCLUDE list when it has one,
+                     minus its BRAIN_SCAN_EXCLUDE list when it has one
+                     (comma-separated: tools/brainc and tools/brainbake),
                      read from that file: the band is spelled once, there.
+                     libs/brainLoader and libs/brainScene are outside the
+                     band, so USD-bound.
                      That script (bin/lint's usd-boundary check, and a build
                      step) also catches OpenUSD type names; this rule is its
                      fast include half.
@@ -378,7 +381,8 @@ def _self_test():
     band = "libs/brainRuntime,libs/brainOps,capi,tests,tools"
     cases = {
         BOUNDARY_SCRIPT: (f'    set(BRAIN_SCAN_DIRS\n        "{band}")\n'
-                          '    set(BRAIN_SCAN_EXCLUDE "tools/brainc")\n',
+                          '    set(BRAIN_SCAN_EXCLUDE\n'
+                          '        "tools/brainc,tools/brainbake")\n',
                           None),
         "tools/doc.cpp": ("#include <pxr/base/tf/token.h>\n",
                           "usd-free-include"),
@@ -393,6 +397,8 @@ def _self_test():
         "libs/brainRuntime/ok.h": ('// #include "pxr/base/gf/vec3f.h"\n', None),
         "libs/brainLoader/ok.h": ('#include "pxr/usd/usd/stage.h"\n', None),
         "tools/brainc/ok.cpp": ("#include <pxr/usd/usd/stage.h>\n", None),
+        "tools/brainbake/ok.cpp": ("#include <pxr/usd/usd/stage.h>\n", None),
+        "libs/brainScene/ok.cpp": ("#include <pxr/usd/usd/stage.h>\n", None),
         "libs/brainRuntime/tick.cpp": ('#include "brainRuntime/impl.h"\n',
                                        None),
         "capi/reach.cpp": ('#include "brainRuntime/impl.h"\n',
@@ -503,8 +509,9 @@ def _self_test():
 
 HINTS = {
     "usd-free-include": "this directory is in the USD-free band "
-                        f"({BOUNDARY_SCRIPT}); move the code to "
-                        "libs/brainLoader or tools/brainc and pass the band "
+                        f"({BOUNDARY_SCRIPT}); move the code to a USD-bound "
+                        "directory (libs/brainLoader, tools/brainc, "
+                        "libs/brainScene, tools/brainbake) and pass the band "
                         "plain ids, values and labels",
     "private-include": "include the library's public header, or move what "
                        "you need into one and list it in brain_install_headers "

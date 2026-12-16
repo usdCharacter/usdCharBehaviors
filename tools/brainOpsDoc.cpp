@@ -39,6 +39,7 @@ const Note kNotes[] = {
     {"vec.make2", "(`x`, `y`)"},
     {"vec.make3", "(`x`, `y`, `z`)"},
     {"vec.break2", "the two components"},
+    {"vec.break3", "the three components: a float3 split across three per-avar bindings"},
     {"vec.scale2", "`a * b`, per component"},
     {"vec.scale3", "`a * b`, per component"},
     {"vec.add3", "`a + b`, per component"},

@@ -131,6 +131,7 @@ InputEventKindName(InputEvent::Kind kind)
     case InputEvent::Kind::Tap: return "tap";
     case InputEvent::Kind::SensorAnswer: return "sensor";
     case InputEvent::Kind::SourceEnabled: return "enable";
+    case InputEvent::Kind::Held: return "held";
     }
     return "unknown";
 }
@@ -247,6 +248,9 @@ FormatInputEvent(const InputEvent &event)
         break;
     case InputEvent::Kind::SourceEnabled:
         text += event.source ? " on" : " off";
+        break;
+    case InputEvent::Kind::Held:
+        text += event.source ? " hold" : " release";
         break;
     }
     return text;
@@ -495,7 +499,7 @@ DecodeInput(ByteReader &in, uint64_t tick, InputEvent *event, std::string *error
     event->confidence = in.F32();
     if (!DecodeValue(in, &event->value))
         return Fail(error, "an input event is cut short or has a bad value type");
-    if (kind > uint8_t(InputEvent::Kind::SourceEnabled))
+    if (kind > uint8_t(InputEvent::Kind::Held))
         return Fail(error, "an input event has unknown kind " +
                                std::to_string(unsigned(kind)));
     event->kind = InputEvent::Kind(kind);
@@ -812,6 +816,10 @@ DecodeFrame(ByteReader &in, const TraceHeader &header, TraceFrame *frame,
             bound = header.sourceCount;
             if (e.source > 1)
                 return Fail(error, "a source enable is not 0 or 1" + at);
+            break;
+        case InputEvent::Kind::Held:
+            if (e.source > 1)
+                return Fail(error, "a hold's flag is not 0 or 1" + at);
             break;
         }
         if (bound != kNone && e.index >= bound)

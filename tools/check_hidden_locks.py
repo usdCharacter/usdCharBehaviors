@@ -42,6 +42,7 @@ SCANNED_DIRS = [
     "libs/brainRig",
     "libs/brainRigOps",
     "libs/brainRobot",
+    "libs/brainTrace",
     "capi",
 ]
 SKIPPED_PARTS = {"tests"}

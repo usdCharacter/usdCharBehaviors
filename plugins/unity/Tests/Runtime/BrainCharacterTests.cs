@@ -76,7 +76,7 @@ namespace UsdBrain.Unity.Tests
         [Test]
         public void NativeLibraryLoadsInThePlayer()
         {
-            Assert.That(BrainProgram.LibraryApiVersion, Is.EqualTo(1u));
+            Assert.That(BrainProgram.LibraryApiVersion, Is.GreaterThanOrEqualTo(2u));
             Assert.That(RigProgram.LibraryApiVersion, Is.EqualTo(1u));
             Assert.That(RigProgram.RigexecFormat, Is.GreaterThan(0u));
         }

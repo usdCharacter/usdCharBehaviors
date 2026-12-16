@@ -446,6 +446,271 @@ run_blend(const char *path)
     brain_program_free(program);
 }
 
+/* What the version 2 host saw of move_capsule_output. */
+typedef struct v2_log {
+    unsigned capsule_outputs, plain_capsules;
+    uint32_t last_output;
+    float last_dt;
+} v2_log;
+
+static void
+v2_move_capsule_output(void *ctx, uint32_t output, const float velocity[3],
+                       float dt)
+{
+    v2_log *log = (v2_log *)ctx;
+    (void)velocity;
+    ++log->capsule_outputs;
+    log->last_output = output;
+    log->last_dt = dt;
+}
+
+static void
+v2_move_capsule(void *ctx, const float velocity[3], float dt)
+{
+    v2_log *log = (v2_log *)ctx;
+    (void)velocity;
+    (void)dt;
+    ++log->plain_capsules;
+}
+
+/* API version 2 on the example brain: the probes, the stage conventions,
+ * the program lookups added in version 2, the per-output capsule
+ * callback, slot metadata, fired transitions, the snapshot bound, and
+ * recording replayed into a second instance. */
+static void
+run_v2(const char *path)
+{
+    uint8_t *bytes;
+    size_t size = 0, k, count, max_size, snapshot_size, recorded;
+    brain_program *program;
+    brain_instance *brain, *replica;
+    brain_host host;
+    v2_log log;
+    float min = 0.0f, max = 0.0f, confidence = 0.0f;
+    uint64_t written = 99;
+    uint32_t source = 0, fired[8], fired_count, tick, saw_to_jump = 0;
+    uint32_t saw_to_land = 0, held[2], held_count, holds = 0;
+    brain_input_event events[512];
+    uint8_t *a, *b;
+    size_t a_size, b_size;
+
+    /* The probes. */
+    CHECK(brain_api_has("brain_api_has"));
+    CHECK(brain_api_has("brain_load"));
+    CHECK(brain_api_has("brain_snapshot_max_size"));
+    CHECK(brain_api_has("brain_host.drag_released"));
+    CHECK(brain_api_has("brain_host.move_capsule_output"));
+    CHECK(!brain_api_has("brain_host.no_such_callback"));
+    CHECK(!brain_api_has("brain_no_such_function"));
+    CHECK(!brain_api_has(""));
+    CHECK(!brain_api_has(NULL));
+    CHECK(brain_api_version() >= 2);
+
+    bytes = read_file(path, &size);
+    program = bytes ? brain_load(bytes, size, NULL) : NULL;
+    free(bytes);
+    CHECK(program != NULL);
+    if (!program)
+        return;
+
+    /* USD's fallbacks: the example's description sets neither. */
+    CHECK(brain_program_up_axis(program) == BRAIN_UP_AXIS_Y);
+    CHECK(brain_program_meters_per_unit(program) == 0.01);
+    CHECK(brain_program_up_axis(NULL) == 0xff);
+    CHECK(brain_program_meters_per_unit(NULL) == 0.0);
+
+    /* Channels: Move is a ranged Move, Jump an Action, VerticalSpeed
+     * neither. */
+    CHECK(brain_program_channel_semantic(program, 0) == BRAIN_SEMANTIC_MOVE);
+    CHECK(brain_program_channel_semantic(program, 1) == BRAIN_SEMANTIC_ACTION);
+    CHECK(brain_program_channel_semantic(program, 2) == BRAIN_SEMANTIC_CUSTOM);
+    CHECK(brain_program_channel_semantic(program, 99) == 0xff);
+    CHECK(brain_program_channel_range(program, 0, &min, &max) && min == -1.0f &&
+          max == 1.0f);
+    CHECK(brain_program_channel_range(program, 0, NULL, NULL));
+    CHECK(!brain_program_channel_range(program, 2, &min, &max));
+    CHECK(!brain_program_channel_range(NULL, 0, &min, &max));
+
+    /* Sources as authored. */
+    CHECK(brain_program_source_kind(program, 0) == BRAIN_SOURCE_PLAYER);
+    CHECK(brain_program_source_kind(program, 1) == BRAIN_SOURCE_AI);
+    CHECK(brain_program_source_kind(program, 2) == 0xff);
+    CHECK(brain_program_source_priority(program, 0) == 10);
+    CHECK(brain_program_source_priority(program, 1) == 0);
+    CHECK(brain_program_source_enabled(program, 0) == 1);
+    CHECK(brain_program_source_enabled(program, 2) == 0);
+    CHECK(brain_program_source_is_upstream(program, 0) == 0);
+    CHECK(brain_program_source_is_upstream(NULL, 0) == 0);
+
+    /* Taps. */
+    CHECK(brain_program_tap_reduce(program, 0) == BRAIN_REDUCE_LATEST);
+    CHECK(brain_program_tap_reduce(program, 3) == 0xff);
+    CHECK(brain_program_tap_confidence(program, 0) == 1.0f);
+    CHECK(brain_program_tap_confidence(program, 3) == 0.0f);
+
+    /* Outputs: CrouchLayer, PlantFootL, Move, Landed. */
+    CHECK(brain_program_find_output(program, "Landed") == 3);
+    CHECK(brain_program_find_output(program, "Nope") == BRAIN_NONE);
+    CHECK(brain_program_find_output(program, NULL) == BRAIN_NONE);
+    CHECK(brain_program_output_rig_input(program, 0) == 0);
+    CHECK(brain_program_output_rig_input(program, 1) == 1);
+    CHECK(brain_program_output_rig_input(program, 2) == BRAIN_NONE);
+    CHECK(brain_program_output_event_window(program, 3) == 0);
+    CHECK(brain_program_output_event_window(program, 0) == 0);
+    CHECK(brain_program_output_payload_count(program, 3) == 2);
+    CHECK(brain_program_output_payload_count(program, 0) == 0);
+    CHECK(strcmp(brain_program_slot_label(
+                     program, brain_program_output_payload_slot(program, 3, 0)),
+                 "footL:contactPos") == 0);
+    CHECK(strcmp(brain_program_slot_label(
+                     program, brain_program_output_payload_slot(program, 3, 1)),
+                 "verticalSpeed") == 0);
+    CHECK(brain_program_output_payload_slot(program, 3, 2) == BRAIN_NONE);
+    CHECK(brain_program_output_locomotion_mode(program, 2) ==
+          BRAIN_LOCOMOTION_CAPSULE);
+    CHECK(brain_program_output_locomotion_mode(program, 3) == 0xff);
+
+    /* Machine structure: Main holds Ground, Jump, Land. */
+    CHECK(brain_program_entry_machine(program) == 0);
+    CHECK(brain_program_entry_machine(NULL) == BRAIN_NONE);
+    CHECK(brain_program_find_machine(program, "Main") == 0);
+    CHECK(brain_program_find_machine(program, "Other") == BRAIN_NONE);
+    CHECK(brain_program_machine_parent_state(program, 0) == BRAIN_NONE);
+    CHECK(brain_program_machine_initial_state(program, 0) == 0);
+    CHECK(brain_program_machine_initial_state(program, 1) == BRAIN_NONE);
+    CHECK(brain_program_state_machine(program, 2) == 0);
+    CHECK(brain_program_state_machine(program, 3) == BRAIN_NONE);
+    CHECK(brain_program_state_child_machine(program, 1) == BRAIN_NONE);
+    CHECK(brain_program_find_state(program, 0, "Land") == 2);
+    CHECK(brain_program_find_state(program, BRAIN_NONE, "Jump") == 1);
+    CHECK(brain_program_find_state(program, 1, "Land") == BRAIN_NONE);
+    CHECK(brain_program_find_state(program, 0, NULL) == BRAIN_NONE);
+    CHECK(brain_program_transition_count(program) == 3);
+    CHECK(strcmp(brain_program_transition_label(program, 0), "ToJump") == 0);
+    CHECK(brain_program_transition_label(program, 3) == NULL);
+    CHECK(brain_program_transition_target(program, 0) == 1);
+    CHECK(brain_program_transition_target(program, 2) == 0);
+    CHECK(brain_program_transition_target(program, 3) == BRAIN_NONE);
+
+    /* An instance whose host takes move_capsule_output. */
+    memset(&log, 0, sizeof(log));
+    memset(&host, 0, sizeof(host));
+    host.struct_size = sizeof(host);
+    host.ctx = &log;
+    host.move_capsule = v2_move_capsule;
+    host.move_capsule_output = v2_move_capsule_output;
+    brain = brain_create(program, &host, 42, NULL);
+    replica = brain_create(program, NULL, 42, NULL);
+    CHECK(brain != NULL && replica != NULL);
+    if (!brain || !replica) {
+        brain_destroy(brain);
+        brain_destroy(replica);
+        brain_program_free(program);
+        return;
+    }
+    CHECK(brain_get_dt(brain) == (float)(1.0 / 60.0));
+    CHECK(brain_get_dt(NULL) == 0.0f);
+    /* Drags only on the program's own inputs here: 0 drag-only inputs. */
+    max_size = brain_snapshot_max_size(brain, 0);
+    CHECK(max_size >= brain_snapshot(brain, NULL, 0));
+    CHECK(brain_snapshot_max_size(brain, 2) == max_size + 2 * 79);
+    CHECK(brain_snapshot_max_size(NULL, 0) == 0);
+
+    CHECK(brain_set_recording(brain, 1));
+    CHECK(brain_is_recording(brain) && !brain_is_recording(replica));
+    CHECK(!brain_set_recording(NULL, 1) && !brain_is_recording(NULL));
+    CHECK(!brain_set_held(brain, 0xFFFFFFFFu, 1));
+    CHECK(!brain_set_held(NULL, 1, 1));
+    for (tick = 1; tick <= 30; ++tick) {
+        /* Rig input 40 is held from outside over ticks 5 to 11: one
+         * hold-only input, listed as held, recorded and replayed. */
+        if (tick == 5)
+            CHECK(brain_set_held(brain, 40, 1));
+        if (tick == 12)
+            CHECK(brain_set_held(brain, 40, 0));
+        step(brain, program, tick);
+        held_count = brain_held_rig_inputs(brain, held, 2);
+        CHECK(tick >= 5 && tick < 12 ? held_count == 1 && held[0] == 40
+                                     : held_count == 0);
+        snapshot_size = brain_snapshot(brain, NULL, 0);
+        CHECK(snapshot_size <= (tick >= 5 && tick <= 12
+                                    ? brain_snapshot_max_size(brain, 1)
+                                    : max_size));
+        fired_count = brain_get_fired_transitions(brain, fired, 8);
+        CHECK(fired_count <= 1);
+        if (fired_count == 1 && fired[0] == 0) {
+            ++saw_to_jump;
+            CHECK(brain_get_active_state(brain, 0) == 1);
+            /* ToJump inertializes: no cross-fade. */
+            CHECK(!brain_is_blending(brain, 0));
+        }
+        if (fired_count == 1 && fired[0] == 1) {
+            ++saw_to_land;
+            CHECK(brain_get_active_state(brain, 0) == 2);
+            CHECK(brain_is_blending(brain, 0)); /* ToLand fades over 0.2 s */
+        }
+        CHECK(brain_get_fired_transitions(brain, NULL, 0) == fired_count);
+    }
+    CHECK(saw_to_jump == 1 && saw_to_land == 1);
+    CHECK(!brain_is_blending(brain, 7) && !brain_is_blending(NULL, 0));
+    CHECK(brain_get_fired_transitions(NULL, fired, 8) == 0);
+    /* The capsule calls name output 2, and move_capsule is not called. */
+    CHECK(log.capsule_outputs == 30 && log.plain_capsules == 0);
+    CHECK(log.last_output == 2 && log.last_dt == brain_get_dt(brain));
+
+    /* Slot meta: Move's slot (0) is written by its channel every tick. */
+    CHECK(brain_get_slot_meta(brain, 0, &written, &confidence, &source));
+    CHECK(written == 30 && confidence == 1.0f && source == 0);
+    CHECK(brain_get_slot_meta(brain, 0, NULL, NULL, NULL));
+    CHECK(!brain_get_slot_meta(brain, 99, &written, NULL, NULL));
+    CHECK(!brain_get_slot_meta(NULL, 0, &written, NULL, NULL));
+
+    /* The recording replayed tick by tick into the replica gives the
+     * same state. */
+    recorded = brain_recording_count(brain);
+    CHECK(recorded > 30 && recorded <= 512);
+    count = brain_read_recording(brain, 0, events, 512);
+    CHECK(count == recorded);
+    CHECK(brain_read_recording(brain, recorded - 1, events + 511, 1) == 1);
+    CHECK(brain_read_recording(brain, recorded, events + 511, 1) == 0);
+    CHECK(brain_read_recording(NULL, 0, events, 512) == 0);
+    CHECK(events[0].tick == 1);
+    for (k = 0; k < count; ++k) {
+        CHECK(events[k].kind <= BRAIN_EVENT_HELD && events[k].tick >= 1 &&
+              events[k].tick <= 30);
+        if (events[k].kind == BRAIN_EVENT_HELD) {
+            ++holds;
+            CHECK(events[k].index == 40 &&
+                  events[k].source == (events[k].tick == 5 ? 1u : 0u) &&
+                  (events[k].tick == 5 || events[k].tick == 12));
+        }
+    }
+    CHECK(holds == 2);
+    for (tick = 1; tick <= 30; ++tick) {
+        CHECK(brain_replay_next_tick(replica, events, count));
+        brain_tick(replica);
+    }
+    CHECK(!brain_replay_next_tick(NULL, events, count));
+    CHECK(!brain_replay_next_tick(replica, NULL, 1));
+    CHECK(brain_replay_next_tick(replica, NULL, 0));
+    a = take_snapshot(brain, &a_size);
+    b = take_snapshot(replica, &b_size);
+    CHECK(a_size == b_size && memcmp(a, b, a_size) == 0);
+    free(a);
+    free(b);
+    brain_clear_recording(brain);
+    CHECK(brain_recording_count(brain) == 0);
+    CHECK(brain_set_recording(brain, 0) && !brain_is_recording(brain));
+    brain_clear_recording(NULL);
+    CHECK(brain_recording_count(NULL) == 0);
+    CHECK(sizeof(brain_input_event) == 48 &&
+          offsetof(brain_input_event, value) == 24);
+
+    brain_destroy(replica);
+    brain_destroy(brain);
+    brain_program_free(program);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -884,6 +1149,7 @@ main(int argc, char **argv)
     brain_program_free(program);
 
     run_blend(argv[2]);
+    run_v2(argv[1]);
 
     if (failures) {
         printf("brainE2ECApi: %d check(s) FAILED\n", failures);

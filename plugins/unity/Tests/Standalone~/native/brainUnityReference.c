@@ -140,7 +140,7 @@ main(int argc, char **argv)
     }
     program = brain_load(brain_bytes, brain_size, &error);
     if (!program || !brain_rig_check_program(rig, program, &error) ||
-        !brain_rig_bind_taps(rig, brain_bytes, brain_size, &error)) {
+        !brain_rig_bind_taps(rig, program, &error)) {
         printf("program: %s\n", error ? error : "?");
         return 1;
     }

@@ -75,11 +75,11 @@ namespace UsdBrain
         /// <summary>
         /// Loads nothing itself: <paramref name="program"/> is shared and stays the caller's.
         /// With <paramref name="rigBytes"/> not empty, opens the rig, checks the program against
-        /// it, binds the taps from <paramref name="brainexecBytes"/>, and feeds the taps of the
+        /// it, binds the program's taps to it, and feeds the taps of the
         /// rig's first evaluation. Throws <see cref="BrainException"/> with the library's
         /// reason on any refusal.
         /// </summary>
-        public BrainCharacterCore(BrainProgram program, ReadOnlySpan<byte> brainexecBytes, ReadOnlySpan<byte> rigBytes,
+        public BrainCharacterCore(BrainProgram program, ReadOnlySpan<byte> rigBytes,
                                   RigSpaceConversion conversion, ulong? seed = null, int maxStepsPerAdvance = 4)
         {
             Program = program ?? throw new ArgumentNullException(nameof(program));
@@ -96,7 +96,7 @@ namespace UsdBrain
                 {
                     if (!Rig.CheckProgram(program, out string error))
                         throw new BrainException(error);
-                    Rig.BindTaps(brainexecBytes);
+                    Rig.BindTaps(program);
                 }
                 catch
                 {
