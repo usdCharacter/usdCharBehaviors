@@ -1,0 +1,17 @@
+# Deliberate hits of tools/check_hidden_locks.py: file | kind | line.
+# Each is taken at start-up, compile or Create and never inside a tick;
+# the comment above a file's entries says why. Regenerate with
+# --write-allowlist and review the diff like code.
+
+# The op registry, the one table brains share. It is built on first use and
+# locked by RegisterOp, RegisterBuiltinOps, FindOp, GetOp and GetOpCount.
+# brainCompile calls FindOp while compiling and Brain::Create calls it once
+# per op and keeps the OpInfo pointer (an OpInfo never moves); a tick calls
+# the kernels through those pointers and never enters the registry. The
+# kernels in this file take no lock and read no static.
+libs/brainOps/ops.cpp | lock | std::shared_mutex mutex;
+libs/brainOps/ops.cpp | local-static | static Registry r;
+libs/brainOps/ops.cpp | lock | std::unique_lock<std::shared_mutex> lock(r.mutex);
+libs/brainOps/ops.cpp | lock | std::shared_lock<std::shared_mutex> lock(r.mutex);
+libs/brainOps/ops.cpp | lock | std::shared_lock<std::shared_mutex> lock(r.mutex);
+libs/brainOps/ops.cpp | lock | std::shared_lock<std::shared_mutex> lock(r.mutex);

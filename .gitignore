@@ -1,1 +1,47 @@
+# Build trees: bin/build.sh writes build/ and build-norig/, CI and local
+# runs add build-<name>/.
 build*/
+/rigexec-sdk/
+/usdRig/
+/usdRig-build/
+
+# Python caches (the schema tools and the lint checkers)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Local tools, assistant state and caches
+.claude/
+.codex*/
+.cursor/
+.windsurf/
+.aider*
+.cache/
+.ccache/
+CLAUDE.local.md
+settings.local.json
+
+# Credentials
+.env
+.env.*
+.envrc
+*.pem
+*.key
+
+# Editor and operating-system files
+.vscode/
+.idea/
+*.swp
+*.bak
+*.orig
+*.rej
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Local experiments and agent output
+/scratch/
+/scratchpad/
+/tmp/
+/reports/

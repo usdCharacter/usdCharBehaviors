@@ -1,0 +1,36 @@
+# Deliberate hits of tools/check_allocations.py: file | kind | line.
+# Each is a factory reaching a private constructor, or a site that
+# predates the check and is to be replaced; the list may only shrink.
+# Regenerate with --write-allowlist and review the diff like code.
+
+libs/brainBinary/tests/testProgram.h | bare-new | std::unique_ptr<uint8_t[]> copy(new uint8_t[size ? size : 1]);
+
+libs/brainLoader/brains.cpp | bare-new | static const SchemaTokensType *const tokens = new SchemaTokensType;
+libs/brainLoader/brains.cpp | bare-new | new std::vector<SchemaTokenEntry>{
+
+libs/brainRig/jointAngles.cpp | bare-new | std::unique_ptr<JointAngleReader> out(new JointAngleReader);
+
+libs/brainRig/rigBinding.cpp | bare-new | TapReader::TapReader() : _impl(new Impl)
+libs/brainRig/rigBinding.cpp | bare-new | std::unique_ptr<TapReader> result(new TapReader);
+
+libs/brainRobot/jointLoop.cpp | bare-new | std::unique_ptr<JointLoop> loop(new JointLoop);
+
+libs/brainRuntime/runtime.cpp | bare-new | std::unique_ptr<Brain> brain(new Brain);
+
+plugins/godot/src/core/character_core.cpp | bare-new | std::unique_ptr<CharacterCore> core(new CharacterCore);
+
+plugins/godot/src/core/program_info.cpp | bare-new | std::shared_ptr<ProgramInfo> info(new ProgramInfo);
+
+plugins/godot/src/core/rig_runtime.cpp | bare-new | RigRuntime::RigRuntime() : _impl(new Impl)
+plugins/godot/src/core/rig_runtime.cpp | bare-new | std::unique_ptr<RigRuntime> rig(new RigRuntime);
+
+plugins/unity/native/brain_rig_c.cpp | bare-new | std::unique_ptr<brain_rig> rig(new brain_rig());
+plugins/unity/native/brain_rig_c.cpp | bare-new | rig->rigHost.reset(new brain::RigHost(rig->reader.get()));
+
+plugins/unreal/Native/src/brain_rig.cpp | bare-new | std::unique_ptr<brain_rig> rig(new brain_rig);
+plugins/unreal/Native/src/brain_rig.cpp | bare-new | std::unique_ptr<brain_rig_driver> driver(new brain_rig_driver);
+plugins/unreal/Native/src/brain_rig.cpp | bare-new | driver->rigHost.reset(new brain::RigHost(rig->reader.get()));
+
+tests/cRunner.h | bare-new | std::unique_ptr<CRunner> runner(new CRunner);
+
+tests/e2eSupport.h | bare-new | std::unique_ptr<CppRunner> runner(new CppRunner);

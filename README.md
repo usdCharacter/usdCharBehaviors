@@ -1,203 +1,134 @@
-# usdBrain
+# usdCharBehaviors
 
-> **Work in progress.** `usdBrain` is a placeholder name, and this is a first
-> pass: a prototype whose APIs, behavior and file format may change without
-> notice. See [STATUS.md](STATUS.md) for per-library readiness.
+Character behaviors for [usdRig](https://github.com/usdCharacter/usdRig): a
+brain authored in USD, compiled to a small program, and ticked at a fixed
+rate to decide what a character's control rig should do. The libraries, the
+schemas and the CMake package inside are named `usdBrain` and `brain*`, the
+working name from the design.
 
-usdBrain is the brain layer of [usdRig](https://github.com/usdCharacter/usdRig):
-a USD-authored system that sits above usdRig's rig engine, rigExec, and
-decides on every fixed tick what a character's control rig should do. It
-samples inputs, runs logic nodes and state machines, and writes the rig's
-host inputs; the rig then evaluates and feeds values back. It ships as its
-own repository and extends usdRig from outside: nothing in usdRig names it.
+> **Prototype.** APIs, behavior, the schemas and the `.brainexec` format may
+> change without notice; [STATUS.md](STATUS.md) has per-library readiness,
+> what is tested and what is not.
 
-## What is in this first pass
+## What it is
 
-This pass implements the **USD-free core**: everything from a neutral
-description of a brain to a ticking instance, with no OpenUSD anywhere in
-the build.
+A brain is authored as `Brain*` prims under a `BrainRoot`: intent channels,
+logic nodes, state machines, goals, sensors, and bindings to a rig. The
+scene walk reads those prims once and `brainc` compiles them to a
+`.brainexec` file. At run time the program ticks deterministically: it
+samples inputs, runs the logic and the state machines, writes the host
+inputs of a [rigExec](https://github.com/usdCharacter/usdRig) rig, and reads
+the rig's published values back as taps. The same program runs in the DCC
+and, through a C API, in an engine that has no OpenUSD at all. usdBrain
+extends usdRig from outside; nothing in usdRig names it.
 
-| In | What it is |
-|---|---|
-| `libs/brainBinary` | the compiled `Program`, the `.brainexec` reader, writer and upgrader, program validation, the rig pin |
-| `libs/brainOps` | the logic op registry and the 46 built-in ops |
-| `libs/brainCompile` | neutral description (`BrainDesc`) to ordered `Program`, with diagnostics |
-| `libs/brainRuntime` | the deterministic tick, snapshot and restore, input recording and replay |
-| `libs/brainRig` | the adapter over the USD-free rigExec runtime: rig host, rig table and pin, tap reader |
-| `capi` (`brain_c`) | the C API over brainRuntime that engine plugins call |
+```text
+USD stage      Brain* prims under a BrainRoot      libs/usdBrain (schemas)
+   |  brainc, brainLoader                           needs OpenUSD
+   v
+BrainDesc      ids, types, labels, seconds        ---- no OpenUSD below ----
+   |  brainCompile
+   v
+Program  <-->  .brainexec                           brainBinary
+   |  brainRuntime (brain_c for engines)
+   v
+Brain --Tick()--> Host --> rig inputs --> rigExec evaluates --> taps --> Brain
+```
 
-**Not yet**, and not in this repository until a later pass:
+## Status
 
-- the 20 USD schemas (`libs/usdBrain`);
-- `brainLoader` and the `brainc` scene walk that turn a USD stage into a
-  `BrainDesc`, so today a brain is described in C++ (see
-  [tests/exampleBrain.h](tests/exampleBrain.h));
-- the blend ops: clip player, blend space, avar mask, inertialize;
-- `brainRobot`: Safety and HardwareBridge;
-- the engine plugins (Unreal, Unity, Godot, ros2_control);
-- the `brainTrace` debugger;
-- the phase 2 translators.
+Built and tested today, on Linux x86-64:
 
-Known limits of what is here are listed in [docs/tick.md](docs/tick.md#known-limitations).
-Among them: four authored fields are stored and not yet applied (`turnRate`,
-`deterministic`, `space`, `targetKind`), so character-space conversion does
-not happen and a binding's value is written to the rig as given; and there
-is no op upgrader, so a node must ask for the registered version of its op.
+- the USD-free core: `brainBinary`, `brainOps`, `brainCompile`,
+  `brainRuntime`, and `brainRig` over the rigExec runtime;
+- the C API `brain_c`, shared and static, and an installable CMake package;
+- the codeless schema plugin `libs/usdBrain`, its validator and the example
+  layers under [examples/](examples);
+- the scene walk `brainLoader` and the compiler tool `brainc`.
+
+In progress and not yet built by `bin/build.sh` or CI: the engine plugins
+under [plugins/](plugins) (Godot, Unity, Unreal). Not yet: a ros2_control
+bridge, a debugger, and translators from other formats. macOS and arm64 are
+untried.
 
 ## Build
 
-Requirements: CMake 3.26 or newer and a C++17 compiler (GCC 13, Clang 18 and
-MSVC 2022 are what CI builds with). No OpenUSD. Ninja is used when present.
-
-### Without rigExec
-
-Everything except `brainRig`:
+Needs CMake 3.26 or newer and a C++17 compiler (GCC 13 and Clang 18 are the
+ones tried); Ninja is used when present. `bin/build.sh` configures, builds
+and runs the tests; `bin/build.sh --help` lists its arguments.
 
 ```sh
-bin/build.sh                      # configure, build, test in build-norig/
+bin/lint                                   # textual checks, no build tree
+bin/build.sh                               # the USD-free core, in build-norig/
+bin/build.sh --rigexec <rigexec-prefix>    # plus brainRig, in build/
+bin/build.sh --rigexec <rigexec-prefix> --build-dir build-usd -- \
+    -DUSDBRAIN_WITH_USD=ON -Dpxr_DIR=<openusd-prefix>   # plus brainLoader and brainc
 ```
 
-which is
-
-```sh
-cmake -S . -B build-norig -DUSDBRAIN_WITH_RIGEXEC=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build-norig
-ctest --test-dir build-norig --output-on-failure
-```
-
-### With rigExec
-
-`brainRig` builds against an installed rigExec SDK in its USD-free
-configuration. Build one from a usdRig checkout at the ref in
-[the next section](#the-rigexec-this-is-built-against):
+`<rigexec-prefix>` is an install of usdRig's USD-free configuration, built
+from a usdRig checkout at the commit named below:
 
 ```sh
 cmake -S usdRig -B usdRig-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_INSTALL_PREFIX=$PWD/rigexec-sdk \
+    -DCMAKE_INSTALL_PREFIX=<rigexec-prefix> \
     -DRIGEXEC_WITH_USD=OFF -DRIGEXEC_BUILD_TESTS=OFF -DRIGEXEC_BUILD_PYTHON=OFF \
     -DRIGEXEC_BUILD_OVRIG=OFF -DRIGEXEC_WITH_VULKAN=OFF
 cmake --build usdRig-build
 cmake --install usdRig-build
 ```
 
-then
+`<openusd-prefix>` is an OpenUSD install, the directory that holds
+`pxrConfig.cmake`. The schema tests need no OpenUSD build: they register when
+`python3` can import `pxr` (`pip install usd-core jinja2`).
 
-```sh
-bin/build.sh --rigexec $PWD/rigexec-sdk      # configure, build, test in build/
-```
+The CMake options behind these are `USDBRAIN_WITH_RIGEXEC` (default `ON`),
+`USDBRAIN_WITH_USD` (`OFF`), `USDBRAIN_BUILD_SCHEMAS` (`ON`),
+`USDBRAIN_BUILD_TESTS` (`ON`), `USDBRAIN_INSTALL` (`ON`) and
+`USDBRAIN_SANITIZE`. `cmake --install <build-dir> --prefix <prefix>` installs
+the libraries, the headers, the schema plugin and a CMake package:
+`find_package(usdBrain CONFIG)` gives `usdBrain::brain_c` and the static C++
+libraries.
 
-which configures with `-DUSDBRAIN_WITH_RIGEXEC=ON
--DCMAKE_PREFIX_PATH=<rigexec-sdk>`. `bin/build.sh --help` lists the other
-arguments (build directory, build type, sanitizers, the install test).
+## Built against
 
-### CMake options
-
-| Option | Default | Meaning |
-|---|---|---|
-| `USDBRAIN_WITH_RIGEXEC` | `ON` | build `brainRig`; needs `find_package(rigExec)` to succeed |
-| `USDBRAIN_BUILD_TESTS` | `ON` | build the tests and register them with ctest |
-| `USDBRAIN_INSTALL` | `ON` | install rules and the `usdBrain` CMake package |
-| `USDBRAIN_SANITIZE` | empty | sanitizers for GCC and Clang, e.g. `address,undefined` |
-| `USDBRAIN_RIGEXEC_FIXTURE_DIR` | `libs/brainRig/tests/fixtures` | where the brainRig tests find their `.rigexec` files |
-
-### Checks
-
-```sh
-bin/lint                                  # textual checks, about a second, no build tree
-bin/test_install.sh build --rigexec ...   # install to a scratch prefix, build and run a consumer
-```
-
-`bin/lint` prints how to fix each failure. Run it before building and before
-committing; CI runs the same script.
-
-Any build type other than `Release` and `MinSizeRel` compiles the
-repository's own targets with `_GLIBCXX_ASSERTIONS` on GCC and Clang, so a
-bad vector index or an element taken from an empty vector aborts the test
-that did it, as MSVC's debug iterators would. The default build type of
-`bin/build.sh`, `RelWithDebInfo`, is one of them.
-
-## Use from another project
-
-`cmake --install build --prefix <prefix>` installs the libraries, the public
-headers and a CMake package:
-
-```cmake
-find_package(usdBrain CONFIG REQUIRED)
-
-# An engine plugin: the C API, as a shared library ...
-target_link_libraries(myPlugin PRIVATE usdBrain::brain_c)
-# ... or linked in statically.
-target_link_libraries(myPlugin PRIVATE usdBrain::brain_c_static)
-
-# A C++ tool: the static libraries.
-target_link_libraries(myTool PRIVATE usdBrain::brainCompile usdBrain::brainRuntime)
-```
-
-The package sets `usdBrain_FORMAT_VERSION`, `usdBrain_C_API_VERSION`,
-`usdBrain_WITH_RIGEXEC` and, when built with rigExec,
-`usdBrain_RIGEXEC_VERSION`, `usdBrain_RIGEXEC_FORMAT_VERSION` and
-`usdBrain_RIGEXEC_REGISTRY_ABI_VERSION`. A package built with rigExec calls
-`find_dependency(rigExec)`, so the rigExec prefix must be on
-`CMAKE_PREFIX_PATH` too. [cmake/consumerTest](cmake/consumerTest) is a
-complete consumer. The engine side is walked through in
-[docs/c-api.md](docs/c-api.md).
-
-## The rigExec this is built against
-
-| | |
-|---|---|
-| usdRig ref | PR stack `ovrig-series-4`, tip PR #281, branch `ovrig-series-4/16-lint-ci`, commit `05aec37` |
-| rigExec project version | 0.2.0 |
-| `.rigexec` format | 77 |
-| Op registry ABI | 16 |
-
-A compiled brain is pinned to the `.rigexec` format, the registry ABI and the
-rig's tables it was compiled against, and refuses to run against any other;
-see [docs/compat.md](docs/compat.md). CI builds against the same ref
-(`USDRIG_REF` in [.github/workflows/ci.yml](.github/workflows/ci.yml)); it
-follows the ovRig PR stack until that lands on usdRig `main`.
+usdRig commit `590ed15`, the tip of its ovRig PR stack (branch
+`ovrig-series-4/05-cpp-scene`, PRs #271 to #281): rigExec 0.2.0, `.rigexec`
+format 77, op registry ABI 16. OpenUSD 26.08 for `brainLoader` and `brainc`;
+`usd-core` 26.x for the schema tests. A compiled brain is pinned to the rig
+it was compiled against and refuses any other ([docs/compat.md](docs/compat.md));
+CI builds the same commit (`USDRIG_REF` in
+[.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ## Layout
 
-"USD" says whether the directory may include OpenUSD: the **free** band may
-not, and the build fails if it does ([how](docs/architecture.md#the-usd-boundary)).
-Rows marked *not yet* are planned names from the design, with no code here.
+| Path | Holds | OpenUSD |
+|---|---|---|
+| `libs/usdBrain` | the schemas (`schema.usda`, generated resources), the validator | none to build; loaded by an OpenUSD runtime |
+| `libs/brainLoader` | the scene walk: a stage's brain prims to a `BrainDesc`, rig targets resolved to indices | **bound** |
+| `tools/brainc` | the compiler: a stage to `.brainexec` files | **bound** |
+| `libs/brainCompile` | `BrainDesc` to an ordered `Program`, with diagnostics | free |
+| `libs/brainBinary` | `Program`, the `.brainexec` reader, writer and upgrader, the rig pin | free |
+| `libs/brainOps` | the op registry and the built-in ops | free |
+| `libs/brainRuntime` | the tick, snapshot and restore, recording and replay | free |
+| `libs/brainRig` | the adapter over the rigExec runtime: rig host, rig table, tap reader | free |
+| `capi` | `brain_c.h` and the `brain_c` library that engines link | free |
+| `plugins` | engine integrations over `brain_c` (in progress) | free |
+| `tests`, `examples` | end-to-end tests of the core; example brains as USD layers | free; layers |
 
-| Path | Holds | USD | Uses from usdRig | State |
-|---|---|---|---|---|
-| `libs/brainBinary` | `Program`, `Value`, `.brainexec` read/write/upgrade, `ValidateProgram`, `RigPin`, `HashRigTable`, host kind table | free | nothing (the pin stores rigExec's two version numbers as plain integers; `hostKinds.h` repeats the numbers of `RigExecHostValueKind`) | built |
-| `libs/brainOps` | op registry, built-in ops, `RandomUnit` | free | nothing | built |
-| `libs/brainCompile` | `BrainDesc`, `Compile`, diagnostics | free | nothing | built |
-| `libs/brainRuntime` | `Brain`, `Host`, tick, snapshot, recording | free | nothing; reaches the rig only through `Host` | built |
-| `libs/brainRig` | `RigHost`, `MakeRigTable`, `MakeRigPin`, `CheckRigPin`, `TapReader` | free | `rigExec::rigExecRuntime` (`rigExec/api/hostInputs.h`, `rigExec/api/registry.h`, `rigExecRuntime/runtime.h`, `rigExecBinary/format.h`), `rigExec::rigExecBuiltins` (`rigExecStdTypes`, `rigExecRigTypes`) | built, with `USDBRAIN_WITH_RIGEXEC=ON` |
-| `capi` | `brain_c.h`, `brain_c` (shared), `brain_c_static` | free | nothing | built |
-| `tests` | end-to-end tests of the band | free | nothing | built |
-| `tools` | `brainOpsDoc`, which generates the op table of `docs/ops.md` | free | nothing | built |
-| `cmake` | build flags, the boundary checks, the package config, the consumer test | n/a | reads rigExec's version constants at configure | built |
-| `bin` | `build.sh`, `lint`, `test_install.sh` | n/a | n/a | built |
-| `libs/usdBrain` | the 20 USD schemas | bound | OpenUSD; usdRig's schemas for rig targets | not yet |
-| `libs/brainLoader`, `brainc` | the scene walk: USD stage to `BrainDesc`, rig targets resolved to indices, the pin stamped | bound | OpenUSD; the rig's host input and op output tables | not yet |
-| blend ops | clip player, blend space, avar mask, inertialize | free | avar ops registered from a plugin | not yet |
-| `brainRobot` | Safety, HardwareBridge | free | to be decided | not yet |
-| engine plugins | Unreal, Unity, Godot, ros2_control, over `brain_c` | free | each engine's rigExec integration | not yet |
-| `brainTrace` | debugger | to be decided | to be decided | not yet |
-| translators | phase 2 | bound | to be decided | not yet |
+A free directory that includes an OpenUSD header fails the build and `bin/lint`.
 
 ## Documentation
 
-- [docs/architecture.md](docs/architecture.md): the pipeline, the USD boundary, the library graph.
-- [docs/tick.md](docs/tick.md): one tick in order, every runtime convention, known limitations.
-- [docs/brainexec-format.md](docs/brainexec-format.md): the `.brainexec` byte layout, versioning, the rig pin.
-- [docs/ops.md](docs/ops.md): the op table (generated) and how to register an op.
-- [docs/c-api.md](docs/c-api.md): integrating an engine through `brain_c`.
-- [docs/compat.md](docs/compat.md): versions spoken, and what is still needed from usdRig.
-- [STATUS.md](STATUS.md): readiness, what is tested, what is not.
-
-Header comments are the reference for each API; where a document and the
-source disagree, the source is right and the document needs fixing.
+[Architecture](docs/architecture.md) (the pipeline and the USD boundary) ·
+[the tick](docs/tick.md) · [the `.brainexec` format](docs/brainexec-format.md) ·
+[ops](docs/ops.md) · [the C API](docs/c-api.md) for engine integrations ·
+[compatibility with usdRig](docs/compat.md) ·
+[the schema reference and validator](libs/usdBrain/README.md) ·
+[contributing](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
 
 ## License
 
-**To be set by the repository owner.** This repository carries no license
-file yet. usdRig, the project it extends, uses the MIT License; nothing has
-been copied from it into this repository's licensing on anyone's behalf.
+MIT — see [LICENSE](LICENSE). The two `.rigexec` test fixtures under
+`libs/brainRig/tests/fixtures` are copied from usdRig (MIT, Copyright (c)
+2026 Nick Burkard); [tools/license_manifest.json](tools/license_manifest.json)
+records where each came from.

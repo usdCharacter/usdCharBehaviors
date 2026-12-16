@@ -1,0 +1,24 @@
+* text=auto
+# Sources and scripts are LF everywhere: bin/lint refuses a CR, the golden
+# and generated-file tests compare bytes, and shell scripts must run from a
+# Windows checkout under WSL or Git Bash.
+*.sh    text eol=lf
+bin/*   text eol=lf
+*.usda  text eol=lf
+*.h     text eol=lf
+*.c     text eol=lf
+*.cpp   text eol=lf
+*.py    text eol=lf
+*.cmake text eol=lf
+*.in    text eol=lf
+*.map   text eol=lf
+*.md    text eol=lf
+*.txt   text eol=lf
+*.json  text eol=lf
+*.yml   text eol=lf
+# Compiled rigs and brains are binary fixtures: never normalised or diffed.
+*.rigexec   binary
+*.brainexec binary
+*.usd       binary
+*.usdc      binary
+*.png       binary

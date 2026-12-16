@@ -23,12 +23,14 @@ permissions:
   contents: read
 
 env:
-  # The usdRig ref brainRig is built against: a branch, tag or commit of
-  # usdCharacter/usdRig. It follows the tip of the ovRig PR stack
-  # (ovrig-series-4, PR #281) until that stack lands on main; then set it
-  # to a main commit or a release tag. docs/compat.md records the .rigexec
-  # format and op registry ABI of the ref; update both together.
-  USDRIG_REF: ovrig-series-4/16-lint-ci
+  # The usdRig ref brainRig is built against: a commit, tag or branch of
+  # usdCharacter/usdRig. It is pinned to a commit so that a moving branch
+  # cannot change what CI builds: 590ed15 is the tip of the ovRig PR stack,
+  # branch ovrig-series-4/05-cpp-scene, into which PRs #271 to #281 were
+  # merged. Move it to a release tag once that stack lands on usdRig main.
+  # docs/compat.md records the .rigexec format and op registry ABI of the
+  # ref; update both together.
+  USDRIG_REF: 590ed152b455e1d022e4e198748bbfedb5559897
   USDRIG_REPOSITORY: usdCharacter/usdRig
 
 jobs:
@@ -38,6 +40,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      # Needs cmake and python3, both on the runner image; nothing is built.
       - name: Run bin/lint
         run: bin/lint
 
@@ -112,15 +115,21 @@ jobs:
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
 
-      # A branch moves; the cache is keyed on the commit it names today.
+      # The cache is keyed on a commit. A full commit id is used as it is;
+      # a tag or a branch is resolved to the commit it names today (for an
+      # annotated tag, the commit the tag points at).
       - name: Resolve the usdRig commit
         id: usdrig
         run: |
-          url="https://github.com/${USDRIG_REPOSITORY}.git"
-          sha="$(git ls-remote "$url" "refs/heads/${USDRIG_REF}" "refs/tags/${USDRIG_REF}" | head -n 1 | cut -f 1)"
-          if [ -z "$sha" ]; then
-            # Not a branch or tag: take it as a commit id.
+          if printf '%s' "${USDRIG_REF}" | grep -Eq '^[0-9a-f]{40}$'; then
             sha="${USDRIG_REF}"
+          else
+            url="https://github.com/${USDRIG_REPOSITORY}.git"
+            sha="$(git ls-remote "$url" "refs/tags/${USDRIG_REF}^{}" "refs/tags/${USDRIG_REF}" "refs/heads/${USDRIG_REF}" | sort -k 2 -r | head -n 1 | cut -f 1)"
+            if [ -z "$sha" ]; then
+              echo "::error::${USDRIG_REF} is not a full commit id, a tag or a branch of ${USDRIG_REPOSITORY}"
+              exit 1
+            fi
           fi
           echo "usdRig ${USDRIG_REF} is ${sha}"
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
@@ -132,6 +141,8 @@ jobs:
           path: ${{ env.RIGEXEC_PREFIX }}
           key: rigexec-sdk-${{ runner.os }}-${{ runner.arch }}-usdfree-release-${{ steps.usdrig.outputs.sha }}
 
+      # actions/checkout fetches a full commit id directly, whether or not
+      # a branch still names it.
       - name: Check out usdRig
         if: steps.sdk.outputs.cache-hit != 'true'
         uses: actions/checkout@v4

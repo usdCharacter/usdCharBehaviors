@@ -10,6 +10,10 @@ option(USDBRAIN_BUILD_TESTS "Build the usdBrain tests" ON)
 option(USDBRAIN_WITH_RIGEXEC
        "Build brainRig, the adapter over the USD-free rigExecRuntime" ON)
 option(USDBRAIN_INSTALL "Install the libraries, headers and CMake package" ON)
+option(USDBRAIN_BUILD_SCHEMAS
+       "Install and test the codeless USD schema plugin (libs/usdBrain)" ON)
+option(USDBRAIN_WITH_USD
+       "Build the USD-bound scene walk and brainc (needs OpenUSD)" OFF)
 set(USDBRAIN_SANITIZE "" CACHE STRING
     "Sanitizers to build everything with, e.g. address,undefined (GCC and Clang)")
 
@@ -72,6 +76,7 @@ brain_add_subdirectory(libs/brainBinary)
 brain_add_subdirectory(libs/brainOps)
 brain_add_subdirectory(libs/brainCompile)
 brain_add_subdirectory(libs/brainRuntime)
+brain_add_subdirectory(libs/brainRobot)
 brain_add_subdirectory(capi)
 
 # The rigExec this build is against, for the package config and the docs.
@@ -117,6 +122,20 @@ if (USDBRAIN_WITH_RIGEXEC)
                    "(.rigexec format ${USDBRAIN_RIGEXEC_FORMAT_VERSION}, op registry "
                    "ABI ${USDBRAIN_RIGEXEC_REGISTRY_ABI_VERSION})")
     brain_add_subdirectory(libs/brainRig)
+endif()
+
+# The schema plugin compiles nothing and needs no OpenUSD to build or
+# install; its tests register when a Python with pxr is found.
+if (USDBRAIN_BUILD_SCHEMAS)
+    brain_add_subdirectory(libs/usdBrain)
+endif()
+
+# The USD-bound side: the scene walk and the compiler tool over it. These
+# are the only directories that may include an OpenUSD header.
+if (USDBRAIN_WITH_USD)
+    find_package(pxr CONFIG REQUIRED)
+    brain_add_subdirectory(libs/brainLoader)
+    brain_add_subdirectory(tools/brainc)
 endif()
 
 if (USDBRAIN_BUILD_TESTS)

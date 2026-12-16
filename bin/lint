@@ -1,15 +1,15 @@
 #!/bin/bash
-# Cheap repository checks, in about a second, with no build tree. CI runs
-# the same script. Run it before building and before committing; every
-# failure prints what is wrong and a "fix:" line saying how to repair it.
+# Cheap repository checks, in a few seconds, with no build tree. CI runs
+# the same script. Run it before testing and before committing; every
+# failure prints what is wrong and how to repair it.
 #
 # Usage:
 #   bin/lint            # every check
 #   bin/lint --list     # the checks and what each one holds
 #
-# Needs bash, cmake (for the USD boundary scan), grep, sed and tail. Files
-# are taken from git (tracked and untracked, minus ignored) when this is a
-# git checkout, else from the directory tree minus build*/.
+# Needs bash, cmake (for the USD boundary scan), python3, grep, sed and
+# tail. Files are taken from git (tracked and untracked, minus ignored) when
+# this is a git checkout, else from the directory tree minus build*/.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,12 +17,31 @@ cd "$ROOT"
 
 if [ "${1:-}" = "--list" ]; then
     cat <<'EOF'
+agent-rules        the rules of tools/check_agent_rules.py: no pxr/ include in
+                   the USD-free band, no private header included across
+                   libraries, no tracked build tree or assistant state, no
+                   home-directory path, no stage authoring and no prim-name
+                   lookup in the scene walk, no schema name as a string
+                   literal, no broken Markdown link, no untested example
+agent-rules-self   that checker still catches planted violations
+hidden-locks       no new lock, environment read or function-local static in
+                   the libraries a tick runs through
+                   (tools/hidden_locks_allowlist.txt holds the deliberate ones)
+hidden-locks-self  that checker still catches planted violations
+allocations        no new bare `new` (tools/allocations_allowlist.txt)
+allocations-self   that checker still reads C++ the way its cases say
+licenses           every file is in a license family of
+                   tools/license_manifest.json; the files copied from usdRig
+                   are the bytes their recorded SHA-256 names
+licenses-self      that checker still catches planted violations
 usd-boundary       no file of the USD-free band includes pxr/ or names SdfPath,
                    TfToken, VtValue, UsdStage or UsdPrim outside comments
 usd-boundary-self  the boundary scanner still catches planted violations
 whitespace         no tab, no trailing whitespace, a final newline, no CR, in
                    C/C++ sources, CMake files, Markdown, scripts and YAML
 include-guards     every header's include guard is spelled from its path
+                   (plugins/ follows each engine's own convention and is
+                   not checked)
 cmake-sources      every .cpp of a library, of capi and of a test directory is
                    named in the CMakeLists.txt beside it
 versions           the version constants CMake reads are where it reads them
@@ -158,7 +177,7 @@ check_include_guards() {
             echo "       spelling must stay, add the file to guard_exception in bin/lint"
             status=1
         fi
-    done < <(files_matching '\.(h|hh|hpp)$')
+    done < <(files_matching '\.(h|hh|hpp)$' | grep -v '^plugins/')
     return $status
 }
 
@@ -190,7 +209,7 @@ check_cmake_sources() {
             echo "  fix: add $name to its target in $dir/CMakeLists.txt, or delete the file"
             status=1
         fi
-    done < <(files_matching '^(libs/[^/]+(/tests)?|capi(/tests)?|tests)/[^/]+\.cpp$')
+    done < <(files_matching '^(libs/[^/]+(/tests)?|tools/[^/]+(/tests)?|capi(/tests)?|tests)/[^/]+\.cpp$')
     # tools/ sources are built from the root CMakeLists.txt.
     while IFS= read -r f; do
         [ -n "$f" ] || continue
@@ -230,19 +249,44 @@ check_c_api() {
 }
 
 # --- driver -------------------------------------------------------------------
+PY="${PYTHON:-python3}"
+python_tool() { # python_tool SCRIPT [ARGS]
+    if ! command -v "$PY" >/dev/null 2>&1; then
+        echo "$PY is not installed, so $1 cannot run"
+        echo "  fix: install Python 3.8 or newer, or set PYTHON to one"
+        return 1
+    fi
+    "$PY" "$@"
+}
+
 failed=()
+# Prints one line per check with its time. A failing check's output follows
+# it; a passing check's "note:" lines do too.
 run() {
-    local name="$1" out status
+    local name="$1" out status start end
     shift
+    start=$(date +%s%N)
     out="$("$@" 2>&1)"
     status=$?
-    printf '%-18s %s\n' "$name" "$([ $status -eq 0 ] && echo ok || echo FAIL)"
+    end=$(date +%s%N)
+    printf '%-18s %-4s %5d ms\n' "$name" "$([ $status -eq 0 ] && echo ok || echo FAIL)" \
+        $(( (end - start) / 1000000 ))
     if [ $status -ne 0 ]; then
         printf '%s\n' "$out" | sed 's/^/    /'
         failed+=("$name")
+    else
+        printf '%s\n' "$out" | grep '^note:' | sed 's/^/    /'
     fi
 }
 
+run agent-rules       python_tool tools/check_agent_rules.py
+run agent-rules-self  python_tool tools/check_agent_rules.py --self-test
+run hidden-locks      python_tool tools/check_hidden_locks.py
+run hidden-locks-self python_tool tools/check_hidden_locks.py --self-test
+run allocations       python_tool tools/check_allocations.py
+run allocations-self  python_tool tools/check_allocations.py --self-test
+run licenses          python_tool tools/check_licenses.py
+run licenses-self     python_tool tools/check_licenses.py --self-test
 run usd-boundary      check_usd_boundary
 run usd-boundary-self check_usd_boundary_self
 run whitespace        check_whitespace

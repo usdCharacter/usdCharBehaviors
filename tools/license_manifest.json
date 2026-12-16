@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "license_file": "LICENSE",
+  "families": [
+    {
+      "id": "usdrig-fixtures",
+      "category": "third-party",
+      "spdx": "MIT",
+      "holder": "Nick Burkard",
+      "source": "https://github.com/usdCharacter/usdRig",
+      "source_commit": "590ed152b455e1d022e4e198748bbfedb5559897",
+      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line",
+      "notice_in": "README.md",
+      "files": [
+        {
+          "path": "libs/brainRig/tests/fixtures/minimal.rigexec",
+          "origin": "tests/fixtures/minimal.rigexec",
+          "sha256": "23684d0c97ef1674d5da83c58f807ad03dd4183d6142900eefe70d62e384db78"
+        },
+        {
+          "path": "libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec",
+          "origin": "docs/examples/tutorial_rolling_ball.rigexec",
+          "sha256": "16aac40f0c2f7acc6736083059b1a9c830a00b7b7b5e73aae2ef517e6feec207"
+        }
+      ]
+    },
+    {
+      "id": "original",
+      "category": "original",
+      "spdx": "MIT",
+      "holder": "Usd Character Collective",
+      "globs": [
+        "LICENSE", "README.md", "AGENTS.md", "CONTRIBUTING.md", "STATUS.md",
+        "CMakeLists.txt", ".gitignore", ".gitattributes", ".github/**",
+        "bin/**", "capi/**", "cmake/**", "docs/**", "examples/**",
+        "libs/**", "plugins/**", "tests/**", "tools/**"
+      ]
+    }
+  ]
+}
