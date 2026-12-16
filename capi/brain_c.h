@@ -158,6 +158,41 @@ BRAIN_C_API size_t brain_snapshot(const brain_instance *brain, uint8_t *out,
 BRAIN_C_API int brain_restore(brain_instance *brain, const uint8_t *in,
                               size_t size);
 
+/* The seed the program was authored with (BrainRoot brain:seed), for a
+ * host that wants brain_create to use it. 0 for a NULL program. */
+BRAIN_C_API uint64_t brain_program_seed(const brain_program *program);
+
+/* The value type brain_feed_tap takes for tap `tap` (its slot's type),
+ * for the tap bridge. 0xff when out of range. */
+BRAIN_C_API uint8_t brain_program_tap_type(const brain_program *program,
+                                           uint32_t tap);
+
+/* What a host needs at bind time to answer query_sensor for `sensor`.
+ * kind is numbered as brain::SensorKind (0 sight, 1 hearing, 2 nav query,
+ * 3 raycast, 4 proximity); range is in metres and fov in degrees;
+ * origin_input is the rig host input of the sensor's origin or BRAIN_NONE;
+ * result_type is the brain_value_type an answer must have; period_ticks
+ * is how often the brain asks. Strings live as long as the program.
+ * Out of range: NULL, 0xff, 0, BRAIN_NONE. */
+BRAIN_C_API const char *brain_program_sensor_label(const brain_program *program,
+                                                   uint32_t sensor);
+BRAIN_C_API uint8_t brain_program_sensor_kind(const brain_program *program,
+                                              uint32_t sensor);
+BRAIN_C_API float brain_program_sensor_range(const brain_program *program,
+                                             uint32_t sensor);
+BRAIN_C_API float brain_program_sensor_fov(const brain_program *program,
+                                           uint32_t sensor);
+BRAIN_C_API uint32_t brain_program_sensor_origin_input(
+    const brain_program *program, uint32_t sensor);
+BRAIN_C_API uint8_t brain_program_sensor_result_type(
+    const brain_program *program, uint32_t sensor);
+BRAIN_C_API uint32_t brain_program_sensor_period_ticks(
+    const brain_program *program, uint32_t sensor);
+BRAIN_C_API uint32_t brain_program_sensor_filter_tag_count(
+    const brain_program *program, uint32_t sensor);
+BRAIN_C_API const char *brain_program_sensor_filter_tag(
+    const brain_program *program, uint32_t sensor, uint32_t tag);
+
 #ifdef __cplusplus
 }
 #endif

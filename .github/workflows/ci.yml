@@ -1,0 +1,170 @@
+# usdBrain CI: the USD-free band on Linux (GCC, Clang) and Windows (MSVC)
+# without rigExec, one Linux build against a pinned usdRig with brainRig,
+# a sanitizer run, and the textual checks of bin/lint.
+#
+# No job needs OpenUSD: this pass of usdBrain is the USD-free band only, and
+# usdRig is built in its USD-free configuration.
+
+name: usdBrain
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: usdbrain-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The usdRig ref brainRig is built against: a branch, tag or commit of
+  # usdCharacter/usdRig. It follows the tip of the ovRig PR stack
+  # (ovrig-series-4, PR #281) until that stack lands on main; then set it
+  # to a main commit or a release tag. docs/compat.md records the .rigexec
+  # format and op registry ABI of the ref; update both together.
+  USDRIG_REF: ovrig-series-4/16-lint-ci
+  USDRIG_REPOSITORY: usdCharacter/usdRig
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run bin/lint
+        run: bin/lint
+
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux gcc
+            os: ubuntu-24.04
+            cc: gcc
+            cxx: g++
+          - name: linux clang
+            os: ubuntu-24.04
+            cc: clang
+            cxx: clang++
+          - name: windows msvc
+            os: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      # bin/build.sh configures with USDBRAIN_WITH_RIGEXEC=OFF when it is
+      # given no rigExec prefix, builds, runs ctest, then installs to a
+      # scratch prefix and builds and runs cmake/consumerTest against it.
+      - name: Configure, build, test and check the installed package (Linux)
+        if: runner.os == 'Linux'
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: bin/build.sh --build-dir build --build-type Release --install-test
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DUSDBRAIN_WITH_RIGEXEC=OFF
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: cmake --build build --config Release --parallel
+
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        run: ctest --test-dir build -C Release --output-on-failure --parallel 4
+
+  rigexec:
+    name: linux gcc with rigExec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RIGEXEC_PREFIX: ${{ github.workspace }}/rigexec-sdk
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      # A branch moves; the cache is keyed on the commit it names today.
+      - name: Resolve the usdRig commit
+        id: usdrig
+        run: |
+          url="https://github.com/${USDRIG_REPOSITORY}.git"
+          sha="$(git ls-remote "$url" "refs/heads/${USDRIG_REF}" "refs/tags/${USDRIG_REF}" | head -n 1 | cut -f 1)"
+          if [ -z "$sha" ]; then
+            # Not a branch or tag: take it as a commit id.
+            sha="${USDRIG_REF}"
+          fi
+          echo "usdRig ${USDRIG_REF} is ${sha}"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the rigExec SDK
+        id: sdk
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.RIGEXEC_PREFIX }}
+          key: rigexec-sdk-${{ runner.os }}-${{ runner.arch }}-usdfree-release-${{ steps.usdrig.outputs.sha }}
+
+      - name: Check out usdRig
+        if: steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.USDRIG_REPOSITORY }}
+          ref: ${{ steps.usdrig.outputs.sha }}
+          path: usdRig
+
+      # usdRig's USD-free configuration: the runtime, the binary format, the
+      # op core and the built-in type and op libraries, with no OpenUSD.
+      - name: Build and install the rigExec SDK
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          cmake -S usdRig -B usdRig-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RIGEXEC_PREFIX" \
+            -DRIGEXEC_WITH_USD=OFF \
+            -DRIGEXEC_BUILD_TESTS=OFF \
+            -DRIGEXEC_BUILD_PYTHON=OFF \
+            -DRIGEXEC_BUILD_OVRIG=OFF \
+            -DRIGEXEC_WITH_VULKAN=OFF
+          cmake --build usdRig-build --parallel
+          cmake --install usdRig-build
+
+      # bin/build.sh configures with USDBRAIN_WITH_RIGEXEC=ON for the prefix
+      # in RIGEXEC_PREFIX, builds, runs every test (the brainRig tests open
+      # the .rigexec fixtures kept beside them), then checks the installed
+      # package with cmake/consumerTest.
+      - name: Configure, build, test and check the installed package
+        run: bin/build.sh --build-dir build --build-type Release --install-test
+
+  sanitize:
+    name: linux gcc address,undefined
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: gcc
+      CXX: g++
+      ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      # The no-allocation test replaces operator new, which the sanitizers
+      # do themselves; its CMakeLists leaves it out of a sanitized build.
+      - name: Configure, build and test with sanitizers
+        run: bin/build.sh --build-dir build-sanitize --build-type RelWithDebInfo --sanitize address,undefined

@@ -1,0 +1,45 @@
+# usdBrain CMake package.
+#
+#   find_package(usdBrain CONFIG REQUIRED)
+#   target_link_libraries(myPlugin PRIVATE usdBrain::brain_c)
+#
+# Targets (each exists only if the build that was installed had it):
+#   usdBrain::brain_c         shared library, the C API of brain_c.h
+#   usdBrain::brain_c_static  the same code as a static library
+#   usdBrain::brainBinary     .brainexec reader, writer, program validation
+#   usdBrain::brainOps        the logic op registry
+#   usdBrain::brainCompile    neutral description to program
+#   usdBrain::brainRuntime    the deterministic tick
+#   usdBrain::brainRig        adapter over rigExec (needs the rigExec package)
+#
+# Variables:
+#   usdBrain_FORMAT_VERSION                the .brainexec format read and written
+#   usdBrain_C_API_VERSION                 BRAIN_C_API_VERSION of brain_c.h
+#   usdBrain_WITH_RIGEXEC                  ON when brainRig was built
+#   usdBrain_RIGEXEC_VERSION               rigExec package version built against
+#   usdBrain_RIGEXEC_FORMAT_VERSION        its .rigexec format version
+#   usdBrain_RIGEXEC_REGISTRY_ABI_VERSION  its op registry ABI version
+# The three rigExec variables are empty when usdBrain_WITH_RIGEXEC is OFF.
+# A RigPin stamped by this build carries the last two, and CheckRigPin
+# refuses a rig of any other; rebuild usdBrain when rigExec moves.
+
+@PACKAGE_INIT@
+
+set(usdBrain_FORMAT_VERSION "@USDBRAIN_FORMAT_VERSION@")
+set(usdBrain_C_API_VERSION "@USDBRAIN_C_API_VERSION@")
+set(usdBrain_WITH_RIGEXEC @USDBRAIN_CONFIG_WITH_RIGEXEC@)
+set(usdBrain_RIGEXEC_VERSION "@USDBRAIN_RIGEXEC_VERSION@")
+set(usdBrain_RIGEXEC_FORMAT_VERSION "@USDBRAIN_RIGEXEC_FORMAT_VERSION@")
+set(usdBrain_RIGEXEC_REGISTRY_ABI_VERSION "@USDBRAIN_RIGEXEC_REGISTRY_ABI_VERSION@")
+
+if (usdBrain_WITH_RIGEXEC)
+    # usdBrain::brainRig links rigExec::rigExecRuntime and
+    # rigExec::rigExecBuiltins. Point CMAKE_PREFIX_PATH or rigExec_DIR at
+    # the rigExec SDK this package was built against.
+    include(CMakeFindDependencyMacro)
+    find_dependency(rigExec CONFIG)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/usdBrainTargets.cmake")
+
+check_required_components(usdBrain)

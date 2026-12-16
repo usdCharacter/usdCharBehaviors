@@ -1,0 +1,10 @@
+/* The exported symbols of libbrain_c: the C API and nothing else. Hidden
+ * visibility alone leaves the standard library's template instantiations
+ * exported, because libstdc++ declares namespace std with default
+ * visibility. */
+{
+    global:
+        brain_*;
+    local:
+        *;
+};

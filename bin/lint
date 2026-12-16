@@ -1,0 +1,245 @@
+#!/bin/bash
+# Cheap repository checks, in about a second, with no build tree. CI runs
+# the same script. Run it before building and before committing; every
+# failure prints what is wrong and a "fix:" line saying how to repair it.
+#
+# Usage:
+#   bin/lint            # every check
+#   bin/lint --list     # the checks and what each one holds
+#
+# Needs bash, cmake (for the USD boundary scan), grep, sed and tail. Files
+# are taken from git (tracked and untracked, minus ignored) when this is a
+# git checkout, else from the directory tree minus build*/.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+if [ "${1:-}" = "--list" ]; then
+    cat <<'EOF'
+usd-boundary       no file of the USD-free band includes pxr/ or names SdfPath,
+                   TfToken, VtValue, UsdStage or UsdPrim outside comments
+usd-boundary-self  the boundary scanner still catches planted violations
+whitespace         no tab, no trailing whitespace, a final newline, no CR, in
+                   C/C++ sources, CMake files, Markdown, scripts and YAML
+include-guards     every header's include guard is spelled from its path
+cmake-sources      every .cpp of a library, of capi and of a test directory is
+                   named in the CMakeLists.txt beside it
+versions           the version constants CMake reads are where it reads them
+EOF
+    exit 0
+fi
+
+# --- file lists ---------------------------------------------------------------
+all_files() {
+    if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        git ls-files -co --exclude-standard
+    else
+        find . -type f -not -path './.git/*' -not -path './build*' | sed 's|^\./||'
+    fi | LC_ALL=C sort
+}
+FILES="$(all_files | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done)"
+
+files_matching() { # files_matching REGEX
+    printf '%s\n' "$FILES" | grep -E "$1" || true
+}
+
+# --- checks -------------------------------------------------------------------
+check_usd_boundary() {
+    if ! command -v cmake >/dev/null 2>&1; then
+        echo "cmake is not installed, so the boundary scan cannot run"
+        echo "  fix: install CMake 3.26 or newer"
+        return 1
+    fi
+    local out
+    if ! out="$(cmake -P cmake/checkNoUsdHeaders.cmake 2>&1)"; then
+        printf '%s\n' "$out" | grep -E '^ +[^ ]+:[0-9]+: ' | sed 's/^ *//'
+        echo "  fix: keep OpenUSD out of the USD-free band; move the code to the"
+        echo "       USD-bound side and pass plain ids, values and labels across"
+        return 1
+    fi
+}
+
+check_usd_boundary_self() {
+    local work out
+    work="$(mktemp -d "${TMPDIR:-/tmp}/usdBrainLint.XXXXXX")"
+    if ! out="$(cmake "-DBRAIN_WORK_DIR=$work" -P cmake/checkNoUsdHeadersSelfTest.cmake 2>&1)"; then
+        printf '%s\n' "$out" | grep -E 'FAIL|failed'
+        echo "  fix: repair cmake/checkNoUsdHeaders.cmake; the failing cases are"
+        echo "       in cmake/checkNoUsdHeadersSelfTest.cmake"
+        rm -rf "$work"
+        return 1
+    fi
+    rm -rf "$work"
+}
+
+# Text files the whitespace rules cover.
+TEXT_RE='(\.(h|hh|hpp|c|cc|cpp|cxx|inl|cmake|in|md|sh|yml|yaml|py)$|(^|/)CMakeLists\.txt$|^bin/[^/.]+$|^\.gitignore$)'
+
+check_whitespace() {
+    local status=0 f hits tab
+    tab="$(printf '\t')"
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        hits="$(grep -n "$tab" "$f" | head -n 3 | cut -d: -f1 | tr '\n' ' ')"
+        if [ -n "$hits" ]; then
+            echo "$f: tab character (first lines: ${hits% })"
+            echo "  fix: indent with spaces: expand -t 4 $f > $f.tmp && mv $f.tmp $f"
+            status=1
+        fi
+        hits="$(grep -n '[[:space:]]$' "$f" | head -n 3 | cut -d: -f1 | tr '\n' ' ')"
+        if [ -n "$hits" ]; then
+            if grep -q "$(printf '\r')\$" "$f"; then
+                echo "$f: CRLF line endings"
+                echo "  fix: sed -i 's/\\r\$//' $f"
+            else
+                echo "$f: trailing whitespace (first lines: ${hits% })"
+                echo "  fix: sed -i 's/[ \\t]*\$//' $f"
+            fi
+            status=1
+        fi
+        if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then
+            echo "$f: no newline at the end of the file"
+            echo "  fix: printf '\\n' >> $f"
+            status=1
+        fi
+    done < <(files_matching "$TEXT_RE")
+    return $status
+}
+
+# The include guard a header must use, from its path:
+#   libs/<library>/<path>.h  ->  <LIBRARY>_<PATH>_H
+#   any other <path>.h       ->  USDBRAIN_<PATH>_H
+# where each path component goes from camelCase to UPPER_SNAKE (a capital
+# after a lower-case letter or digit starts a word) and components join
+# with "_". So libs/brainRuntime/runtime.h is BRAIN_RUNTIME_RUNTIME_H,
+# libs/brainRig/rigBinding.h is BRAIN_RIG_RIG_BINDING_H and
+# tests/e2eSupport.h is USDBRAIN_TESTS_E2E_SUPPORT_H.
+expected_guard() {
+    local path="$1" stem
+    stem="${path%.*}"
+    case "$stem" in
+        libs/*) stem="${stem#libs/}" ;;
+        *) stem="usdbrain/$stem" ;;
+    esac
+    printf '%s' "$stem" | sed -E 's/([a-z0-9])([A-Z])/\1_\2/g; s|[/.-]|_|g' \
+        | tr '[:lower:]' '[:upper:]'
+    printf '_H'
+}
+
+# Headers whose guard differs from the rule, with the guard they keep.
+#   capi/brain_c.h: the public C header; its guard is part of what engine
+#     code may test for and is named after the library, not the directory.
+#   libs/brainRuntime/tests/testUtil.h: spelled TESTUTIL where the rule
+#     gives TEST_UTIL; kept until its owner renames it.
+guard_exception() {
+    case "$1" in
+        capi/brain_c.h) echo BRAIN_C_H ;;
+        libs/brainRuntime/tests/testUtil.h) echo BRAIN_RUNTIME_TESTS_TESTUTIL_H ;;
+        *) return 1 ;;
+    esac
+}
+
+check_include_guards() {
+    local status=0 f want ifndef define
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        want="$(guard_exception "$f")" || want="$(expected_guard "$f")"
+        ifndef="$(grep -m 1 -E '^[[:space:]]*#[[:space:]]*(ifndef|pragma[[:space:]]+once)' "$f" \
+            | sed -E 's/^[[:space:]]*#[[:space:]]*ifndef[[:space:]]+//; s/[[:space:]].*$//')"
+        define="$(grep -m 1 -E '^[[:space:]]*#[[:space:]]*define[[:space:]]' "$f" \
+            | sed -E 's/^[[:space:]]*#[[:space:]]*define[[:space:]]+//; s/[[:space:]].*$//')"
+        if [ "$ifndef" != "$want" ] || [ "$define" != "$want" ]; then
+            echo "$f: include guard is '${ifndef:-none}' (#define '${define:-none}'), expected '$want'"
+            echo "  fix: open the file with '#ifndef $want' / '#define $want', or, if the"
+            echo "       spelling must stay, add the file to guard_exception in bin/lint"
+            status=1
+        fi
+    done < <(files_matching '\.(h|hh|hpp)$')
+    return $status
+}
+
+# A .cpp is named by a CMakeLists.txt when its file name appears there, or
+# when a pattern with a CMake variable in it (test${_test}.cpp) matches it.
+cmake_names() { # cmake_names CMAKELISTS FILENAME
+    local lists="$1" name="$2" pattern regex
+    grep -qF -- "$name" "$lists" && return 0
+    while IFS= read -r pattern; do
+        [ -n "$pattern" ] || continue
+        regex="^$(printf '%s' "$pattern" | sed -E 's/[.]/\\./g; s/\$\{[^}]*\}/.+/g')\$"
+        printf '%s' "$name" | grep -qE -- "$regex" && return 0
+    done < <(grep -oE '[A-Za-z0-9_]*(\$\{[A-Za-z0-9_]+\}[A-Za-z0-9_]*)+\.cpp' "$lists")
+    return 1
+}
+
+check_cmake_sources() {
+    local status=0 f dir name
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        dir="$(dirname "$f")"
+        name="$(basename "$f")"
+        if [ ! -f "$dir/CMakeLists.txt" ]; then
+            echo "$f: no CMakeLists.txt in $dir, so nothing builds it"
+            echo "  fix: add $dir/CMakeLists.txt, or move the file beside the target it belongs to"
+            status=1
+        elif ! cmake_names "$dir/CMakeLists.txt" "$name"; then
+            echo "$f: not named in $dir/CMakeLists.txt, so nothing builds it"
+            echo "  fix: add $name to its target in $dir/CMakeLists.txt, or delete the file"
+            status=1
+        fi
+    done < <(files_matching '^(libs/[^/]+(/tests)?|capi(/tests)?|tests)/[^/]+\.cpp$')
+    # tools/ sources are built from the root CMakeLists.txt.
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        if ! grep -qF -- "$f" CMakeLists.txt; then
+            echo "$f: not named in the root CMakeLists.txt, so nothing builds it"
+            echo "  fix: add an add_executable for it to the root CMakeLists.txt, or delete the file"
+            status=1
+        fi
+    done < <(files_matching '^tools/[^/]+\.cpp$')
+    return $status
+}
+
+check_versions() {
+    local status=0
+    if ! grep -qE 'kBrainFormatVersion[[:space:]]*=[[:space:]]*[0-9]+' libs/brainBinary/program.h; then
+        echo "libs/brainBinary/program.h: no 'kBrainFormatVersion = <number>' line"
+        echo "  fix: keep the definition on one line, or update the pattern in the root"
+        echo "       CMakeLists.txt, bin/test_install.sh and this check together"
+        status=1
+    fi
+    if ! grep -qE '^[[:space:]]*#[[:space:]]*define[[:space:]]+BRAIN_C_API_VERSION[[:space:]]+[0-9]+' capi/brain_c.h; then
+        echo "capi/brain_c.h: no '#define BRAIN_C_API_VERSION <number>' line"
+        echo "  fix: keep the definition on one line, or update the pattern in the root"
+        echo "       CMakeLists.txt, bin/test_install.sh and this check together"
+        status=1
+    fi
+    return $status
+}
+
+# --- driver -------------------------------------------------------------------
+failed=()
+run() {
+    local name="$1" out status
+    shift
+    out="$("$@" 2>&1)"
+    status=$?
+    printf '%-18s %s\n' "$name" "$([ $status -eq 0 ] && echo ok || echo FAIL)"
+    if [ $status -ne 0 ]; then
+        printf '%s\n' "$out" | sed 's/^/    /'
+        failed+=("$name")
+    fi
+}
+
+run usd-boundary      check_usd_boundary
+run usd-boundary-self check_usd_boundary_self
+run whitespace        check_whitespace
+run include-guards    check_include_guards
+run cmake-sources     check_cmake_sources
+run versions          check_versions
+
+if [ "${#failed[@]}" -ne 0 ]; then
+    echo
+    echo "failed: ${failed[*]}"
+    exit 1
+fi
