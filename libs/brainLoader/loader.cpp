@@ -218,7 +218,7 @@ private:
                type == t.BrainLocomotion || type == t.BrainEvent;
     }
 
-    void _Placement(const UsdPrim &prim, const char *livesUnder,
+    void _Placement(const UsdPrim &prim, const std::string &livesUnder,
                     const Context &context)
     {
         _Error("placement", prim.GetPath(),
@@ -265,19 +265,22 @@ private:
             } else if (type == t.BrainStateMachine) {
                 placed = atRoot || context.kind == Context::Kind::State;
                 if (!placed)
-                    _Placement(prim, "BrainRoot or BrainState", context);
+                    _Placement(prim,
+                               t.BrainRoot.GetString() + " or " +
+                                   t.BrainState.GetString(),
+                               context);
             } else if (type == t.BrainState) {
                 placed = context.kind == Context::Kind::Machine;
                 if (!placed)
-                    _Placement(prim, "BrainStateMachine", context);
+                    _Placement(prim, t.BrainStateMachine.GetString(), context);
             } else if (type == t.BrainTransition) {
                 placed = context.kind == Context::Kind::State;
                 if (!placed)
-                    _Placement(prim, "BrainState", context);
+                    _Placement(prim, t.BrainState.GetString(), context);
             } else if (!atRoot) {
                 // Reported, and still read: what it writes and names is
                 // checked like any other prim's.
-                _Placement(prim, "BrainRoot", context);
+                _Placement(prim, t.BrainRoot.GetString(), context);
             }
             _all.push_back(prim);
             if (!placed) {
@@ -1127,7 +1130,7 @@ private:
                              "\" (what a released drag keeps is the host's "
                              "business so far)");
         if (!_Targets(_root, t.manipLayer).empty())
-            _NotCompiled(_At(_root, t.manipLayer), "brain:manip:layer");
+            _NotCompiled(_At(_root, t.manipLayer), t.manipLayer.GetString());
     }
 
     /// brain:entry and brain:manip:heldSlot, which need the machine and
@@ -1735,9 +1738,9 @@ private:
                          "blend space's time and weight)");
         const UsdAttribute rate = prim.GetAttribute(t.rate);
         if (rate && (rate.HasAuthoredValue() || rate.HasAuthoredConnections()))
-            _NotCompiled(rate.GetPath(), "brain:rate");
+            _NotCompiled(rate.GetPath(), t.rate.GetString());
         if (!_Targets(prim, t.param).empty())
-            _NotCompiled(_At(prim, t.param), "brain:param");
+            _NotCompiled(_At(prim, t.param), t.param.GetString());
         for (const TfToken &name : {t.loop, t.syncGroup, t.syncRole})
             if (_Authored(prim, name))
                 _NotCompiled(_At(prim, name), name.GetString());

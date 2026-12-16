@@ -120,16 +120,9 @@ SCHEMA_LITERAL_DIRS = ("libs/", "capi/", "tools/")
 SCHEMA_LITERAL_EXEMPT_DIRS = ("libs/usdBrain/",)
 SCHEMA_TOKENS = "libs/brainLoader/schemaTokens.h"
 _SCHEMA_NAME = re.compile(r"^(?:Brain[A-Z]\w*|brain:[\w:]+)$")
-# Sites that predate the check: (file, literal). May only shrink. All six
-# are the name argument of a diagnostic (_Placement, _NotCompiled), to be
-# spelled from the token: t.BrainState.GetText(), t.manipLayer.GetText().
+# Sites that predate the check: (file, literal). May only shrink; it is
+# empty today. A name a diagnostic prints is spelled from its token.
 SCHEMA_LITERAL_KNOWN = {
-    ("libs/brainLoader/loader.cpp", "BrainStateMachine"),
-    ("libs/brainLoader/loader.cpp", "BrainState"),
-    ("libs/brainLoader/loader.cpp", "BrainRoot"),
-    ("libs/brainLoader/loader.cpp", "brain:manip:layer"),
-    ("libs/brainLoader/loader.cpp", "brain:rate"),
-    ("libs/brainLoader/loader.cpp", "brain:param"),
 }
 _TOKEN_DECL = re.compile(r"\(\(\s*\w+\s*,\s*\"")
 

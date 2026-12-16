@@ -7,6 +7,7 @@
 #include <pxr/base/plug/plugin.h>
 #include <pxr/base/plug/registry.h>
 #include <pxr/base/tf/fileUtils.h>
+#include <pxr/base/tf/staticData.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/primRange.h>
@@ -21,18 +22,15 @@ PXR_NAMESPACE_USING_DIRECTIVE
 
 namespace brainLoader {
 
-const SchemaTokensType &
-Tokens()
-{
-    static const SchemaTokensType *const tokens = new SchemaTokensType;
-    return *tokens;
-}
+namespace {
 
-const std::vector<SchemaTokenEntry> &
-AllSchemaTokens()
+// TfStaticData, as OpenUSD's own statics: built on first use (an atomic
+// exchange), never destroyed, so no thread meets a torn-down token at exit.
+TfStaticData<SchemaTokensType> _tokens;
+
+TF_MAKE_STATIC_DATA(std::vector<SchemaTokenEntry>, _allSchemaTokens)
 {
-    static const std::vector<SchemaTokenEntry> *const all =
-        new std::vector<SchemaTokenEntry>{
+    *_allSchemaTokens = {
 #define BRAINLOADER_PRIM(identifier, text)                                   \
     {SchemaTokenKind::PrimType, #identifier, text},
 #define BRAINLOADER_PROP(identifier, text)                                   \
@@ -43,18 +41,31 @@ AllSchemaTokens()
     {SchemaTokenKind::Convention, #identifier, text},
 #define BRAINLOADER_RIG(identifier, text)                                    \
     {SchemaTokenKind::Rig, #identifier, text},
-            BRAINLOADER_PRIM_TYPE_TOKENS(BRAINLOADER_PRIM)
-            BRAINLOADER_PROPERTY_TOKENS(BRAINLOADER_PROP)
-            BRAINLOADER_VALUE_TOKENS(BRAINLOADER_VALUE)
-            BRAINLOADER_CONVENTION_TOKENS(BRAINLOADER_CONV)
-            BRAINLOADER_RIG_TOKENS(BRAINLOADER_RIG)
+        BRAINLOADER_PRIM_TYPE_TOKENS(BRAINLOADER_PRIM)
+        BRAINLOADER_PROPERTY_TOKENS(BRAINLOADER_PROP)
+        BRAINLOADER_VALUE_TOKENS(BRAINLOADER_VALUE)
+        BRAINLOADER_CONVENTION_TOKENS(BRAINLOADER_CONV)
+        BRAINLOADER_RIG_TOKENS(BRAINLOADER_RIG)
 #undef BRAINLOADER_PRIM
 #undef BRAINLOADER_PROP
 #undef BRAINLOADER_VALUE
 #undef BRAINLOADER_CONV
 #undef BRAINLOADER_RIG
-        };
-    return *all;
+    };
+}
+
+} // namespace
+
+const SchemaTokensType &
+Tokens()
+{
+    return *_tokens;
+}
+
+const std::vector<SchemaTokenEntry> &
+AllSchemaTokens()
+{
+    return *_allSchemaTokens;
 }
 
 const char *
