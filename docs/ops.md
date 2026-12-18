@@ -35,7 +35,7 @@ Reading the table:
 
 <!-- BEGIN GENERATED OP TABLE: brainOpsDoc writes this, do not edit -->
 
-51 ops. Limits: at most 4 inputs and 3 outputs per op.
+52 ops. Limits: at most 4 inputs and 3 outputs per op.
 
 | Op | Version | Inputs (name: type = default) | Outputs | State words | Notes |
 |---|---|---|---|---|---|
@@ -90,6 +90,7 @@ Reading the table:
 | `math.cos` | 1 | `a`: float = 0 | `result`: float | 0 | cosine of `a` radians; deterministic, as `math.sin` |
 | `math.atan2` | 1 | `y`: float = 0<br>`x`: float = 0 | `result`: float | 0 | angle of (`x`, `y`) in radians, in [-pi, pi]; 0 for (0, 0); deterministic, as `math.sin` |
 | `math.wrap` | 1 | `a`: float = 0<br>`min`: float = 0<br>`max`: float = 1 | `result`: float | 0 | `a` moved by whole periods of `max - min` into [`min`, `max`), e.g. an angle into [-180, 180) or a phase into [0, 1); `a` unchanged when `max <= min` |
+| `rotation.integrate` | 1 | `angularVelocity`: float3 = (0, 0, 0) | `result`: float3 | 4 | the orientation that `angularVelocity` (radians per second about the parent's x, y, z) turns to, tick by tick from no rotation, as rigExec XYZ Euler degrees (rx, ry, rz), R = Rz Ry Rx; rz is 0 at ry = +-90. Kept as a quaternion, so a ball rolls in any direction without its angles fighting; deterministic, as `math.sin` |
 
 <!-- END GENERATED OP TABLE -->
 

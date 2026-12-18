@@ -236,6 +236,75 @@ void Wrap(const OpContext &, const Value *in, Value *out)
     out[0] = F(r);
 }
 
+// --- rotation ---
+// The orientation an angular velocity turns something to: input a is the
+// velocity in radians per second about the parent's x, y and z axes, and
+// each tick turns the orientation by a * dt about those fixed axes. The
+// orientation lives in the state as a unit quaternion (x, y, z, w; all
+// zero at reset reads as no rotation). The output is that orientation as
+// rigExec control Euler degrees (rx, ry, rz) in the controls' default XYZ
+// order, so R = Rz(rz) Ry(ry) Rx(rx) for column vectors. Near ry = +-90
+// the split is ambiguous, and rz is taken as 0. Uses the same + - * /,
+// floor and sqrt arithmetic as math.sin, so it stays deterministic.
+void RotationIntegrate(const OpContext &ctx, const Value *in, Value *out)
+{
+    double qx = BitsFloat(ctx.state[0]), qy = BitsFloat(ctx.state[1]);
+    double qz = BitsFloat(ctx.state[2]), qw = BitsFloat(ctx.state[3]);
+    if (qx == 0 && qy == 0 && qz == 0 && qw == 0)
+        qw = 1;
+    const double dt = ctx.dt;
+    const double wx = double(in[0].f[0]) * dt, wy = double(in[0].f[1]) * dt;
+    const double wz = double(in[0].f[2]) * dt;
+    const double angle = std::sqrt(wx * wx + wy * wy + wz * wz);
+    if (angle > 0 && angle - angle == 0) {
+        // dq = (axis sin(angle / 2), cos(angle / 2)); q = dq q turns the
+        // current orientation about the parent's axes.
+        const double s = DetSin(angle * 0.5) / angle;
+        const double dx = wx * s, dy = wy * s, dz = wz * s;
+        const double dw = DetCos(angle * 0.5);
+        const double nx = dw * qx + dx * qw + dy * qz - dz * qy;
+        const double ny = dw * qy - dx * qz + dy * qw + dz * qx;
+        const double nz = dw * qz + dx * qy - dy * qx + dz * qw;
+        const double nw = dw * qw - dx * qx - dy * qy - dz * qz;
+        qx = nx; qy = ny; qz = nz; qw = nw;
+    }
+    const double len = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+    if (len > 0) {
+        qx /= len; qy /= len; qz /= len; qw /= len;
+    } else {
+        qx = qy = qz = 0; qw = 1;
+    }
+    ctx.state[0] = FloatBits(float(qx));
+    ctx.state[1] = FloatBits(float(qy));
+    ctx.state[2] = FloatBits(float(qz));
+    ctx.state[3] = FloatBits(float(qw));
+
+    // The rotation matrix entries the split needs.
+    const double r00 = 1 - 2 * (qy * qy + qz * qz);
+    const double r10 = 2 * (qx * qy + qw * qz);
+    const double r20 = 2 * (qx * qz - qw * qy);
+    const double r21 = 2 * (qy * qz + qw * qx);
+    const double r22 = 1 - 2 * (qx * qx + qy * qy);
+    const double r11 = 1 - 2 * (qx * qx + qz * qz);
+    const double r12 = 2 * (qy * qz - qw * qx);
+    double sb = -r20;
+    if (sb > 1) sb = 1;
+    if (sb < -1) sb = -1;
+    const double cb = std::sqrt(1 - sb * sb);
+    const double ry = DetAtan2(sb, cb);
+    double rx, rz;
+    if (cb < 1e-6) {
+        // Gimbal lock: only rx -+ rz is defined; put it all in rx.
+        rx = DetAtan2(-r12, r11);
+        rz = 0;
+    } else {
+        rx = DetAtan2(r21, r22);
+        rz = DetAtan2(r10, r00);
+    }
+    const double deg = 180.0 / kPi;
+    out[0] = Value::Float3(float(rx * deg), float(ry * deg), float(rz * deg));
+}
+
 // --- vectors ---
 // sqrt is correctly rounded under IEEE 754, so these stay bit-exact.
 void Length2(const OpContext &, const Value *in, Value *out) { out[0] = F(std::sqrt(in[0].f[0] * in[0].f[0] + in[0].f[1] * in[0].f[1])); }
@@ -477,6 +546,11 @@ AddBuiltins(Registry &r)
         OpInfo o = Make("math.wrap", {f, f, f}, {f}, Wrap);
         o.inputNames[1] = "min"; o.inputNames[2] = "max";
         o.inputDefaults[2] = F(1);
+        r.Add(o);
+    }
+    {
+        OpInfo o = Make("rotation.integrate", {f3}, {f3}, RotationIntegrate, 4);
+        o.inputNames[0] = "angularVelocity";
         r.Add(o);
     }
 }

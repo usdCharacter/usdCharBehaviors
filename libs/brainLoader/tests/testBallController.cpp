@@ -2,8 +2,8 @@
 // examples/ball/ball_controller.usda compiled against the ball's .rigexec,
 // then run in a loop that plays the engine's part. The stick drives capsule
 // locomotion; the game pushes the body's velocity back; the brain turns that
-// into the ball's heading and roll, and its Spin and Jump tricks into the
-// Squash and Move controls.
+// into the ball's orientation (Spin rx, ry, rz), and its Spin and Jump
+// tricks into the Squash and Move controls.
 #include "testSupport.h"
 
 #include "brainBinary/binary.h"
@@ -14,6 +14,8 @@
 #include "rigExecBuiltins/builtins.h"
 #include "rigExecRuntime/runtime.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -95,6 +97,34 @@ ChannelIndex(const Program &program, const char *label)
     return kNone;
 }
 
+/// The rotation of rigExec's XYZ control Euler degrees, Rz Ry Rx, for
+/// column vectors.
+using Mat3 = std::array<std::array<double, 3>, 3>;
+
+Mat3
+EulerMatrix(double rx, double ry, double rz)
+{
+    const double d = 3.14159265358979323846 / 180.0;
+    const double ca = std::cos(rx * d), sa = std::sin(rx * d);
+    const double cb = std::cos(ry * d), sb = std::sin(ry * d);
+    const double cc = std::cos(rz * d), sc = std::sin(rz * d);
+    return {{{cc * cb, cc * sb * sa - sc * ca, cc * sb * ca + sc * sa},
+             {sc * cb, sc * sb * sa + cc * ca, sc * sb * ca - cc * sa},
+             {-sb, cb * sa, cb * ca}}};
+}
+
+/// Degrees between two orientations: the angle of a^T b.
+double
+TurnBetween(const Mat3 &a, const Mat3 &b)
+{
+    double trace = 0;
+    for (int i = 0; i < 3; ++i)
+        for (int k = 0; k < 3; ++k)
+            trace += a[k][i] * b[k][i];
+    const double c = std::max(-1.0, std::min(1.0, (trace - 1) / 2));
+    return std::acos(c) * 180.0 / 3.14159265358979323846;
+}
+
 } // namespace
 
 int
@@ -159,8 +189,13 @@ main(int argc, char **argv)
     if (!brain)
         return loaderTest::Finish(name);
 
-    const uint32_t heading = HostInput(*rig, "Move/Squash/Roll", "ry");
-    const uint32_t roll = HostInput(*rig, "Move/Squash/Roll/Spin", "rx");
+    const uint32_t rollX = HostInput(*rig, "Move/Squash/Roll/Spin", "rx");
+    const uint32_t rollY = HostInput(*rig, "Move/Squash/Roll/Spin", "ry");
+    const uint32_t rollZ = HostInput(*rig, "Move/Squash/Roll/Spin", "rz");
+    auto pose = [&] {
+        return EulerMatrix(Written(*brain, rollX), Written(*brain, rollY),
+                           Written(*brain, rollZ));
+    };
     const uint32_t twirl = HostInput(*rig, "Move/Squash", "ry");
     const uint32_t squashY = HostInput(*rig, "Move/Squash", "sy");
     const uint32_t squashX = HostInput(*rig, "Move/Squash", "sx");
@@ -199,19 +234,51 @@ main(int argc, char **argv)
     CHECK_EQ(brain->GetActiveState(0), idle);
     CHECK_EQ(host.GetFailureCount(), 0u);
 
+    // The orientation starts at rest: no rotation at all.
+    CHECK(TurnBetween(pose(), EulerMatrix(0, 0, 0)) < 1e-3);
+
     // Stick right for a second: the capsule speeds up to maxSpeed 6 at
-    // maxAccel 12, the ball heads +X (90 degrees) and rolls.
-    for (int i = 0; i < 60; ++i)
+    // maxAccel 12 and the ball rolls about -Z. No tick turns it more than
+    // the distance it travels: the first push does not swing it round to a
+    // new heading (the old brain yawed it 90 degrees in one tick here).
+    double travelled = 0; // radians: distance / radius 1
+    Mat3 last = pose();
+    double biggestTurn = 0;
+    for (int i = 0; i < 60; ++i) {
+        travelled += vx / 60.0; // the velocity this frame pushes
         frame(1, 0);
+        const Mat3 now = pose();
+        biggestTurn = std::max(biggestTurn, TurnBetween(last, now));
+        last = now;
+    }
     CHECK_EQ(brain->GetActiveState(0), rolling);
     CHECK(vx > 5.0f && vx <= 6.0f + 1e-4f);
     CHECK(std::fabs(vz) < 1e-4f);
-    CHECK(std::fabs(Written(*brain, heading) - 90.0f) < 0.01f);
-    const float rolled = Written(*brain, roll);
-    CHECK(rolled > 1.0f && rolled < 360.0f);
+    CHECK(biggestTurn < 6.0 * 57.29578 / 60.0 + 0.01);
+    // Rolling +X is a turn about -Z by the distance travelled.
+    const double degrees = travelled * 57.29578;
+    CHECK(degrees > 60.0);
+    CHECK(TurnBetween(pose(), EulerMatrix(0, 0, -degrees)) < 0.05);
+    CHECK(std::fabs(Written(*brain, rollX)) < 0.01f);
+    CHECK(std::fabs(Written(*brain, rollY)) < 0.01f);
     CHECK_EQ(host.GetFailureCount(), 0u);
     if (host.GetFailureCount())
         std::printf("rig write: %s\n", host.GetLastError().c_str());
+
+    // Stick forward now (+Z): the ball keeps the pose it rolled to and
+    // only changes the axis it turns about, so no tick jumps.
+    for (int i = 0; i < 30; ++i) {
+        frame(0, 1);
+        const Mat3 now = pose();
+        biggestTurn = std::max(biggestTurn, TurnBetween(last, now));
+        last = now;
+    }
+    CHECK(vz > 1.0f);
+    CHECK(biggestTurn < 6.0 * 57.29578 / 60.0 + 0.01);
+    // Back to full speed +X for the tricks.
+    for (int i = 0; i < 60; ++i)
+        frame(1, 0);
+    CHECK(vx > 5.9f && std::fabs(vz) < 1e-3f);
 
     // Spin: the machine goes Spinning, the ball twirls and squashes, and the
     // stick's grip drops to 0.35 while it lasts.

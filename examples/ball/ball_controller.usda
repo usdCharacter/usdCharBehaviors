@@ -16,14 +16,18 @@
     - The rig only shows the motion. The game pushes the body's real
       velocity back in on the Velocity channel (x, z on the ground), so the
       ball stops rolling when a wall stops it. From that velocity the brain
-      writes three avars of the rig's controls:
-        Roll.avars:ry   heading, degrees: atan2(x, z), held while still
-        Spin.avars:rx   roll, degrees: speed / radius per second, wrapped
-                        into [0, 360) so it never grows without bound
+      writes the rig's controls:
+        Spin.avars:rx, ry, rz  the ball's orientation, degrees. Rolling on
+                        flat ground turns it about up x velocity at speed /
+                        radius; rotation.integrate adds each tick's turn about
+                        the fixed parent axes and splits the result into
+                        rigExec's XYZ Euler angles. Turning the stick only
+                        changes which way the ball rolls from where it is: it
+                        never swings the rolled ball round to a new heading.
         Squash.avars:*  the spin trick and its squash, and Move.avars:ty
                         the hop
-      Spin sits under Roll, so the roll is about the ball's own sideways
-      axis whatever its heading: the ball rolls the way it travels.
+      Roll keeps its rest pose (its rz follows Move.avars:tx in the rig's
+      default travelX variant, and the brain leaves tx at 0).
     - Spin (an event) starts a 0.6 s top spin: Squash.avars:ry goes 0 to
       720 degrees on a smoothstep while the ball squashes down and bulges
       out by sin(pi t). Squash sits above Roll, so the spin is about the
@@ -32,9 +36,10 @@
     - Jump (an event) starts a 0.5 s hop: Move.avars:ty follows the arc
       6 t (1 - t), 1.5 radii at its top.
 
-    The radius is 1 rig unit, as in usdRig's tutorial rig, and the brain
-    ticks at 60 Hz, so one metre per second of travel turns the ball
-    57.29578 / 60 = 0.9549297 degrees per tick.
+    The radius is 1 rig unit, as in usdRig's tutorial rig, so one metre per
+    second of travel turns the ball one radian per second. The rolling turn
+    is about the world's axes under Squash; during the 0.6 s top spin the
+    two add, which reads as a ball spinning while it drifts.
 
     Main (Idle, Rolling, Spinning, Hopping) follows the logic for the
     game and the debugger; every output is always active. Spun, Hopped and
@@ -68,11 +73,11 @@ def Xform "BallAsset"
 
                     def "Roll"
                     {
-                        custom double avars:ry = 0
-
                         def "Spin"
                         {
                             custom double avars:rx = 0
+                            custom double avars:ry = 0
+                            custom double avars:rz = 0
                         }
                     }
                 }
@@ -145,7 +150,7 @@ def Xform "BallAsset"
             bool slot:jump = false
         }
 
-        # --- travel: speed, heading, roll ----------------------------------
+        # --- travel: speed and roll ----------------------------------------
 
         def BrainLogicNode "Ground"
         {
@@ -181,80 +186,45 @@ def Xform "BallAsset"
             bool outputs:result
         }
 
-        # atan2(x, z): 0 facing +z, 90 degrees facing +x.
-        def BrainLogicNode "TravelAngle"
+        # Rolling without slipping on flat ground turns the ball about
+        # up x velocity at speed / radius: (vz, 0, -vx) radians per second,
+        # radius 1. rotation.integrate turns the ball by that every tick
+        # about the parent's fixed axes, so a new direction only changes
+        # which way it keeps rolling, never where it already is.
+        def BrainLogicNode "BackX"
         {
-            uniform string brain:id = "ballController.node.travelAngle"
-            uniform token brain:op = "math.atan2"
-            float inputs:y.connect = </BallAsset/Brain/Ground.outputs:x>
+            uniform string brain:id = "ballController.node.backX"
+            uniform token brain:op = "math.neg"
+            float inputs:a.connect = </BallAsset/Brain/Ground.outputs:x>
+            float outputs:result
+        }
+
+        def BrainLogicNode "AngularVelocity"
+        {
+            uniform string brain:id = "ballController.node.angularVelocity"
+            uniform token brain:op = "vec.make3"
             float inputs:x.connect = </BallAsset/Brain/Ground.outputs:y>
-            float outputs:result
+            float inputs:y = 0
+            float inputs:z.connect = </BallAsset/Brain/BackX.outputs:result>
+            float3 outputs:result
         }
 
-        def BrainLogicNode "TravelDegrees"
+        def BrainLogicNode "Orientation"
         {
-            uniform string brain:id = "ballController.node.travelDegrees"
-            uniform token brain:op = "math.mul"
-            float inputs:a.connect = </BallAsset/Brain/TravelAngle.outputs:result>
-            float inputs:b = 57.29578
-            float outputs:result
+            uniform string brain:id = "ballController.node.orientation"
+            uniform token brain:op = "rotation.integrate"
+            float3 inputs:angularVelocity.connect = </BallAsset/Brain/AngularVelocity.outputs:result>
+            float3 outputs:result
         }
 
-        def BrainLogicNode "LastHeading"
+        def BrainLogicNode "OrientationAngles"
         {
-            uniform string brain:id = "ballController.node.lastHeading"
-            uniform token brain:op = "delay.float"
-            float inputs:a.connect = </BallAsset/Brain/HeadingValue.outputs:result>
-            float outputs:result
-        }
-
-        # Hold the last heading when the ball is (nearly) still, where the
-        # angle of a tiny velocity is noise.
-        def BrainLogicNode "HeadingValue"
-        {
-            uniform string brain:id = "ballController.node.heading"
-            uniform token brain:op = "math.select"
-            bool inputs:condition.connect = </BallAsset/Brain/Moving.outputs:result>
-            float inputs:a.connect = </BallAsset/Brain/TravelDegrees.outputs:result>
-            float inputs:b.connect = </BallAsset/Brain/LastHeading.outputs:result>
-            float outputs:result
-        }
-
-        # Degrees per tick: speed / radius * 57.29578 / 60, radius 1.
-        def BrainLogicNode "RollStep"
-        {
-            uniform string brain:id = "ballController.node.rollStep"
-            uniform token brain:op = "math.mul"
-            float inputs:a.connect = </BallAsset/Brain/Speed.outputs:result>
-            float inputs:b = 0.9549297
-            float outputs:result
-        }
-
-        def BrainLogicNode "LastRoll"
-        {
-            uniform string brain:id = "ballController.node.lastRoll"
-            uniform token brain:op = "delay.float"
-            float inputs:a.connect = </BallAsset/Brain/Roll.outputs:result>
-            float outputs:result
-        }
-
-        def BrainLogicNode "RollSum"
-        {
-            uniform string brain:id = "ballController.node.rollSum"
-            uniform token brain:op = "math.add"
-            float inputs:a.connect = </BallAsset/Brain/LastRoll.outputs:result>
-            float inputs:b.connect = </BallAsset/Brain/RollStep.outputs:result>
-            float outputs:result
-        }
-
-        def BrainLogicNode "Roll"
-        {
-            uniform string brain:id = "ballController.node.roll"
-            uniform token brain:op = "math.wrap"
-            float inputs:a.connect = </BallAsset/Brain/RollSum.outputs:result>
-            float inputs:min = 0
-            float inputs:max = 360
-            float outputs:result
+            uniform string brain:id = "ballController.node.orientationAngles"
+            uniform token brain:op = "vec.break3"
+            float3 inputs:a.connect = </BallAsset/Brain/Orientation.outputs:result>
+            float outputs:x
+            float outputs:y
+            float outputs:z
         }
 
         # --- the spin trick ------------------------------------------------
@@ -638,19 +608,27 @@ def Xform "BallAsset"
             uniform double brain:maxAccel = 12
         }
 
-        def BrainRigBinding "Heading"
+        def BrainRigBinding "RollX"
         {
-            uniform string brain:id = "ballController.out.heading"
-            rel brain:source = </BallAsset/Brain/HeadingValue.outputs:result>
-            rel brain:target = </BallAsset/Rig/Controls/Move/Squash/Roll.avars:ry>
+            uniform string brain:id = "ballController.out.rollX"
+            rel brain:source = </BallAsset/Brain/OrientationAngles.outputs:x>
+            rel brain:target = </BallAsset/Rig/Controls/Move/Squash/Roll/Spin.avars:rx>
             uniform token brain:targetKind = "hostInput"
         }
 
-        def BrainRigBinding "RollAngle"
+        def BrainRigBinding "RollY"
         {
-            uniform string brain:id = "ballController.out.rollAngle"
-            rel brain:source = </BallAsset/Brain/Roll.outputs:result>
-            rel brain:target = </BallAsset/Rig/Controls/Move/Squash/Roll/Spin.avars:rx>
+            uniform string brain:id = "ballController.out.rollY"
+            rel brain:source = </BallAsset/Brain/OrientationAngles.outputs:y>
+            rel brain:target = </BallAsset/Rig/Controls/Move/Squash/Roll/Spin.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "RollZ"
+        {
+            uniform string brain:id = "ballController.out.rollZ"
+            rel brain:source = </BallAsset/Brain/OrientationAngles.outputs:z>
+            rel brain:target = </BallAsset/Rig/Controls/Move/Squash/Roll/Spin.avars:rz>
             uniform token brain:targetKind = "hostInput"
         }
 

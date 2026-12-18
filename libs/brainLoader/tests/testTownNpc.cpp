@@ -243,7 +243,7 @@ main(int argc, char **argv)
     CHECK(minFoot < -20 && minFoot >= -22.01f);
     CHECK(maxLift > 8 && maxLift <= 9.01f);    // the clip's 9 cm lift
     CHECK(maxArm > 20 && maxArm <= 25.01f);
-    CHECK_EQ(written(armDownL), -55.0f);
+    CHECK_EQ(written(armDownL), 38.0f);
     CHECK(written(bodyY) < -2); // walking lowers the body
 
     // Arrives inside 1.2 m and works: the Arrived event carries the errand.
