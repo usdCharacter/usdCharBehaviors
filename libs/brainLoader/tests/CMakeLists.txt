@@ -69,6 +69,11 @@ if (TARGET brainRuntime)
         "${_brainLoader_examples}/robot/g1_safety.usda"
         "${_brainLoader_examples}/robot/g1_rig_table.json")
 
+    brain_loader_test(brainLoaderTownNpc testTownNpc.cpp)
+    brain_loader_add_test(brainLoaderTownNpc
+        "${_brainLoader_examples}/town/town_npc.usda"
+        "${_brainLoader_examples}/town/biped_rig_table.json")
+
     if (TARGET brainRobot)
         brain_loader_test(brainLoaderRobot testRobot.cpp)
         target_link_libraries(brainLoaderRobotTest PRIVATE brainRobot)

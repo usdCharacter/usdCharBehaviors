@@ -31,6 +31,11 @@ brainc examples/guard/guard.usda \
 brainc examples/hero/hero_blend.usda \
     --rig-table examples/hero/hero_blend_rig_table.json -o hero_blend.brainexec
 
+# a townsperson for usdRig's biped: errands by the hour, nav sensors, a
+# procedural walk; against the biped's stand-in table
+brainc examples/town/town_npc.usda \
+    --rig-table examples/town/biped_rig_table.json -o town_npc.brainexec
+
 # against real baked rigs
 brainc examples/ball/ball_brain.usda \
     --rigexec libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec \

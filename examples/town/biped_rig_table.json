@@ -1,0 +1,29 @@
+{
+  "rigTable": 1,
+  "comment": "A stand-in for the tables of a .rigexec baked from usdRig's examples/biped/Biped.usda: /Biped/Rig in town_npc.usda is typeless prims, not a rig that can be baked. It lists only the host inputs the town NPC writes, named as a usdRig bake names them: an attribute by its path. Every avar is a double, in the biped's centimetres and degrees.",
+  "rigexecFormatVersion": 77,
+  "registryAbiVersion": 16,
+  "inputs": [
+    { "name": "/Biped/Rig/Main.avars:ry", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/L_LegIK.avars:rx", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/L_LegIK.avars:ty", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/L_LegIK.avars:tz", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:rx", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:ry", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:tx", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:ty", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest.avars:ry", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm.avars:rx", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm.avars:rz", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm/L_LoArm.avars:ry", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/M_Neck/M_Head.avars:rx", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/M_Neck/M_Head.avars:ry", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm.avars:rx", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm.avars:rz", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm/R_LoArm.avars:ry", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/R_LegIK.avars:rx", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/R_LegIK.avars:ty", "kind": "double" },
+    { "name": "/Biped/Rig/Main/Shot/Aux/Controls/R_LegIK.avars:tz", "kind": "double" }
+  ],
+  "opOutputs": []
+}
