@@ -31,6 +31,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -205,6 +206,18 @@ public:
     }
     void ClearStaged() { _staged.clear(); }
 
+    /// How many taps take route \p route.
+    size_t GetRouteCount(LiveTapRoute route) const;
+    /// The moved properties of the MovedProperty taps, in tap order, each
+    /// once: what a host that evaluates the rig elsewhere (rigExec's
+    /// imaging chain) reads back for this reader.
+    std::vector<pxr::SdfPath> GetMovedPropertySources() const;
+    /// Replaces the staged values with the MovedProperty taps' values in
+    /// \p values, keyed by moved property (a float or a double, as
+    /// Collect takes them off a pose). The other routes stage nothing; a
+    /// source missing from \p values stages nothing.
+    void CollectMoved(const std::map<pxr::SdfPath, pxr::VtValue> &values);
+
 private:
     struct Tap {
         uint32_t index = 0;
@@ -215,6 +228,7 @@ private:
         /// The entry the value was found at last time, tried first.
         size_t cached = 0;
     };
+    void _StageMoved(const Tap &tap, const pxr::VtValue &value);
     std::vector<Tap> _taps;
     std::vector<std::pair<uint32_t, brain::Value>> _staged;
 };

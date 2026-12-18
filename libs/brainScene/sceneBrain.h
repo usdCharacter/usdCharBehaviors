@@ -82,6 +82,14 @@ struct SceneBrainOptions {
     /// brainLoader::RegisterSchemaPlugin; empty when the process
     /// registered it already.
     std::vector<std::string> schemaPluginDirectories;
+    /// Evaluate the rig at step 5 of each tick. False for a host that
+    /// draws the rig with another evaluator and reads the taps back from
+    /// it (brainImaging: rigExec's Hydra chain evaluates GetEvaluator()'s
+    /// upstream inputs, and StagePublishedTaps feeds what it published).
+    /// The brain's writes still commit to GetEvaluator()'s upstream inputs,
+    /// where such a host reads them; drags still override GetEvaluator()
+    /// only, so they do not reach the other evaluator.
+    bool evaluateRig = true;
 };
 
 class SceneBrain : public pxr::TfWeakBase {
@@ -138,6 +146,19 @@ public:
     const rigExec::RigExecRigPose &Preview();
     /// The last pose Step or Preview evaluated.
     const rigExec::RigExecRigPose &GetPose() const;
+
+    // --- taps from another evaluator ----------------------------------------
+
+    /// The moved properties whose published values feed the brain's taps
+    /// (LiveTapReader::GetMovedPropertySources); empty without taps.
+    std::vector<pxr::SdfPath> GetPublishedTapSources() const;
+    /// Taps whose live route another evaluator's published values do not
+    /// carry (solver frames and pose op outputs): never fed when the rig is
+    /// not evaluated here.
+    size_t GetUnpublishedTapCount() const;
+    /// Stages tap values another evaluator published, keyed by moved
+    /// property, for the next tick to feed; replaces what is staged.
+    void StagePublishedTaps(const std::map<pxr::SdfPath, pxr::VtValue> &values);
 
     // --- direct manipulation -------------------------------------------------
 
