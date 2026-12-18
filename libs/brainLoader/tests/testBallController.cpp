@@ -220,7 +220,8 @@ main(int argc, char **argv)
     frame(1, 0);
     CHECK_EQ(brain->GetActiveState(0), spinning);
     CHECK_EQ(game.events["Spun"], 1);
-    for (int i = 0; i < 16; ++i)
+    // At maxAccel 12 the capsule needs 0.325 s to slow from 6 to 2.1.
+    for (int i = 0; i < 18; ++i)
         frame(1, 0);
     const float midTwirl = Written(*brain, twirl);
     CHECK(midTwirl > 0.0f && midTwirl < 720.0f);
@@ -230,7 +231,9 @@ main(int argc, char **argv)
     for (int i = 0; i < 40; ++i)
         frame(1, 0);
     CHECK(brain->GetActiveState(0) == rolling || brain->GetActiveState(0) == idle);
-    CHECK(std::fabs(Written(*brain, twirl) - 720.0f) < 0.01f);
+    // The spin timer resets when the spin ends, so the twirl goes from 720
+    // back to 0: two whole turns, the same pose, no visible jump.
+    CHECK(std::fabs(Written(*brain, twirl)) < 0.01f);
     CHECK(std::fabs(Written(*brain, squashY) - 1.0f) < 1e-4f);
 
     // Jump: Hopping, the Move control lifts and comes back down.
