@@ -35,7 +35,7 @@ Reading the table:
 
 <!-- BEGIN GENERATED OP TABLE: brainOpsDoc writes this, do not edit -->
 
-47 ops. Limits: at most 4 inputs and 3 outputs per op.
+51 ops. Limits: at most 4 inputs and 3 outputs per op.
 
 | Op | Version | Inputs (name: type = default) | Outputs | State words | Notes |
 |---|---|---|---|---|---|
@@ -86,6 +86,10 @@ Reading the table:
 | `confident.float2` | 1 | `value`: float2 = (0, 0)<br>`min`: float = 0 | `result`: bool | 0 | true when the confidence of the slot feeding `value` is at least `min`; a wire or constant has confidence 1 |
 | `fresh.float3` | 1 | `value`: float3 = (0, 0, 0)<br>`maxAge`: float = 0 | `result`: bool | 0 | true when the slot feeding `value` was written at most `maxAge` seconds ago; false for a slot never written; a wire or constant is always fresh |
 | `confident.float3` | 1 | `value`: float3 = (0, 0, 0)<br>`min`: float = 0 | `result`: bool | 0 | true when the confidence of the slot feeding `value` is at least `min`; a wire or constant has confidence 1 |
+| `math.sin` | 1 | `a`: float = 0 | `result`: float | 0 | sine of `a` radians; deterministic: computed in double with + - * / and floor only, rounded once to float |
+| `math.cos` | 1 | `a`: float = 0 | `result`: float | 0 | cosine of `a` radians; deterministic, as `math.sin` |
+| `math.atan2` | 1 | `y`: float = 0<br>`x`: float = 0 | `result`: float | 0 | angle of (`x`, `y`) in radians, in [-pi, pi]; 0 for (0, 0); deterministic, as `math.sin` |
+| `math.wrap` | 1 | `a`: float = 0<br>`min`: float = 0<br>`max`: float = 1 | `result`: float | 0 | `a` moved by whole periods of `max - min` into [`min`, `max`), e.g. an angle into [-180, 180) or a phase into [0, 1); `a` unchanged when `max <= min` |
 
 <!-- END GENERATED OP TABLE -->
 
