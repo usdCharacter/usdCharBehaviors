@@ -1,0 +1,716 @@
+#usda 1.0
+(
+    """
+    A player controller for usdRig's tutorial rolling ball: a stick rolls
+    the ball around, one button spins it like a top and another hops it.
+    Compiled against the same baked rig as ball_brain.usda:
+
+        brainc examples/ball/ball_controller.usda \
+            --rigexec libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec
+
+    Who moves what:
+
+    - The game moves the ball. A capsule Locomotion turns the Move stick
+      into a velocity (maxSpeed 6, maxAccel 12) and hands it to the host's
+      move_capsule every tick; the engine slides its body with it.
+    - The rig only shows the motion. The game pushes the body's real
+      velocity back in on the Velocity channel (x, z on the ground), so the
+      ball stops rolling when a wall stops it. From that velocity the brain
+      writes three avars of the rig's controls:
+        Roll.avars:ry   heading, degrees: atan2(x, z), held while still
+        Spin.avars:rx   roll, degrees: speed / radius per second, wrapped
+                        into [0, 360) so it never grows without bound
+        Squash.avars:*  the spin trick and its squash, and Move.avars:ty
+                        the hop
+      Spin sits under Roll, so the roll is about the ball's own sideways
+      axis whatever its heading: the ball rolls the way it travels.
+    - Spin (an event) starts a 0.6 s top spin: Squash.avars:ry goes 0 to
+      720 degrees on a smoothstep while the ball squashes down and bulges
+      out by sin(pi t). Squash sits above Roll, so the spin is about the
+      vertical axis through the ball's centre. The stick slows to 0.35 of
+      its speed while spinning.
+    - Jump (an event) starts a 0.5 s hop: Move.avars:ty follows the arc
+      6 t (1 - t), 1.5 radii at its top.
+
+    The radius is 1 rig unit, as in usdRig's tutorial rig, and the brain
+    ticks at 60 Hz, so one metre per second of travel turns the ball
+    57.29578 / 60 = 0.9549297 degrees per tick.
+
+    Main (Idle, Rolling, Spinning, Hopping) follows the logic for the
+    game and the debugger; every output is always active. Spun, Hopped and
+    Landed fire on the edges of the two tricks.
+
+    /BallAsset/Rig is a stand-in for the rig's source stage, as in
+    ball_brain.usda: typeless prims at the paths the bake gives its host
+    inputs. The bake publishes no op outputs, so there are no taps.
+    """
+    defaultPrim = "BallAsset"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "BallAsset"
+{
+    def RigExecRoot "Rig"
+    {
+        def "Controls"
+        {
+            def "Move"
+            {
+                custom double avars:ty = 0
+
+                def "Squash"
+                {
+                    custom double avars:ry = 0
+                    custom double avars:sx = 1
+                    custom double avars:sy = 1
+                    custom double avars:sz = 1
+
+                    def "Roll"
+                    {
+                        custom double avars:ry = 0
+
+                        def "Spin"
+                        {
+                            custom double avars:rx = 0
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    def BrainRoot "Brain"
+    {
+        uniform string brain:id = "ballController.brain"
+        uniform double brain:tickRate = 60
+        uniform int brain:seed = 1
+        rel brain:rig = </BallAsset/Rig>
+        rel brain:entry = </BallAsset/Brain/Main>
+
+        def BrainIntentSource "Player"
+        {
+            uniform string brain:id = "ballController.source.player"
+            uniform token brain:sourceKind = "player"
+        }
+
+        def BrainIntentSource "Body"
+        {
+            uniform string brain:id = "ballController.source.body"
+            uniform token brain:sourceKind = "script"
+        }
+
+        def BrainIntentChannel "Move"
+        {
+            uniform string brain:id = "ballController.channel.move"
+            uniform token brain:semantic = "move"
+            uniform token brain:valueType = "float2"
+            uniform float2 brain:range = (-1, 1)
+            rel brain:slot = </BallAsset/Brain/Memory.slot:move>
+        }
+
+        def BrainIntentChannel "Velocity"
+        {
+            uniform string brain:id = "ballController.channel.velocity"
+            uniform token brain:semantic = "custom"
+            uniform token brain:valueType = "float2"
+            rel brain:slot = </BallAsset/Brain/Memory.slot:velocity>
+        }
+
+        def BrainIntentChannel "Spin"
+        {
+            uniform string brain:id = "ballController.channel.spin"
+            uniform token brain:semantic = "action"
+            uniform token brain:valueType = "event"
+            rel brain:slot = </BallAsset/Brain/Memory.slot:spin>
+        }
+
+        def BrainIntentChannel "Jump"
+        {
+            uniform string brain:id = "ballController.channel.jump"
+            uniform token brain:semantic = "action"
+            uniform token brain:valueType = "event"
+            rel brain:slot = </BallAsset/Brain/Memory.slot:jump>
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "ballController.memory"
+            float2 slot:move = (0, 0)
+            float2 slot:velocity = (0, 0)
+            bool slot:spin = false
+            bool slot:jump = false
+        }
+
+        # --- travel: speed, heading, roll ----------------------------------
+
+        def BrainLogicNode "Ground"
+        {
+            uniform string brain:id = "ballController.node.ground"
+            uniform token brain:op = "vec.break2"
+            float2 inputs:a.connect = </BallAsset/Brain/Memory.slot:velocity>
+            float outputs:x
+            float outputs:y
+        }
+
+        def BrainLogicNode "Speed"
+        {
+            uniform string brain:id = "ballController.node.speed"
+            uniform token brain:op = "vec.length2"
+            float2 inputs:a.connect = </BallAsset/Brain/Memory.slot:velocity>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Moving"
+        {
+            uniform string brain:id = "ballController.node.moving"
+            uniform token brain:op = "compare.greater"
+            float inputs:a.connect = </BallAsset/Brain/Speed.outputs:result>
+            float inputs:b = 0.2
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Still"
+        {
+            uniform string brain:id = "ballController.node.still"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </BallAsset/Brain/Moving.outputs:result>
+            bool outputs:result
+        }
+
+        # atan2(x, z): 0 facing +z, 90 degrees facing +x.
+        def BrainLogicNode "TravelAngle"
+        {
+            uniform string brain:id = "ballController.node.travelAngle"
+            uniform token brain:op = "math.atan2"
+            float inputs:y.connect = </BallAsset/Brain/Ground.outputs:x>
+            float inputs:x.connect = </BallAsset/Brain/Ground.outputs:y>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TravelDegrees"
+        {
+            uniform string brain:id = "ballController.node.travelDegrees"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/TravelAngle.outputs:result>
+            float inputs:b = 57.29578
+            float outputs:result
+        }
+
+        def BrainLogicNode "LastHeading"
+        {
+            uniform string brain:id = "ballController.node.lastHeading"
+            uniform token brain:op = "delay.float"
+            float inputs:a.connect = </BallAsset/Brain/Heading.outputs:result>
+            float outputs:result
+        }
+
+        # Hold the last heading when the ball is (nearly) still, where the
+        # angle of a tiny velocity is noise.
+        def BrainLogicNode "Heading"
+        {
+            uniform string brain:id = "ballController.node.heading"
+            uniform token brain:op = "math.select"
+            bool inputs:condition.connect = </BallAsset/Brain/Moving.outputs:result>
+            float inputs:a.connect = </BallAsset/Brain/TravelDegrees.outputs:result>
+            float inputs:b.connect = </BallAsset/Brain/LastHeading.outputs:result>
+            float outputs:result
+        }
+
+        # Degrees per tick: speed / radius * 57.29578 / 60, radius 1.
+        def BrainLogicNode "RollStep"
+        {
+            uniform string brain:id = "ballController.node.rollStep"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/Speed.outputs:result>
+            float inputs:b = 0.9549297
+            float outputs:result
+        }
+
+        def BrainLogicNode "LastRoll"
+        {
+            uniform string brain:id = "ballController.node.lastRoll"
+            uniform token brain:op = "delay.float"
+            float inputs:a.connect = </BallAsset/Brain/Roll.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "RollSum"
+        {
+            uniform string brain:id = "ballController.node.rollSum"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </BallAsset/Brain/LastRoll.outputs:result>
+            float inputs:b.connect = </BallAsset/Brain/RollStep.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Roll"
+        {
+            uniform string brain:id = "ballController.node.roll"
+            uniform token brain:op = "math.wrap"
+            float inputs:a.connect = </BallAsset/Brain/RollSum.outputs:result>
+            float inputs:min = 0
+            float inputs:max = 360
+            float outputs:result
+        }
+
+        # --- the spin trick ------------------------------------------------
+
+        def BrainLogicNode "SpinOver"
+        {
+            uniform string brain:id = "ballController.node.spinOver"
+            uniform token brain:op = "delay.bool"
+            bool inputs:a.connect = </BallAsset/Brain/SpinDone.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Spinning"
+        {
+            uniform string brain:id = "ballController.node.spinning"
+            uniform token brain:op = "bool.latch"
+            bool inputs:set.connect = </BallAsset/Brain/Memory.slot:spin>
+            bool inputs:reset.connect = </BallAsset/Brain/SpinOver.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "NotSpinning"
+        {
+            uniform string brain:id = "ballController.node.notSpinning"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </BallAsset/Brain/Spinning.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "SpinTime"
+        {
+            uniform string brain:id = "ballController.node.spinTime"
+            uniform token brain:op = "timer.elapsed"
+            bool inputs:a.connect = </BallAsset/Brain/Spinning.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SpinDone"
+        {
+            uniform string brain:id = "ballController.node.spinDone"
+            uniform token brain:op = "compare.greaterEqual"
+            float inputs:a.connect = </BallAsset/Brain/SpinTime.outputs:result>
+            float inputs:b = 0.6
+            bool outputs:result
+        }
+
+        # t in [0, 1] over the 0.6 s spin.
+        def BrainLogicNode "SpinScaled"
+        {
+            uniform string brain:id = "ballController.node.spinScaled"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/SpinTime.outputs:result>
+            float inputs:b = 1.6666666
+            float outputs:result
+        }
+
+        def BrainLogicNode "SpinT"
+        {
+            uniform string brain:id = "ballController.node.spinT"
+            uniform token brain:op = "math.clamp"
+            float inputs:a.connect = </BallAsset/Brain/SpinScaled.outputs:result>
+            float inputs:min = 0
+            float inputs:max = 1
+            float outputs:result
+        }
+
+        # smoothstep: t * t * (3 - 2 t)
+        def BrainLogicNode "SpinT2"
+        {
+            uniform string brain:id = "ballController.node.spinT2"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/SpinT.outputs:result>
+            float inputs:b.connect = </BallAsset/Brain/SpinT.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SpinTwoT"
+        {
+            uniform string brain:id = "ballController.node.spinTwoT"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/SpinT.outputs:result>
+            float inputs:b = 2
+            float outputs:result
+        }
+
+        def BrainLogicNode "SpinSlope"
+        {
+            uniform string brain:id = "ballController.node.spinSlope"
+            uniform token brain:op = "math.sub"
+            float inputs:a = 3
+            float inputs:b.connect = </BallAsset/Brain/SpinTwoT.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SpinEased"
+        {
+            uniform string brain:id = "ballController.node.spinEased"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/SpinT2.outputs:result>
+            float inputs:b.connect = </BallAsset/Brain/SpinSlope.outputs:result>
+            float outputs:result
+        }
+
+        # Two turns. 720 and 0 are the same pose, so the end is seamless.
+        def BrainLogicNode "SpinAngle"
+        {
+            uniform string brain:id = "ballController.node.spinAngle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/SpinEased.outputs:result>
+            float inputs:b = 720
+            float outputs:result
+        }
+
+        def BrainLogicNode "SpinPhase"
+        {
+            uniform string brain:id = "ballController.node.spinPhase"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/SpinT.outputs:result>
+            float inputs:b = 3.1415927
+            float outputs:result
+        }
+
+        def BrainLogicNode "Bulge"
+        {
+            uniform string brain:id = "ballController.node.bulge"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </BallAsset/Brain/SpinPhase.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SquashDown"
+        {
+            uniform string brain:id = "ballController.node.squashDown"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/Bulge.outputs:result>
+            float inputs:b = 0.18
+            float outputs:result
+        }
+
+        def BrainLogicNode "SquashY"
+        {
+            uniform string brain:id = "ballController.node.squashY"
+            uniform token brain:op = "math.sub"
+            float inputs:a = 1
+            float inputs:b.connect = </BallAsset/Brain/SquashDown.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SquashOut"
+        {
+            uniform string brain:id = "ballController.node.squashOut"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/Bulge.outputs:result>
+            float inputs:b = 0.09
+            float outputs:result
+        }
+
+        def BrainLogicNode "SquashXZ"
+        {
+            uniform string brain:id = "ballController.node.squashXZ"
+            uniform token brain:op = "math.add"
+            float inputs:a = 1
+            float inputs:b.connect = </BallAsset/Brain/SquashOut.outputs:result>
+            float outputs:result
+        }
+
+        # The stick drives the ball at full speed, or 0.35 of it in a spin.
+        def BrainLogicNode "Grip"
+        {
+            uniform string brain:id = "ballController.node.grip"
+            uniform token brain:op = "math.select"
+            bool inputs:condition.connect = </BallAsset/Brain/Spinning.outputs:result>
+            float inputs:a = 0.35
+            float inputs:b = 1
+            float outputs:result
+        }
+
+        def BrainLogicNode "Drive"
+        {
+            uniform string brain:id = "ballController.node.drive"
+            uniform token brain:op = "vec.scale2"
+            float2 inputs:a.connect = </BallAsset/Brain/Memory.slot:move>
+            float inputs:b.connect = </BallAsset/Brain/Grip.outputs:result>
+            float2 outputs:result
+        }
+
+        # --- the hop -------------------------------------------------------
+
+        def BrainLogicNode "HopOver"
+        {
+            uniform string brain:id = "ballController.node.hopOver"
+            uniform token brain:op = "delay.bool"
+            bool inputs:a.connect = </BallAsset/Brain/HopDone.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Hopping"
+        {
+            uniform string brain:id = "ballController.node.hopping"
+            uniform token brain:op = "bool.latch"
+            bool inputs:set.connect = </BallAsset/Brain/Memory.slot:jump>
+            bool inputs:reset.connect = </BallAsset/Brain/HopOver.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Grounded"
+        {
+            uniform string brain:id = "ballController.node.grounded"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </BallAsset/Brain/Hopping.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "HopTime"
+        {
+            uniform string brain:id = "ballController.node.hopTime"
+            uniform token brain:op = "timer.elapsed"
+            bool inputs:a.connect = </BallAsset/Brain/Hopping.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HopDone"
+        {
+            uniform string brain:id = "ballController.node.hopDone"
+            uniform token brain:op = "compare.greaterEqual"
+            float inputs:a.connect = </BallAsset/Brain/HopTime.outputs:result>
+            float inputs:b = 0.5
+            bool outputs:result
+        }
+
+        # t in [0, 1] over the 0.5 s hop.
+        def BrainLogicNode "HopScaled"
+        {
+            uniform string brain:id = "ballController.node.hopScaled"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/HopTime.outputs:result>
+            float inputs:b = 2
+            float outputs:result
+        }
+
+        def BrainLogicNode "HopT"
+        {
+            uniform string brain:id = "ballController.node.hopT"
+            uniform token brain:op = "math.clamp"
+            float inputs:a.connect = </BallAsset/Brain/HopScaled.outputs:result>
+            float inputs:min = 0
+            float inputs:max = 1
+            float outputs:result
+        }
+
+        def BrainLogicNode "HopRest"
+        {
+            uniform string brain:id = "ballController.node.hopRest"
+            uniform token brain:op = "math.sub"
+            float inputs:a = 1
+            float inputs:b.connect = </BallAsset/Brain/HopT.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HopArc"
+        {
+            uniform string brain:id = "ballController.node.hopArc"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/HopT.outputs:result>
+            float inputs:b.connect = </BallAsset/Brain/HopRest.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HopHeight"
+        {
+            uniform string brain:id = "ballController.node.hopHeight"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </BallAsset/Brain/HopArc.outputs:result>
+            float inputs:b = 6
+            float outputs:result
+        }
+
+        # --- states, for the game and the debugger -------------------------
+
+        def BrainStateMachine "Main"
+        {
+            uniform string brain:id = "ballController.main"
+            rel brain:initial = </BallAsset/Brain/Main/Idle>
+
+            def BrainState "Idle"
+            {
+                uniform string brain:id = "ballController.main.idle"
+
+                def BrainTransition "Spin"
+                {
+                    uniform string brain:id = "ballController.main.idle.spin"
+                    rel brain:to = </BallAsset/Brain/Main/Spinning>
+                    rel brain:guard = </BallAsset/Brain/Spinning.outputs:result>
+                    uniform int brain:priority = 2
+                }
+
+                def BrainTransition "Hop"
+                {
+                    uniform string brain:id = "ballController.main.idle.hop"
+                    rel brain:to = </BallAsset/Brain/Main/Hopping>
+                    rel brain:guard = </BallAsset/Brain/Hopping.outputs:result>
+                    uniform int brain:priority = 1
+                }
+
+                def BrainTransition "Start"
+                {
+                    uniform string brain:id = "ballController.main.idle.start"
+                    rel brain:to = </BallAsset/Brain/Main/Rolling>
+                    rel brain:guard = </BallAsset/Brain/Moving.outputs:result>
+                }
+            }
+
+            def BrainState "Rolling"
+            {
+                uniform string brain:id = "ballController.main.rolling"
+
+                def BrainTransition "Spin"
+                {
+                    uniform string brain:id = "ballController.main.rolling.spin"
+                    rel brain:to = </BallAsset/Brain/Main/Spinning>
+                    rel brain:guard = </BallAsset/Brain/Spinning.outputs:result>
+                    uniform int brain:priority = 2
+                }
+
+                def BrainTransition "Hop"
+                {
+                    uniform string brain:id = "ballController.main.rolling.hop"
+                    rel brain:to = </BallAsset/Brain/Main/Hopping>
+                    rel brain:guard = </BallAsset/Brain/Hopping.outputs:result>
+                    uniform int brain:priority = 1
+                }
+
+                def BrainTransition "Stop"
+                {
+                    uniform string brain:id = "ballController.main.rolling.stop"
+                    rel brain:to = </BallAsset/Brain/Main/Idle>
+                    rel brain:guard = </BallAsset/Brain/Still.outputs:result>
+                }
+            }
+
+            def BrainState "Spinning"
+            {
+                uniform string brain:id = "ballController.main.spinning"
+
+                def BrainTransition "Done"
+                {
+                    uniform string brain:id = "ballController.main.spinning.done"
+                    rel brain:to = </BallAsset/Brain/Main/Idle>
+                    rel brain:guard = </BallAsset/Brain/NotSpinning.outputs:result>
+                }
+            }
+
+            def BrainState "Hopping"
+            {
+                uniform string brain:id = "ballController.main.hopping"
+
+                def BrainTransition "Spin"
+                {
+                    uniform string brain:id = "ballController.main.hopping.spin"
+                    rel brain:to = </BallAsset/Brain/Main/Spinning>
+                    rel brain:guard = </BallAsset/Brain/Spinning.outputs:result>
+                }
+
+                def BrainTransition "Land"
+                {
+                    uniform string brain:id = "ballController.main.hopping.land"
+                    rel brain:to = </BallAsset/Brain/Main/Idle>
+                    rel brain:guard = </BallAsset/Brain/Grounded.outputs:result>
+                }
+            }
+        }
+
+        # --- outputs: the game's body, the rig's controls, events ----------
+
+        def BrainLocomotion "Locomotion"
+        {
+            uniform string brain:id = "ballController.out.locomotion"
+            uniform token brain:mode = "capsule"
+            rel brain:move = </BallAsset/Brain/Drive.outputs:result>
+            uniform double brain:maxSpeed = 6
+            uniform double brain:maxAccel = 12
+        }
+
+        def BrainRigBinding "Heading"
+        {
+            uniform string brain:id = "ballController.out.heading"
+            rel brain:source = </BallAsset/Brain/Heading.outputs:result>
+            rel brain:target = </BallAsset/Rig/Controls/Move/Squash/Roll.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "RollAngle"
+        {
+            uniform string brain:id = "ballController.out.rollAngle"
+            rel brain:source = </BallAsset/Brain/Roll.outputs:result>
+            rel brain:target = </BallAsset/Rig/Controls/Move/Squash/Roll/Spin.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "SpinAngle"
+        {
+            uniform string brain:id = "ballController.out.spinAngle"
+            rel brain:source = </BallAsset/Brain/SpinAngle.outputs:result>
+            rel brain:target = </BallAsset/Rig/Controls/Move/Squash.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "SquashX"
+        {
+            uniform string brain:id = "ballController.out.squashX"
+            rel brain:source = </BallAsset/Brain/SquashXZ.outputs:result>
+            rel brain:target = </BallAsset/Rig/Controls/Move/Squash.avars:sx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "SquashY"
+        {
+            uniform string brain:id = "ballController.out.squashY"
+            rel brain:source = </BallAsset/Brain/SquashY.outputs:result>
+            rel brain:target = </BallAsset/Rig/Controls/Move/Squash.avars:sy>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "SquashZ"
+        {
+            uniform string brain:id = "ballController.out.squashZ"
+            rel brain:source = </BallAsset/Brain/SquashXZ.outputs:result>
+            rel brain:target = </BallAsset/Rig/Controls/Move/Squash.avars:sz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "Hop"
+        {
+            uniform string brain:id = "ballController.out.hop"
+            rel brain:source = </BallAsset/Brain/HopHeight.outputs:result>
+            rel brain:target = </BallAsset/Rig/Controls/Move.avars:ty>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainEvent "Spun"
+        {
+            uniform string brain:id = "ballController.out.spun"
+            rel brain:trigger = </BallAsset/Brain/Spinning.outputs:result>
+            uniform token brain:edge = "rising"
+        }
+
+        def BrainEvent "Hopped"
+        {
+            uniform string brain:id = "ballController.out.hopped"
+            rel brain:trigger = </BallAsset/Brain/Hopping.outputs:result>
+            uniform token brain:edge = "rising"
+        }
+
+        def BrainEvent "Landed"
+        {
+            uniform string brain:id = "ballController.out.landed"
+            rel brain:trigger = </BallAsset/Brain/Hopping.outputs:result>
+            uniform token brain:edge = "falling"
+            rel brain:payload = </BallAsset/Brain/Memory.slot:velocity>
+        }
+    }
+}

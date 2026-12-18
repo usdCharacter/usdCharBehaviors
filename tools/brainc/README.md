@@ -35,6 +35,9 @@ brainc examples/hero/hero_blend.usda \
 brainc examples/ball/ball_brain.usda \
     --rigexec libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec \
     -o ball.brainexec
+brainc examples/ball/ball_controller.usda \
+    --rigexec libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec \
+    -o ball_controller.brainexec
 brainc examples/ik/ik_brain.usda \
     --rigexec examples/ik/two_bone_ik_taps.rigexec -o ik.brainexec
 brainc examples/layers/layers_brain.usda \

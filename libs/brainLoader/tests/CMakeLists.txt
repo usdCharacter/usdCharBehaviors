@@ -89,6 +89,11 @@ if (TARGET brainRuntime)
         brain_loader_add_test(brainLoaderBall
             "${_brainLoader_examples}/ball/ball_brain.usda"
             "${_brainLoader_fixtures}/tutorial_rolling_ball.rigexec")
+
+        brain_loader_test(brainLoaderBallController testBallController.cpp)
+        brain_loader_add_test(brainLoaderBallController
+            "${_brainLoader_examples}/ball/ball_controller.usda"
+            "${_brainLoader_fixtures}/tutorial_rolling_ball.rigexec")
     endif()
 endif()
 
