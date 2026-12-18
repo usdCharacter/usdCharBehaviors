@@ -138,6 +138,9 @@ def Xform "BallAsset"
             uniform string brain:id = "ballController.memory"
             float2 slot:move = (0, 0)
             float2 slot:velocity = (0, 0)
+            # the drive LogicNode writes it; locomotion reads it next tick
+            float2 slot:drive = (0, 0)
+            float2 slot:drive.connect = </BallAsset/Brain/Drive.outputs:result>
             bool slot:spin = false
             bool slot:jump = false
         }
@@ -630,7 +633,7 @@ def Xform "BallAsset"
         {
             uniform string brain:id = "ballController.out.locomotion"
             uniform token brain:mode = "capsule"
-            rel brain:move = </BallAsset/Brain/Drive.outputs:result>
+            rel brain:move = </BallAsset/Brain/Memory.slot:drive>
             uniform double brain:maxSpeed = 6
             uniform double brain:maxAccel = 12
         }

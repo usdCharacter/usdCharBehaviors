@@ -213,6 +213,9 @@ def Xform "Biped"
         {
             uniform string brain:id = "townNpc.memory"
             float slot:clock = 7
+            # the steer LogicNode writes it; locomotion reads it next tick
+            float2 slot:steer = (0, 0)
+            float2 slot:steer.connect = </Biped/Brain/Steer.outputs:result>
             float2 slot:velocity = (0, 0)
             float slot:errand = 0
             float slot:errand.connect = </Biped/Brain/ErrandIndex.outputs:result>
@@ -2261,7 +2264,7 @@ def Xform "Biped"
         {
             uniform string brain:id = "townNpc.out.locomotion"
             uniform token brain:mode = "capsule"
-            rel brain:move = </Biped/Brain/Steer.outputs:result>
+            rel brain:move = </Biped/Brain/Memory.slot:steer>
             uniform double brain:maxSpeed = 140
             uniform double brain:maxAccel = 220
         }
