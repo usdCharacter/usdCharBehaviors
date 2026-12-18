@@ -201,13 +201,13 @@ def Xform "BallAsset"
         {
             uniform string brain:id = "ballController.node.lastHeading"
             uniform token brain:op = "delay.float"
-            float inputs:a.connect = </BallAsset/Brain/Heading.outputs:result>
+            float inputs:a.connect = </BallAsset/Brain/HeadingValue.outputs:result>
             float outputs:result
         }
 
         # Hold the last heading when the ball is (nearly) still, where the
         # angle of a tiny velocity is noise.
-        def BrainLogicNode "Heading"
+        def BrainLogicNode "HeadingValue"
         {
             uniform string brain:id = "ballController.node.heading"
             uniform token brain:op = "math.select"
@@ -356,7 +356,7 @@ def Xform "BallAsset"
         }
 
         # Two turns. 720 and 0 are the same pose, so the end is seamless.
-        def BrainLogicNode "SpinAngle"
+        def BrainLogicNode "SpinAngleValue"
         {
             uniform string brain:id = "ballController.node.spinAngle"
             uniform token brain:op = "math.mul"
@@ -391,7 +391,7 @@ def Xform "BallAsset"
             float outputs:result
         }
 
-        def BrainLogicNode "SquashY"
+        def BrainLogicNode "SquashYValue"
         {
             uniform string brain:id = "ballController.node.squashY"
             uniform token brain:op = "math.sub"
@@ -638,7 +638,7 @@ def Xform "BallAsset"
         def BrainRigBinding "Heading"
         {
             uniform string brain:id = "ballController.out.heading"
-            rel brain:source = </BallAsset/Brain/Heading.outputs:result>
+            rel brain:source = </BallAsset/Brain/HeadingValue.outputs:result>
             rel brain:target = </BallAsset/Rig/Controls/Move/Squash/Roll.avars:ry>
             uniform token brain:targetKind = "hostInput"
         }
@@ -654,7 +654,7 @@ def Xform "BallAsset"
         def BrainRigBinding "SpinAngle"
         {
             uniform string brain:id = "ballController.out.spinAngle"
-            rel brain:source = </BallAsset/Brain/SpinAngle.outputs:result>
+            rel brain:source = </BallAsset/Brain/SpinAngleValue.outputs:result>
             rel brain:target = </BallAsset/Rig/Controls/Move/Squash.avars:ry>
             uniform token brain:targetKind = "hostInput"
         }
@@ -670,7 +670,7 @@ def Xform "BallAsset"
         def BrainRigBinding "SquashY"
         {
             uniform string brain:id = "ballController.out.squashY"
-            rel brain:source = </BallAsset/Brain/SquashY.outputs:result>
+            rel brain:source = </BallAsset/Brain/SquashYValue.outputs:result>
             rel brain:target = </BallAsset/Rig/Controls/Move/Squash.avars:sy>
             uniform token brain:targetKind = "hostInput"
         }

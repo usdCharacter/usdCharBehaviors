@@ -215,7 +215,7 @@ def Xform "Biped"
             float slot:clock = 7
             float2 slot:velocity = (0, 0)
             float slot:errand = 0
-            float slot:errand.connect = </Biped/Brain/Errand.outputs:result>
+            float slot:errand.connect = </Biped/Brain/ErrandIndex.outputs:result>
             float3 slot:homeCorner = (0, 0, 0)
             float slot:homePath = 100000
             float3 slot:wellCorner = (0, 0, 0)
@@ -553,7 +553,7 @@ def Xform "Biped"
             float outputs:result
         }
 
-        def BrainLogicNode "Errand"
+        def BrainLogicNode "ErrandIndex"
         {
             uniform string brain:id = "townNpc.node.errand"
             uniform token brain:op = "math.select"
@@ -755,7 +755,7 @@ def Xform "Biped"
             bool outputs:result
         }
 
-        def BrainLogicNode "Arrived"
+        def BrainLogicNode "ArrivedLatch"
         {
             uniform string brain:id = "townNpc.node.arrived"
             uniform token brain:op = "bool.latch"
@@ -768,7 +768,7 @@ def Xform "Biped"
         {
             uniform string brain:id = "townNpc.node.walking"
             uniform token brain:op = "bool.not"
-            bool inputs:a.connect = </Biped/Brain/Arrived.outputs:result>
+            bool inputs:a.connect = </Biped/Brain/ArrivedLatch.outputs:result>
             bool outputs:result
         }
 
@@ -842,7 +842,7 @@ def Xform "Biped"
         {
             uniform string brain:id = "townNpc.node.drive"
             uniform token brain:op = "math.select"
-            bool inputs:condition.connect = </Biped/Brain/Arrived.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/ArrivedLatch.outputs:result>
             float inputs:a = 0
             float inputs:b.connect = </Biped/Brain/Pace.outputs:result>
             float outputs:result
@@ -1185,7 +1185,7 @@ def Xform "Biped"
             float outputs:result
         }
 
-        def BrainLogicNode "LFootPitch"
+        def BrainLogicNode "LFootPitchValue"
         {
             uniform string brain:id = "townNpc.node.lFootPitch"
             uniform token brain:op = "math.select"
@@ -1385,7 +1385,7 @@ def Xform "Biped"
             float outputs:result
         }
 
-        def BrainLogicNode "RFootPitch"
+        def BrainLogicNode "RFootPitchValue"
         {
             uniform string brain:id = "townNpc.node.rFootPitch"
             uniform token brain:op = "math.select"
@@ -1451,7 +1451,7 @@ def Xform "Biped"
             float outputs:result
         }
 
-        def BrainLogicNode "BodyTwist"
+        def BrainLogicNode "BodyTwistValue"
         {
             uniform string brain:id = "townNpc.node.bodyTwist"
             uniform token brain:op = "math.mul"
@@ -1460,7 +1460,7 @@ def Xform "Biped"
             float outputs:result
         }
 
-        def BrainLogicNode "BodyLean"
+        def BrainLogicNode "BodyLeanValue"
         {
             uniform string brain:id = "townNpc.node.bodyLean"
             uniform token brain:op = "math.mul"
@@ -1479,7 +1479,7 @@ def Xform "Biped"
             float outputs:result
         }
 
-        def BrainLogicNode "ChestTwist"
+        def BrainLogicNode "ChestTwistValue"
         {
             uniform string brain:id = "townNpc.node.chestTwist"
             uniform token brain:op = "math.mul"
@@ -1497,7 +1497,7 @@ def Xform "Biped"
             float outputs:result
         }
 
-        def BrainLogicNode "ArmSwingL"
+        def BrainLogicNode "ArmSwingLValue"
         {
             uniform string brain:id = "townNpc.node.armSwingL"
             uniform token brain:op = "math.mul"
@@ -1506,7 +1506,7 @@ def Xform "Biped"
             float outputs:result
         }
 
-        def BrainLogicNode "ArmSwingR"
+        def BrainLogicNode "ArmSwingRValue"
         {
             uniform string brain:id = "townNpc.node.armSwingR"
             uniform token brain:op = "math.mul"
@@ -1524,7 +1524,7 @@ def Xform "Biped"
             float outputs:result
         }
 
-        def BrainLogicNode "ElbowL"
+        def BrainLogicNode "ElbowLValue"
         {
             uniform string brain:id = "townNpc.node.elbowL"
             uniform token brain:op = "math.sub"
@@ -1533,7 +1533,7 @@ def Xform "Biped"
             float outputs:result
         }
 
-        def BrainLogicNode "ElbowR"
+        def BrainLogicNode "ElbowRValue"
         {
             uniform string brain:id = "townNpc.node.elbowR"
             uniform token brain:op = "math.add"
@@ -1576,7 +1576,7 @@ def Xform "Biped"
         {
             uniform string brain:id = "townNpc.node.lastHeading"
             uniform token brain:op = "delay.float"
-            float inputs:a.connect = </Biped/Brain/Heading.outputs:result>
+            float inputs:a.connect = </Biped/Brain/HeadingValue.outputs:result>
             float outputs:result
         }
 
@@ -1629,7 +1629,7 @@ def Xform "Biped"
             float outputs:result
         }
 
-        def BrainLogicNode "Heading"
+        def BrainLogicNode "HeadingValue"
         {
             uniform string brain:id = "townNpc.node.heading"
             uniform token brain:op = "math.wrap"
@@ -1646,7 +1646,7 @@ def Xform "Biped"
         {
             uniform string brain:id = "townNpc.node.workTime"
             uniform token brain:op = "timer.elapsed"
-            bool inputs:a.connect = </Biped/Brain/Arrived.outputs:result>
+            bool inputs:a.connect = </Biped/Brain/ArrivedLatch.outputs:result>
             float outputs:result
         }
 
@@ -2055,7 +2055,7 @@ def Xform "Biped"
                         {
                             uniform string brain:id = "townNpc.day.home.walk.arrive"
                             rel brain:to = </Biped/Brain/Day/Home/Errand/Work>
-                            rel brain:guard = </Biped/Brain/Arrived.outputs:result>
+                            rel brain:guard = </Biped/Brain/ArrivedLatch.outputs:result>
                             uniform double brain:blendTime = 0.4
                         }
                     }
@@ -2098,7 +2098,7 @@ def Xform "Biped"
                         {
                             uniform string brain:id = "townNpc.day.well.walk.arrive"
                             rel brain:to = </Biped/Brain/Day/Well/Errand/Work>
-                            rel brain:guard = </Biped/Brain/Arrived.outputs:result>
+                            rel brain:guard = </Biped/Brain/ArrivedLatch.outputs:result>
                             uniform double brain:blendTime = 0.4
                         }
                     }
@@ -2142,7 +2142,7 @@ def Xform "Biped"
                         {
                             uniform string brain:id = "townNpc.day.market.walk.arrive"
                             rel brain:to = </Biped/Brain/Day/Market/Errand/Work>
-                            rel brain:guard = </Biped/Brain/Arrived.outputs:result>
+                            rel brain:guard = </Biped/Brain/ArrivedLatch.outputs:result>
                             uniform double brain:blendTime = 0.4
                         }
                     }
@@ -2184,7 +2184,7 @@ def Xform "Biped"
                         {
                             uniform string brain:id = "townNpc.day.smithy.walk.arrive"
                             rel brain:to = </Biped/Brain/Day/Smithy/Errand/Work>
-                            rel brain:guard = </Biped/Brain/Arrived.outputs:result>
+                            rel brain:guard = </Biped/Brain/ArrivedLatch.outputs:result>
                             uniform double brain:blendTime = 0.4
                         }
                     }
@@ -2229,7 +2229,7 @@ def Xform "Biped"
                         {
                             uniform string brain:id = "townNpc.day.tavern.walk.arrive"
                             rel brain:to = </Biped/Brain/Day/Tavern/Errand/Work>
-                            rel brain:guard = </Biped/Brain/Arrived.outputs:result>
+                            rel brain:guard = </Biped/Brain/ArrivedLatch.outputs:result>
                             uniform double brain:blendTime = 0.4
                         }
                     }
@@ -2269,7 +2269,7 @@ def Xform "Biped"
         def BrainRigBinding "Heading"
         {
             uniform string brain:id = "townNpc.out.heading"
-            rel brain:source = </Biped/Brain/Heading.outputs:result>
+            rel brain:source = </Biped/Brain/HeadingValue.outputs:result>
             rel brain:target = </Biped/Rig/Main.avars:ry>
             uniform token brain:targetKind = "hostInput"
         }
@@ -2293,7 +2293,7 @@ def Xform "Biped"
         def BrainRigBinding "LFootPitch"
         {
             uniform string brain:id = "townNpc.out.lFootPitch"
-            rel brain:source = </Biped/Brain/LFootPitch.outputs:result>
+            rel brain:source = </Biped/Brain/LFootPitchValue.outputs:result>
             rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/L_LegIK.avars:rx>
             uniform token brain:targetKind = "hostInput"
         }
@@ -2317,7 +2317,7 @@ def Xform "Biped"
         def BrainRigBinding "RFootPitch"
         {
             uniform string brain:id = "townNpc.out.rFootPitch"
-            rel brain:source = </Biped/Brain/RFootPitch.outputs:result>
+            rel brain:source = </Biped/Brain/RFootPitchValue.outputs:result>
             rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/R_LegIK.avars:rx>
             uniform token brain:targetKind = "hostInput"
         }
@@ -2341,7 +2341,7 @@ def Xform "Biped"
         def BrainRigBinding "BodyTwist"
         {
             uniform string brain:id = "townNpc.out.bodyTwist"
-            rel brain:source = </Biped/Brain/BodyTwist.outputs:result>
+            rel brain:source = </Biped/Brain/BodyTwistValue.outputs:result>
             rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:ry>
             uniform token brain:targetKind = "hostInput"
         }
@@ -2349,7 +2349,7 @@ def Xform "Biped"
         def BrainRigBinding "BodyLean"
         {
             uniform string brain:id = "townNpc.out.bodyLean"
-            rel brain:source = </Biped/Brain/BodyLean.outputs:result>
+            rel brain:source = </Biped/Brain/BodyLeanValue.outputs:result>
             rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:rx>
             uniform token brain:targetKind = "hostInput"
         }
@@ -2357,7 +2357,7 @@ def Xform "Biped"
         def BrainRigBinding "ChestTwist"
         {
             uniform string brain:id = "townNpc.out.chestTwist"
-            rel brain:source = </Biped/Brain/ChestTwist.outputs:result>
+            rel brain:source = </Biped/Brain/ChestTwistValue.outputs:result>
             rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest.avars:ry>
             uniform token brain:targetKind = "hostInput"
         }
@@ -2381,7 +2381,7 @@ def Xform "Biped"
         def BrainRigBinding "ArmSwingL"
         {
             uniform string brain:id = "townNpc.out.armSwingL"
-            rel brain:source = </Biped/Brain/ArmSwingL.outputs:result>
+            rel brain:source = </Biped/Brain/ArmSwingLValue.outputs:result>
             rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm.avars:rx>
             uniform token brain:targetKind = "hostInput"
         }
@@ -2389,7 +2389,7 @@ def Xform "Biped"
         def BrainRigBinding "ArmSwingR"
         {
             uniform string brain:id = "townNpc.out.armSwingR"
-            rel brain:source = </Biped/Brain/ArmSwingR.outputs:result>
+            rel brain:source = </Biped/Brain/ArmSwingRValue.outputs:result>
             rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm.avars:rx>
             uniform token brain:targetKind = "hostInput"
         }
@@ -2397,7 +2397,7 @@ def Xform "Biped"
         def BrainRigBinding "ElbowL"
         {
             uniform string brain:id = "townNpc.out.elbowL"
-            rel brain:source = </Biped/Brain/ElbowL.outputs:result>
+            rel brain:source = </Biped/Brain/ElbowLValue.outputs:result>
             rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm/L_LoArm.avars:ry>
             uniform token brain:targetKind = "hostInput"
         }
@@ -2405,7 +2405,7 @@ def Xform "Biped"
         def BrainRigBinding "ElbowR"
         {
             uniform string brain:id = "townNpc.out.elbowR"
-            rel brain:source = </Biped/Brain/ElbowR.outputs:result>
+            rel brain:source = </Biped/Brain/ElbowRValue.outputs:result>
             rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm/R_LoArm.avars:ry>
             uniform token brain:targetKind = "hostInput"
         }
@@ -2583,7 +2583,7 @@ def Xform "Biped"
         def BrainEvent "Arrived"
         {
             uniform string brain:id = "townNpc.out.arrived"
-            rel brain:trigger = </Biped/Brain/Arrived.outputs:result>
+            rel brain:trigger = </Biped/Brain/ArrivedLatch.outputs:result>
             uniform token brain:edge = "rising"
             rel brain:payload = </Biped/Brain/Memory.slot:errand>
         }
@@ -2591,7 +2591,7 @@ def Xform "Biped"
         def BrainEvent "Departed"
         {
             uniform string brain:id = "townNpc.out.departed"
-            rel brain:trigger = </Biped/Brain/Arrived.outputs:result>
+            rel brain:trigger = </Biped/Brain/ArrivedLatch.outputs:result>
             uniform token brain:edge = "falling"
             rel brain:payload = </Biped/Brain/Memory.slot:errand>
         }
