@@ -220,6 +220,64 @@ copying them would fork usdRig's layer semantics.
 While the brain writes an input, its host input stands above any authored
 value, so a commit shows only once the brain lets go of the input.
 
+## Under Hydra
+
+`libs/brainImaging` runs brains inside a Hydra 2.0 viewport instead of next
+to one: rigExec's imaging chain (usdRig's `rigExecImaging` plugin) evaluates
+and draws the rig, and the brain reaches it only through scene index data.
+It is an OpenUSD plugin; register `<prefix>/plugin/brainImaging/resources`
+with `PXR_PLUGINPATH_NAME` next to rigExec's plugins and the usdBrain schema,
+and any UsdImaging host (usdview, usdrecord, a DCC viewport) picks it up.
+
+```text
+UsdImagingStageSceneIndex       brain/time, brain/stageKey on each BrainRoot
+  -> BrainInputSceneIndex       on brain/time dirty: read queued taps, tick,
+                                publish rigExecInputs (+ rigExecTapRequests)
+  -> rigExec chain ... results  evaluates them in the same notice, answers
+                                rigExecTaps on the BrainRoot, dirties it
+       ^-- HdSceneIndexObserver on the chain output: queue only
+```
+
+- **Data in.** A keyless UsdImaging API schema adapter gives every
+  BrainRoot a `brain` container: `stageKey` (the scene index is built with
+  no stage, so it looks the stage up by key) and `time`, flagged
+  time-varying, so `SetTime` dirties it.
+- **Ticks.** The input scene index makes one `SceneBrain` per BrainRoot
+  with `SceneBrainOptions::evaluateRig = false` and calls `AdvanceTo` with
+  the dirtied time. The brain's committed host inputs (its evaluator's
+  upstream inputs) become `rigExecInputs` on the prims they belong to: one
+  uniform `HdSampledDataSource` per attribute, dirtied only when a value
+  changes. The dirties ride in the same `PrimsDirtied` as `rigExec/time`,
+  so the frame that ticked the brain is the frame that shows its writes.
+- **Taps back.** The BrainRoot publishes `rigExecTapRequests/paths`: the
+  moved properties its taps read. rigExec's results index answers
+  `rigExecTaps` on the BrainRoot and dirties it after each generation. An
+  `HdSceneIndexObserver` on the chain's output only notes that dirty; the
+  next tick reads `rigExecTaps` with `GetPrim` and stages the values
+  (`SceneBrain::StagePublishedTaps`). Taps are one frame late, as a DCC tap
+  is one tick late.
+- **Order.** UsdImaging applies its scene index plugins in an unspecified
+  order (a `std::set<TfType>`, ordered by an internal pointer), so the
+  input index is not one: it is an `HdSceneIndexPlugin` for no renderer
+  whose plugInfo carries `"rigExecUpstream": {"order": 100}`, and rigExec's
+  chain applies such plugins to its own input in that order.
+
+**Not served under Hydra yet.** Taps that read solver frames or pose op
+outputs are never fed (rigExec's imaging generations do not publish them;
+`SceneBrain::GetUnpublishedTapCount` warns at start). Drags override the
+brain's own evaluator, not the displayed rig. Going back in time runs no
+tick. Each value the brain changes advances rigExec's upstream serial,
+which cancels the live session's warm generation, so a brain that writes
+every frame keeps the viewport from warming ahead. A brain whose
+`rigExecInputs` name an attribute rigExec does not admit gets rigExec's
+diagnostic, not one of ours. A `PushInput` holds for one tick, and a
+`SetTime` that crosses several tick boundaries runs them all in one
+`AdvanceTo`, so a host that pushes once a frame feeds only the first tick
+of that frame (as `SceneBrain::AdvanceTo` does outside Hydra). The tests
+(`ctest -L brainScene`) run `brainImaging` over `ik_tap_brain.usda`, which
+needs usdRig with the generic tap support and the local
+`0001-bake-authored-op-outputs` patch.
+
 ## brainbake
 
 ```sh

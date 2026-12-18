@@ -169,6 +169,9 @@ if (USDBRAIN_WITH_RIGEXEC_USD)
     endif()
     brain_add_subdirectory(libs/brainScene)
     brain_add_subdirectory(tools/brainbake)
+    # Brains under Hydra, upstream of rigExec's imaging chain; skipped when
+    # the OpenUSD package has no imaging.
+    brain_add_subdirectory(libs/brainImaging)
 endif()
 
 if (USDBRAIN_BUILD_TESTS)
