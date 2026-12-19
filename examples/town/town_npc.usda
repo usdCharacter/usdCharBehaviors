@@ -45,7 +45,9 @@
       the Errand out channel also publishes.
     - The walk is always on: the feet (L_LegIK, R_LegIK), the body's bob,
       sway, lean and twist (M_Body), the chest's counter-twist (M_Chest)
-      and the arm swing (L/R_UpArm rz, L/R_LoArm rz), from one phase. The stride
+      and a gentle arm swing (L/R_UpArm rz, L/R_LoArm rz), from one phase.
+      The hands hang relaxed: each finger joint is curled a little (rz),
+      more toward the pinky, the thumb only a touch. The stride
       grows with speed, 0.25 cm per cm/s up to the clip's 22 cm, and the
       cadence is the clip's 1 Hz up to 0.0114 Hz per cm/s above it, so
       the feet keep pace with the ground. Standing still, every amplitude
@@ -83,6 +85,222 @@ def Xform "Biped"
                 {
                     def "Controls"
                     {
+                        def "index_001_l_bind_fk_follow"
+                        {
+                            def "L_IndexMeta"
+                            {
+                                def "L_IndexBase"
+                                {
+                                    custom double avars:rz = 0
+
+                                    def "L_IndexMid"
+                                    {
+                                        custom double avars:rz = 0
+
+                                        def "L_IndexTip"
+                                        {
+                                            custom double avars:rz = 0
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        def "middle_001_l_bind_fk_follow"
+                        {
+                            def "L_MiddleMeta"
+                            {
+                                def "L_MiddleBase"
+                                {
+                                    custom double avars:rz = 0
+
+                                    def "L_MiddleMid"
+                                    {
+                                        custom double avars:rz = 0
+
+                                        def "L_MiddleTip"
+                                        {
+                                            custom double avars:rz = 0
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        def "ring_001_l_bind_fk_follow"
+                        {
+                            def "L_RingMeta"
+                            {
+                                def "L_RingBase"
+                                {
+                                    custom double avars:rz = 0
+
+                                    def "L_RingMid"
+                                    {
+                                        custom double avars:rz = 0
+
+                                        def "L_RingTip"
+                                        {
+                                            custom double avars:rz = 0
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        def "pinkyCup_l_bind_fk_follow"
+                        {
+                            def "L_PinkyCup"
+                            {
+                                def "L_PinkyMeta"
+                                {
+                                    def "L_PinkyBase"
+                                    {
+                                        custom double avars:rz = 0
+
+                                        def "L_PinkyMid"
+                                        {
+                                            custom double avars:rz = 0
+
+                                            def "L_PinkyTip"
+                                            {
+                                                custom double avars:rz = 0
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        def "thumbCup_l_bind_fk_follow"
+                        {
+                            def "L_ThumbMeta"
+                            {
+                                def "L_ThumbBase"
+                                {
+                                    custom double avars:rz = 0
+
+                                    def "L_ThumbMid"
+                                    {
+                                        custom double avars:rz = 0
+
+                                        def "L_ThumbTip"
+                                        {
+                                            custom double avars:rz = 0
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        def "index_001_r_bind_fk_follow"
+                        {
+                            def "R_IndexMeta"
+                            {
+                                def "R_IndexBase"
+                                {
+                                    custom double avars:rz = 0
+
+                                    def "R_IndexMid"
+                                    {
+                                        custom double avars:rz = 0
+
+                                        def "R_IndexTip"
+                                        {
+                                            custom double avars:rz = 0
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        def "middle_001_r_bind_fk_follow"
+                        {
+                            def "R_MiddleMeta"
+                            {
+                                def "R_MiddleBase"
+                                {
+                                    custom double avars:rz = 0
+
+                                    def "R_MiddleMid"
+                                    {
+                                        custom double avars:rz = 0
+
+                                        def "R_MiddleTip"
+                                        {
+                                            custom double avars:rz = 0
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        def "ring_001_r_bind_fk_follow"
+                        {
+                            def "R_RingMeta"
+                            {
+                                def "R_RingBase"
+                                {
+                                    custom double avars:rz = 0
+
+                                    def "R_RingMid"
+                                    {
+                                        custom double avars:rz = 0
+
+                                        def "R_RingTip"
+                                        {
+                                            custom double avars:rz = 0
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        def "pinkyCup_r_bind_fk_follow"
+                        {
+                            def "R_PinkyCup"
+                            {
+                                def "R_PinkyMeta"
+                                {
+                                    def "R_PinkyBase"
+                                    {
+                                        custom double avars:rz = 0
+
+                                        def "R_PinkyMid"
+                                        {
+                                            custom double avars:rz = 0
+
+                                            def "R_PinkyTip"
+                                            {
+                                                custom double avars:rz = 0
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        def "thumbCup_r_bind_fk_follow"
+                        {
+                            def "R_ThumbMeta"
+                            {
+                                def "R_ThumbBase"
+                                {
+                                    custom double avars:rz = 0
+
+                                    def "R_ThumbMid"
+                                    {
+                                        custom double avars:rz = 0
+
+                                        def "R_ThumbTip"
+                                        {
+                                            custom double avars:rz = 0
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         def "L_LegIK"
                         {
                             custom double avars:rx = 0
@@ -118,6 +336,7 @@ def Xform "Biped"
                                             {
                                                 def "L_UpArm"
                                                 {
+                                                    custom double avars:rx = 0
                                                     custom double avars:ry = 0
                                                     custom double avars:rz = 0
 
@@ -135,6 +354,7 @@ def Xform "Biped"
                                             {
                                                 def "R_UpArm"
                                                 {
+                                                    custom double avars:rx = 0
                                                     custom double avars:ry = 0
                                                     custom double avars:rz = 0
 
@@ -233,6 +453,39 @@ def Xform "Biped"
             # the side (positive on both sides; rz swings, rx twists).
             float slot:armDownL = 38
             float slot:armDownR = 38
+            float slot:twistL = 40
+            float slot:twistR = 40
+            # A relaxed hand: each finger joint's curl, degrees.
+            float slot:curlLIndexBase = 12
+            float slot:curlLIndexMid = 18
+            float slot:curlLIndexTip = 10
+            float slot:curlLMiddleBase = 16
+            float slot:curlLMiddleMid = 22
+            float slot:curlLMiddleTip = 12
+            float slot:curlLRingBase = 20
+            float slot:curlLRingMid = 26
+            float slot:curlLRingTip = 14
+            float slot:curlLPinkyBase = 24
+            float slot:curlLPinkyMid = 30
+            float slot:curlLPinkyTip = 16
+            float slot:curlLThumbBase = 6
+            float slot:curlLThumbMid = 10
+            float slot:curlLThumbTip = 6
+            float slot:curlRIndexBase = 12
+            float slot:curlRIndexMid = 18
+            float slot:curlRIndexTip = 10
+            float slot:curlRMiddleBase = 16
+            float slot:curlRMiddleMid = 22
+            float slot:curlRMiddleTip = 12
+            float slot:curlRRingBase = 20
+            float slot:curlRRingMid = 26
+            float slot:curlRRingTip = 14
+            float slot:curlRPinkyBase = 24
+            float slot:curlRPinkyMid = 30
+            float slot:curlRPinkyTip = 16
+            float slot:curlRThumbBase = 6
+            float slot:curlRThumbMid = 10
+            float slot:curlRThumbTip = 6
             # Held poses of the gestures, degrees and cm.
             float slot:haulSpread = 12
             float slot:holdArm = -35
@@ -1477,14 +1730,16 @@ def Xform "Biped"
 
         # Chest counter-twist and arm swing. UpArm rz swings an arm back
         # (positive) or forward (negative) on both sides; LoArm rz bends the
-        # elbow forward when negative. The arm swings with the opposite leg,
-        # and the elbow bends more as its arm comes forward.
+        # elbow forward when negative. The arm swings 14 degrees each way
+        # with the opposite leg, peaking as that leg's heel lands, and the
+        # elbow keeps a relaxed 16 degree bend that grows to 26 as its arm
+        # comes forward and eases to 6 as it goes back.
         def BrainLogicNode "ChestRaw"
         {
             uniform string brain:id = "townNpc.node.chestRaw"
             uniform token brain:op = "math.mul"
             float inputs:a.connect = </Biped/Brain/Cos1.outputs:result>
-            float inputs:b = 10
+            float inputs:b = 6
             float outputs:result
         }
 
@@ -1511,7 +1766,7 @@ def Xform "Biped"
             uniform string brain:id = "townNpc.node.armSwingL"
             uniform token brain:op = "math.mul"
             float inputs:a.connect = </Biped/Brain/SwingRaw.outputs:result>
-            float inputs:b = 25
+            float inputs:b = 14
             float outputs:result
         }
 
@@ -1520,7 +1775,7 @@ def Xform "Biped"
             uniform string brain:id = "townNpc.node.armSwingR"
             uniform token brain:op = "math.mul"
             float inputs:a.connect = </Biped/Brain/SwingRaw.outputs:result>
-            float inputs:b = -25
+            float inputs:b = -14
             float outputs:result
         }
 
@@ -1529,7 +1784,7 @@ def Xform "Biped"
             uniform string brain:id = "townNpc.node.elbowWave"
             uniform token brain:op = "math.mul"
             float inputs:a.connect = </Biped/Brain/SwingRaw.outputs:result>
-            float inputs:b = 8
+            float inputs:b = 10
             float outputs:result
         }
 
@@ -1538,7 +1793,7 @@ def Xform "Biped"
             uniform string brain:id = "townNpc.node.elbowL"
             uniform token brain:op = "math.sub"
             float inputs:a.connect = </Biped/Brain/ElbowWave.outputs:result>
-            float inputs:b = 12
+            float inputs:b = 16
             float outputs:result
         }
 
@@ -1546,7 +1801,7 @@ def Xform "Biped"
         {
             uniform string brain:id = "townNpc.node.elbowR"
             uniform token brain:op = "math.sub"
-            float inputs:a = -12
+            float inputs:a = -16
             float inputs:b.connect = </Biped/Brain/ElbowWave.outputs:result>
             float outputs:result
         }
@@ -2381,6 +2636,22 @@ def Xform "Biped"
             uniform token brain:targetKind = "hostInput"
         }
 
+        def BrainRigBinding "ArmTwistL"
+        {
+            uniform string brain:id = "townNpc.out.armTwistL"
+            rel brain:source = </Biped/Brain/Memory.slot:twistL>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "ArmTwistR"
+        {
+            uniform string brain:id = "townNpc.out.armTwistR"
+            rel brain:source = </Biped/Brain/Memory.slot:twistR>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
         def BrainRigBinding "ArmSwingL"
         {
             uniform string brain:id = "townNpc.out.armSwingL"
@@ -2410,6 +2681,246 @@ def Xform "Biped"
             uniform string brain:id = "townNpc.out.elbowR"
             rel brain:source = </Biped/Brain/ElbowRValue.outputs:result>
             rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm/R_LoArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLIndexBase"
+        {
+            uniform string brain:id = "townNpc.out.curlLIndexBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLIndexBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_l_bind_fk_follow/L_IndexMeta/L_IndexBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLIndexMid"
+        {
+            uniform string brain:id = "townNpc.out.curlLIndexMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLIndexMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_l_bind_fk_follow/L_IndexMeta/L_IndexBase/L_IndexMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLIndexTip"
+        {
+            uniform string brain:id = "townNpc.out.curlLIndexTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLIndexTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_l_bind_fk_follow/L_IndexMeta/L_IndexBase/L_IndexMid/L_IndexTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLMiddleBase"
+        {
+            uniform string brain:id = "townNpc.out.curlLMiddleBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLMiddleBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_l_bind_fk_follow/L_MiddleMeta/L_MiddleBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLMiddleMid"
+        {
+            uniform string brain:id = "townNpc.out.curlLMiddleMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLMiddleMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_l_bind_fk_follow/L_MiddleMeta/L_MiddleBase/L_MiddleMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLMiddleTip"
+        {
+            uniform string brain:id = "townNpc.out.curlLMiddleTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLMiddleTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_l_bind_fk_follow/L_MiddleMeta/L_MiddleBase/L_MiddleMid/L_MiddleTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLRingBase"
+        {
+            uniform string brain:id = "townNpc.out.curlLRingBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLRingBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_l_bind_fk_follow/L_RingMeta/L_RingBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLRingMid"
+        {
+            uniform string brain:id = "townNpc.out.curlLRingMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLRingMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_l_bind_fk_follow/L_RingMeta/L_RingBase/L_RingMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLRingTip"
+        {
+            uniform string brain:id = "townNpc.out.curlLRingTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLRingTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_l_bind_fk_follow/L_RingMeta/L_RingBase/L_RingMid/L_RingTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLPinkyBase"
+        {
+            uniform string brain:id = "townNpc.out.curlLPinkyBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLPinkyBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_l_bind_fk_follow/L_PinkyCup/L_PinkyMeta/L_PinkyBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLPinkyMid"
+        {
+            uniform string brain:id = "townNpc.out.curlLPinkyMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLPinkyMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_l_bind_fk_follow/L_PinkyCup/L_PinkyMeta/L_PinkyBase/L_PinkyMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLPinkyTip"
+        {
+            uniform string brain:id = "townNpc.out.curlLPinkyTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLPinkyTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_l_bind_fk_follow/L_PinkyCup/L_PinkyMeta/L_PinkyBase/L_PinkyMid/L_PinkyTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLThumbBase"
+        {
+            uniform string brain:id = "townNpc.out.curlLThumbBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLThumbBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_l_bind_fk_follow/L_ThumbMeta/L_ThumbBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLThumbMid"
+        {
+            uniform string brain:id = "townNpc.out.curlLThumbMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLThumbMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_l_bind_fk_follow/L_ThumbMeta/L_ThumbBase/L_ThumbMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLThumbTip"
+        {
+            uniform string brain:id = "townNpc.out.curlLThumbTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLThumbTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_l_bind_fk_follow/L_ThumbMeta/L_ThumbBase/L_ThumbMid/L_ThumbTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRIndexBase"
+        {
+            uniform string brain:id = "townNpc.out.curlRIndexBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRIndexBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_r_bind_fk_follow/R_IndexMeta/R_IndexBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRIndexMid"
+        {
+            uniform string brain:id = "townNpc.out.curlRIndexMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRIndexMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_r_bind_fk_follow/R_IndexMeta/R_IndexBase/R_IndexMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRIndexTip"
+        {
+            uniform string brain:id = "townNpc.out.curlRIndexTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRIndexTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_r_bind_fk_follow/R_IndexMeta/R_IndexBase/R_IndexMid/R_IndexTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRMiddleBase"
+        {
+            uniform string brain:id = "townNpc.out.curlRMiddleBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRMiddleBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_r_bind_fk_follow/R_MiddleMeta/R_MiddleBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRMiddleMid"
+        {
+            uniform string brain:id = "townNpc.out.curlRMiddleMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRMiddleMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_r_bind_fk_follow/R_MiddleMeta/R_MiddleBase/R_MiddleMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRMiddleTip"
+        {
+            uniform string brain:id = "townNpc.out.curlRMiddleTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRMiddleTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_r_bind_fk_follow/R_MiddleMeta/R_MiddleBase/R_MiddleMid/R_MiddleTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRRingBase"
+        {
+            uniform string brain:id = "townNpc.out.curlRRingBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRRingBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_r_bind_fk_follow/R_RingMeta/R_RingBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRRingMid"
+        {
+            uniform string brain:id = "townNpc.out.curlRRingMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRRingMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_r_bind_fk_follow/R_RingMeta/R_RingBase/R_RingMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRRingTip"
+        {
+            uniform string brain:id = "townNpc.out.curlRRingTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRRingTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_r_bind_fk_follow/R_RingMeta/R_RingBase/R_RingMid/R_RingTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRPinkyBase"
+        {
+            uniform string brain:id = "townNpc.out.curlRPinkyBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRPinkyBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_r_bind_fk_follow/R_PinkyCup/R_PinkyMeta/R_PinkyBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRPinkyMid"
+        {
+            uniform string brain:id = "townNpc.out.curlRPinkyMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRPinkyMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_r_bind_fk_follow/R_PinkyCup/R_PinkyMeta/R_PinkyBase/R_PinkyMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRPinkyTip"
+        {
+            uniform string brain:id = "townNpc.out.curlRPinkyTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRPinkyTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_r_bind_fk_follow/R_PinkyCup/R_PinkyMeta/R_PinkyBase/R_PinkyMid/R_PinkyTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRThumbBase"
+        {
+            uniform string brain:id = "townNpc.out.curlRThumbBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRThumbBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_r_bind_fk_follow/R_ThumbMeta/R_ThumbBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRThumbMid"
+        {
+            uniform string brain:id = "townNpc.out.curlRThumbMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRThumbMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_r_bind_fk_follow/R_ThumbMeta/R_ThumbBase/R_ThumbMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRThumbTip"
+        {
+            uniform string brain:id = "townNpc.out.curlRThumbTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRThumbTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_r_bind_fk_follow/R_ThumbMeta/R_ThumbBase/R_ThumbMid/R_ThumbTip.avars:rz>
             uniform token brain:targetKind = "hostInput"
         }
 

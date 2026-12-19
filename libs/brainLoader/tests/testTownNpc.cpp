@@ -242,8 +242,16 @@ main(int argc, char **argv)
     CHECK(maxFoot > 20 && maxFoot <= 22.01f);  // the clip's half stride
     CHECK(minFoot < -20 && minFoot >= -22.01f);
     CHECK(maxLift > 8 && maxLift <= 9.01f);    // the clip's 9 cm lift
-    CHECK(maxArm > 20 && maxArm <= 25.01f);
+    CHECK(maxArm > 12 && maxArm <= 14.01f);  // a gentle swing
     CHECK_EQ(written(armDownL), 38.0f);
+    // Relaxed hands: every finger joint holds its small curl.
+    const uint32_t curl = rigInputOf("CurlLMiddleMid");
+    CHECK(curl != kNone);
+    CHECK_EQ(written(curl), 22.0f);
+    // The arms turn in so the palms face the thighs.
+    const uint32_t twist = rigInputOf("ArmTwistL");
+    CHECK(twist != kNone);
+    CHECK_EQ(written(twist), 40.0f);
     CHECK(written(bodyY) < -2); // walking lowers the body
 
     // Arrives inside 1.2 m and works: the Arrived event carries the errand.
