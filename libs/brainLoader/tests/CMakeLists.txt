@@ -74,6 +74,12 @@ if (TARGET brainRuntime)
         "${_brainLoader_examples}/town/town_npc.usda"
         "${_brainLoader_examples}/town/biped_rig_table.json")
 
+    brain_loader_test(brainLoaderTownUsdview testTownUsdview.cpp)
+    brain_loader_add_test(brainLoaderTownUsdview
+        "${_brainLoader_examples}/usdview/town_npc_usdview.usda"
+        "${_brainLoader_examples}/usdview/town_set.usda"
+        "${_brainLoader_examples}/usdview/biped_rig_table.json")
+
     if (TARGET brainRobot)
         brain_loader_test(brainLoaderRobot testRobot.cpp)
         target_link_libraries(brainLoaderRobotTest PRIVATE brainRobot)
