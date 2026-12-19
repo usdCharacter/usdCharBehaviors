@@ -1,0 +1,3359 @@
+#usda 1.0
+(
+    """
+    The townsperson of examples/town, host-free, for usdview: the same
+    daily round (Home, Well, Market, Smithy, Tavern), procedural walk,
+    relaxed hands and work gestures, with what the game gave it computed
+    inside the brain instead. Written by make_town_usdview.py from
+    examples/town/town_npc.usda; edit that script, not this file.
+
+    - Clock: from 05:36, 0.2 game hours a second (timer.elapsed).
+    - Body: velocity = the steer turned from the body's frame to the
+      stage's by the heading, times 140 cm/s, eased; position = its sum
+      over the ticks. The position drives Main.avars:tx and tz; Heading
+      still drives Main.avars:ry.
+    - Places: fixed points (town_set.usda marks them); the \"path\" to each
+      is the straight line, in the body's frame, and its length.
+
+    Run it under brainImaging over usdRig's biped:
+
+        bin/usdview_town.sh <usdRig>/examples/biped/Biped.usda
+
+    The brain ticks on usdview's timeline (brain/time), 60 times a second
+    of stage time; play forward from the start frame.
+"""
+    defaultPrim = "Biped"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+over "Biped"
+{
+    def BrainRoot "Brain"
+    {
+        rel brain:entry = </Biped/Brain/Day>
+        uniform string brain:id = "townNpcView.brain"
+        rel brain:rig = </Biped/Rig>
+        uniform int brain:seed = 7
+        uniform double brain:tickRate = 60
+
+        def BrainIntentChannel "Errand"
+        {
+            uniform token brain:direction = "out"
+            uniform string brain:id = "townNpc.channel.errand"
+            uniform token brain:semantic = "custom"
+            rel brain:slot = </Biped/Brain/Memory.slot:errand>
+            uniform token brain:valueType = "float"
+        }
+
+        def BrainBlackboard "Memory"
+        {
+            uniform string brain:id = "townNpc.memory"
+            float slot:anvilLook = 20
+            float slot:armDownL = 38
+            float slot:armDownR = 38
+            float slot:clock = 5.6
+            float slot:clock.connect = </Biped/Brain/DayClock.outputs:result>
+            float slot:curlLIndexBase = 18
+            float slot:curlLIndexMid = 30
+            float slot:curlLIndexTip = 15
+            float slot:curlLMiddleBase = 22
+            float slot:curlLMiddleMid = 34
+            float slot:curlLMiddleTip = 18
+            float slot:curlLPinkyBase = 30
+            float slot:curlLPinkyMid = 40
+            float slot:curlLPinkyTip = 22
+            float slot:curlLRingBase = 26
+            float slot:curlLRingMid = 38
+            float slot:curlLRingTip = 20
+            float slot:curlLThumbBase = -15
+            float slot:curlLThumbMid = -15
+            float slot:curlLThumbTip = -5
+            float slot:curlRIndexBase = 18
+            float slot:curlRIndexMid = 30
+            float slot:curlRIndexTip = 15
+            float slot:curlRMiddleBase = 22
+            float slot:curlRMiddleMid = 34
+            float slot:curlRMiddleTip = 18
+            float slot:curlRPinkyBase = 30
+            float slot:curlRPinkyMid = 40
+            float slot:curlRPinkyTip = 22
+            float slot:curlRRingBase = 26
+            float slot:curlRRingMid = 38
+            float slot:curlRRingTip = 20
+            float slot:curlRThumbBase = -15
+            float slot:curlRThumbMid = -15
+            float slot:curlRThumbTip = -5
+            float slot:errand = 0
+            float slot:errand.connect = </Biped/Brain/ErrandIndex.outputs:result>
+            float slot:haulSpread = 12
+            float slot:heading = 0
+            float slot:heading.connect = </Biped/Brain/HeadingValue.outputs:result>
+            float slot:holdArm = -35
+            float slot:holdElbow = -70
+            float3 slot:homeCorner = (0, 0, 0)
+            float3 slot:homeCorner.connect = </Biped/Brain/HomeWay.outputs:result>
+            float slot:homePath = 100000
+            float slot:homePath.connect = </Biped/Brain/HomeDistance.outputs:result>
+            float3 slot:marketCorner = (0, 0, 0)
+            float3 slot:marketCorner.connect = </Biped/Brain/MarketWay.outputs:result>
+            float slot:marketPath = 100000
+            float slot:marketPath.connect = </Biped/Brain/MarketDistance.outputs:result>
+            float slot:posX = 0
+            float slot:posX.connect = </Biped/Brain/PX.outputs:result>
+            float slot:posZ = 0
+            float slot:posZ.connect = </Biped/Brain/PZ.outputs:result>
+            float slot:slump = 18
+            float3 slot:smithyCorner = (0, 0, 0)
+            float3 slot:smithyCorner.connect = </Biped/Brain/SmithyWay.outputs:result>
+            float slot:smithyPath = 100000
+            float slot:smithyPath.connect = </Biped/Brain/SmithyDistance.outputs:result>
+            float2 slot:steer = (0, 0)
+            float2 slot:steer.connect = </Biped/Brain/Steer.outputs:result>
+            float3 slot:tavernCorner = (0, 0, 0)
+            float3 slot:tavernCorner.connect = </Biped/Brain/TavernWay.outputs:result>
+            float slot:tavernPath = 100000
+            float slot:tavernPath.connect = </Biped/Brain/TavernDistance.outputs:result>
+            float slot:twistL = 40
+            float slot:twistR = 40
+            float2 slot:velocity = (0, 0)
+            float2 slot:velocity.connect = </Biped/Brain/BodyVelocity.outputs:result>
+            float3 slot:wellCorner = (0, 0, 0)
+            float3 slot:wellCorner.connect = </Biped/Brain/WellWay.outputs:result>
+            float slot:wellPath = 100000
+            float slot:wellPath.connect = </Biped/Brain/WellDistance.outputs:result>
+        }
+
+        def BrainLogicNode "AfterSix"
+        {
+            uniform string brain:id = "townNpc.node.afterSix"
+            uniform token brain:op = "compare.greaterEqual"
+            float inputs:a.connect = </Biped/Brain/Memory.slot:clock>
+            float inputs:b = 6
+            bool outputs:result
+        }
+
+        def BrainLogicNode "AfterEight"
+        {
+            uniform string brain:id = "townNpc.node.afterEight"
+            uniform token brain:op = "compare.greaterEqual"
+            float inputs:a.connect = </Biped/Brain/Memory.slot:clock>
+            float inputs:b = 8
+            bool outputs:result
+        }
+
+        def BrainLogicNode "AfterNoon"
+        {
+            uniform string brain:id = "townNpc.node.afterNoon"
+            uniform token brain:op = "compare.greaterEqual"
+            float inputs:a.connect = </Biped/Brain/Memory.slot:clock>
+            float inputs:b = 12
+            bool outputs:result
+        }
+
+        def BrainLogicNode "AfterFour"
+        {
+            uniform string brain:id = "townNpc.node.afterFour"
+            uniform token brain:op = "compare.greaterEqual"
+            float inputs:a.connect = </Biped/Brain/Memory.slot:clock>
+            float inputs:b = 16
+            bool outputs:result
+        }
+
+        def BrainLogicNode "AfterNine"
+        {
+            uniform string brain:id = "townNpc.node.afterNine"
+            uniform token brain:op = "compare.greaterEqual"
+            float inputs:a.connect = </Biped/Brain/Memory.slot:clock>
+            float inputs:b = 21
+            bool outputs:result
+        }
+
+        def BrainLogicNode "BeforeEight"
+        {
+            uniform string brain:id = "townNpc.node.beforeEight"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Biped/Brain/AfterEight.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "BeforeNoon"
+        {
+            uniform string brain:id = "townNpc.node.beforeNoon"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Biped/Brain/AfterNoon.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "BeforeFour"
+        {
+            uniform string brain:id = "townNpc.node.beforeFour"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Biped/Brain/AfterFour.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "BeforeNine"
+        {
+            uniform string brain:id = "townNpc.node.beforeNine"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Biped/Brain/AfterNine.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "BeforeSix"
+        {
+            uniform string brain:id = "townNpc.node.beforeSix"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Biped/Brain/AfterSix.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "WellTime"
+        {
+            uniform string brain:id = "townNpc.node.wellTime"
+            uniform token brain:op = "bool.and"
+            bool inputs:a.connect = </Biped/Brain/AfterSix.outputs:result>
+            bool inputs:b.connect = </Biped/Brain/BeforeEight.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "MarketTime"
+        {
+            uniform string brain:id = "townNpc.node.marketTime"
+            uniform token brain:op = "bool.and"
+            bool inputs:a.connect = </Biped/Brain/AfterEight.outputs:result>
+            bool inputs:b.connect = </Biped/Brain/BeforeNoon.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "SmithyTime"
+        {
+            uniform string brain:id = "townNpc.node.smithyTime"
+            uniform token brain:op = "bool.and"
+            bool inputs:a.connect = </Biped/Brain/AfterNoon.outputs:result>
+            bool inputs:b.connect = </Biped/Brain/BeforeFour.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "TavernTime"
+        {
+            uniform string brain:id = "townNpc.node.tavernTime"
+            uniform token brain:op = "bool.and"
+            bool inputs:a.connect = </Biped/Brain/AfterFour.outputs:result>
+            bool inputs:b.connect = </Biped/Brain/BeforeNine.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "HomeTime"
+        {
+            uniform string brain:id = "townNpc.node.homeTime"
+            uniform token brain:op = "bool.or"
+            bool inputs:a.connect = </Biped/Brain/BeforeSix.outputs:result>
+            bool inputs:b.connect = </Biped/Brain/AfterNine.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "HomeScore"
+        {
+            uniform string brain:id = "townNpc.node.homeScore"
+            uniform token brain:op = "math.select"
+            float inputs:a = 1
+            float inputs:b = 0
+            bool inputs:condition.connect = </Biped/Brain/HomeTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WellScore"
+        {
+            uniform string brain:id = "townNpc.node.wellScore"
+            uniform token brain:op = "math.select"
+            float inputs:a = 1
+            float inputs:b = 0
+            bool inputs:condition.connect = </Biped/Brain/WellTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "MarketScore"
+        {
+            uniform string brain:id = "townNpc.node.marketScore"
+            uniform token brain:op = "math.select"
+            float inputs:a = 1
+            float inputs:b = 0
+            bool inputs:condition.connect = </Biped/Brain/MarketTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SmithyScore"
+        {
+            uniform string brain:id = "townNpc.node.smithyScore"
+            uniform token brain:op = "math.select"
+            float inputs:a = 1
+            float inputs:b = 0
+            bool inputs:condition.connect = </Biped/Brain/SmithyTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TavernScore"
+        {
+            uniform string brain:id = "townNpc.node.tavernScore"
+            uniform token brain:op = "math.select"
+            float inputs:a = 1
+            float inputs:b = 0
+            bool inputs:condition.connect = </Biped/Brain/TavernTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "ErrandUptoTavern"
+        {
+            uniform string brain:id = "townNpc.node.errandUptoTavern"
+            uniform token brain:op = "math.select"
+            float inputs:a = 4
+            float inputs:b = 0
+            bool inputs:condition.connect = </Biped/Brain/TavernTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "ErrandUptoSmithy"
+        {
+            uniform string brain:id = "townNpc.node.errandUptoSmithy"
+            uniform token brain:op = "math.select"
+            float inputs:a = 3
+            float inputs:b.connect = </Biped/Brain/ErrandUptoTavern.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/SmithyTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "ErrandUptoMarket"
+        {
+            uniform string brain:id = "townNpc.node.errandUptoMarket"
+            uniform token brain:op = "math.select"
+            float inputs:a = 2
+            float inputs:b.connect = </Biped/Brain/ErrandUptoSmithy.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/MarketTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "ErrandIndex"
+        {
+            uniform string brain:id = "townNpc.node.errand"
+            uniform token brain:op = "math.select"
+            float inputs:a = 1
+            float inputs:b.connect = </Biped/Brain/ErrandUptoMarket.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/WellTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "PathUptoTavern"
+        {
+            uniform string brain:id = "townNpc.node.pathUptoTavern"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/Memory.slot:tavernPath>
+            float inputs:b.connect = </Biped/Brain/Memory.slot:homePath>
+            bool inputs:condition.connect = </Biped/Brain/TavernTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "PathUptoSmithy"
+        {
+            uniform string brain:id = "townNpc.node.pathUptoSmithy"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/Memory.slot:smithyPath>
+            float inputs:b.connect = </Biped/Brain/PathUptoTavern.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/SmithyTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "PathUptoMarket"
+        {
+            uniform string brain:id = "townNpc.node.pathUptoMarket"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/Memory.slot:marketPath>
+            float inputs:b.connect = </Biped/Brain/PathUptoSmithy.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/MarketTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Path"
+        {
+            uniform string brain:id = "townNpc.node.path"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/Memory.slot:wellPath>
+            float inputs:b.connect = </Biped/Brain/PathUptoMarket.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/WellTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HomeStep"
+        {
+            uniform string brain:id = "townNpc.node.homeStep"
+            uniform token brain:op = "vec.break3"
+            float3 inputs:a.connect = </Biped/Brain/Memory.slot:homeCorner>
+            float outputs:x
+            float outputs:y
+            float outputs:z
+        }
+
+        def BrainLogicNode "WellStep"
+        {
+            uniform string brain:id = "townNpc.node.wellStep"
+            uniform token brain:op = "vec.break3"
+            float3 inputs:a.connect = </Biped/Brain/Memory.slot:wellCorner>
+            float outputs:x
+            float outputs:y
+            float outputs:z
+        }
+
+        def BrainLogicNode "MarketStep"
+        {
+            uniform string brain:id = "townNpc.node.marketStep"
+            uniform token brain:op = "vec.break3"
+            float3 inputs:a.connect = </Biped/Brain/Memory.slot:marketCorner>
+            float outputs:x
+            float outputs:y
+            float outputs:z
+        }
+
+        def BrainLogicNode "SmithyStep"
+        {
+            uniform string brain:id = "townNpc.node.smithyStep"
+            uniform token brain:op = "vec.break3"
+            float3 inputs:a.connect = </Biped/Brain/Memory.slot:smithyCorner>
+            float outputs:x
+            float outputs:y
+            float outputs:z
+        }
+
+        def BrainLogicNode "TavernStep"
+        {
+            uniform string brain:id = "townNpc.node.tavernStep"
+            uniform token brain:op = "vec.break3"
+            float3 inputs:a.connect = </Biped/Brain/Memory.slot:tavernCorner>
+            float outputs:x
+            float outputs:y
+            float outputs:z
+        }
+
+        def BrainLogicNode "CornerXUptoTavern"
+        {
+            uniform string brain:id = "townNpc.node.cornerXUptoTavern"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/TavernStep.outputs:x>
+            float inputs:b.connect = </Biped/Brain/HomeStep.outputs:x>
+            bool inputs:condition.connect = </Biped/Brain/TavernTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "CornerXUptoSmithy"
+        {
+            uniform string brain:id = "townNpc.node.cornerXUptoSmithy"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/SmithyStep.outputs:x>
+            float inputs:b.connect = </Biped/Brain/CornerXUptoTavern.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/SmithyTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "CornerXUptoMarket"
+        {
+            uniform string brain:id = "townNpc.node.cornerXUptoMarket"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/MarketStep.outputs:x>
+            float inputs:b.connect = </Biped/Brain/CornerXUptoSmithy.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/MarketTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "CornerX"
+        {
+            uniform string brain:id = "townNpc.node.cornerX"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/WellStep.outputs:x>
+            float inputs:b.connect = </Biped/Brain/CornerXUptoMarket.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/WellTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "CornerZUptoTavern"
+        {
+            uniform string brain:id = "townNpc.node.cornerZUptoTavern"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/TavernStep.outputs:z>
+            float inputs:b.connect = </Biped/Brain/HomeStep.outputs:z>
+            bool inputs:condition.connect = </Biped/Brain/TavernTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "CornerZUptoSmithy"
+        {
+            uniform string brain:id = "townNpc.node.cornerZUptoSmithy"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/SmithyStep.outputs:z>
+            float inputs:b.connect = </Biped/Brain/CornerZUptoTavern.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/SmithyTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "CornerZUptoMarket"
+        {
+            uniform string brain:id = "townNpc.node.cornerZUptoMarket"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/MarketStep.outputs:z>
+            float inputs:b.connect = </Biped/Brain/CornerZUptoSmithy.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/MarketTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "CornerZ"
+        {
+            uniform string brain:id = "townNpc.node.cornerZ"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/WellStep.outputs:z>
+            float inputs:b.connect = </Biped/Brain/CornerZUptoMarket.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/WellTime.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Near"
+        {
+            uniform string brain:id = "townNpc.node.near"
+            uniform token brain:op = "compare.less"
+            float inputs:a.connect = </Biped/Brain/Path.outputs:result>
+            float inputs:b = 120
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Far"
+        {
+            uniform string brain:id = "townNpc.node.far"
+            uniform token brain:op = "compare.greater"
+            float inputs:a.connect = </Biped/Brain/Path.outputs:result>
+            float inputs:b = 250
+            bool outputs:result
+        }
+
+        def BrainLogicNode "ArrivedLatch"
+        {
+            uniform string brain:id = "townNpc.node.arrived"
+            uniform token brain:op = "bool.latch"
+            bool inputs:reset.connect = </Biped/Brain/Far.outputs:result>
+            bool inputs:set.connect = </Biped/Brain/Near.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Walking"
+        {
+            uniform string brain:id = "townNpc.node.walking"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </Biped/Brain/ArrivedLatch.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "CornerFlat"
+        {
+            uniform string brain:id = "townNpc.node.cornerFlat"
+            uniform token brain:op = "vec.make2"
+            float inputs:x.connect = </Biped/Brain/CornerX.outputs:result>
+            float inputs:y.connect = </Biped/Brain/CornerZ.outputs:result>
+            float2 outputs:result
+        }
+
+        def BrainLogicNode "CornerDistance"
+        {
+            uniform string brain:id = "townNpc.node.cornerDistance"
+            uniform token brain:op = "vec.length2"
+            float2 inputs:a.connect = </Biped/Brain/CornerFlat.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "CornerScale"
+        {
+            uniform string brain:id = "townNpc.node.cornerScale"
+            uniform token brain:op = "math.div"
+            float inputs:a = 1
+            float inputs:b.connect = </Biped/Brain/CornerDistance.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Direction"
+        {
+            uniform string brain:id = "townNpc.node.direction"
+            uniform token brain:op = "vec.scale2"
+            float2 inputs:a.connect = </Biped/Brain/CornerFlat.outputs:result>
+            float inputs:b.connect = </Biped/Brain/CornerScale.outputs:result>
+            float2 outputs:result
+        }
+
+        def BrainLogicNode "Approach"
+        {
+            uniform string brain:id = "townNpc.node.approach"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/Path.outputs:result>
+            float inputs:b = 60
+            float outputs:result
+        }
+
+        def BrainLogicNode "ApproachFraction"
+        {
+            uniform string brain:id = "townNpc.node.approachFraction"
+            uniform token brain:op = "math.div"
+            float inputs:a.connect = </Biped/Brain/Approach.outputs:result>
+            float inputs:b = 200
+            float outputs:result
+        }
+
+        def BrainLogicNode "Pace"
+        {
+            uniform string brain:id = "townNpc.node.pace"
+            uniform token brain:op = "math.clamp"
+            float inputs:a.connect = </Biped/Brain/ApproachFraction.outputs:result>
+            float inputs:max = 1
+            float inputs:min = 0.35
+            float outputs:result
+        }
+
+        def BrainLogicNode "Drive"
+        {
+            uniform string brain:id = "townNpc.node.drive"
+            uniform token brain:op = "math.select"
+            float inputs:a = 0
+            float inputs:b.connect = </Biped/Brain/Pace.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/ArrivedLatch.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Steer"
+        {
+            uniform string brain:id = "townNpc.node.steer"
+            uniform token brain:op = "vec.scale2"
+            float2 inputs:a.connect = </Biped/Brain/Direction.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Drive.outputs:result>
+            float2 outputs:result
+        }
+
+        def BrainLogicNode "Ground"
+        {
+            uniform string brain:id = "townNpc.node.ground"
+            uniform token brain:op = "vec.break2"
+            float2 inputs:a.connect = </Biped/Brain/Memory.slot:velocity>
+            float outputs:x
+            float outputs:y
+        }
+
+        def BrainLogicNode "Speed"
+        {
+            uniform string brain:id = "townNpc.node.speed"
+            uniform token brain:op = "vec.length2"
+            float2 inputs:a.connect = </Biped/Brain/Memory.slot:velocity>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SpeedWeight"
+        {
+            uniform string brain:id = "townNpc.node.speedWeight"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Speed.outputs:result>
+            float inputs:b = 0.0125
+            float outputs:result
+        }
+
+        def BrainLogicNode "Amount"
+        {
+            uniform string brain:id = "townNpc.node.amount"
+            uniform token brain:op = "math.clamp"
+            float inputs:a.connect = </Biped/Brain/SpeedWeight.outputs:result>
+            float inputs:max = 1
+            float inputs:min = 0
+            float outputs:result
+        }
+
+        def BrainLogicNode "StrideRaw"
+        {
+            uniform string brain:id = "townNpc.node.strideRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Speed.outputs:result>
+            float inputs:b = 0.25
+            float outputs:result
+        }
+
+        def BrainLogicNode "Stride"
+        {
+            uniform string brain:id = "townNpc.node.stride"
+            uniform token brain:op = "math.min"
+            float inputs:a.connect = </Biped/Brain/StrideRaw.outputs:result>
+            float inputs:b = 22
+            float outputs:result
+        }
+
+        def BrainLogicNode "CadenceRaw"
+        {
+            uniform string brain:id = "townNpc.node.cadenceRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Speed.outputs:result>
+            float inputs:b = 0.0113636
+            float outputs:result
+        }
+
+        def BrainLogicNode "Cadence"
+        {
+            uniform string brain:id = "townNpc.node.cadence"
+            uniform token brain:op = "math.max"
+            float inputs:a.connect = </Biped/Brain/CadenceRaw.outputs:result>
+            float inputs:b = 1
+            float outputs:result
+        }
+
+        def BrainLogicNode "PhaseStep"
+        {
+            uniform string brain:id = "townNpc.node.phaseStep"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Cadence.outputs:result>
+            float inputs:b = 0.0166667
+            float outputs:result
+        }
+
+        def BrainLogicNode "LastPhase"
+        {
+            uniform string brain:id = "townNpc.node.lastPhase"
+            uniform token brain:op = "delay.float"
+            float inputs:a.connect = </Biped/Brain/Phase.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "PhaseSum"
+        {
+            uniform string brain:id = "townNpc.node.phaseSum"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/LastPhase.outputs:result>
+            float inputs:b.connect = </Biped/Brain/PhaseStep.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Phase"
+        {
+            uniform string brain:id = "townNpc.node.phase"
+            uniform token brain:op = "math.wrap"
+            float inputs:a.connect = </Biped/Brain/PhaseSum.outputs:result>
+            float inputs:max = 1
+            float inputs:min = 0
+            float outputs:result
+        }
+
+        def BrainLogicNode "Angle"
+        {
+            uniform string brain:id = "townNpc.node.angle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Phase.outputs:result>
+            float inputs:b = 6.2831855
+            float outputs:result
+        }
+
+        def BrainLogicNode "Cos1"
+        {
+            uniform string brain:id = "townNpc.node.cos1"
+            uniform token brain:op = "math.cos"
+            float inputs:a.connect = </Biped/Brain/Angle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Sin1"
+        {
+            uniform string brain:id = "townNpc.node.sin1"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/Angle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Angle2"
+        {
+            uniform string brain:id = "townNpc.node.angle2"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Phase.outputs:result>
+            float inputs:b = 12.566371
+            float outputs:result
+        }
+
+        def BrainLogicNode "Cos2"
+        {
+            uniform string brain:id = "townNpc.node.cos2"
+            uniform token brain:op = "math.cos"
+            float inputs:a.connect = </Biped/Brain/Angle2.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "LStance"
+        {
+            uniform string brain:id = "townNpc.node.lStance"
+            uniform token brain:op = "compare.less"
+            float inputs:a.connect = </Biped/Brain/Phase.outputs:result>
+            float inputs:b = 0.5
+            bool outputs:result
+        }
+
+        def BrainLogicNode "LSlideRaw"
+        {
+            uniform string brain:id = "townNpc.node.lSlideRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Phase.outputs:result>
+            float inputs:b = -4
+            float outputs:result
+        }
+
+        def BrainLogicNode "LSlide"
+        {
+            uniform string brain:id = "townNpc.node.lSlide"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/LSlideRaw.outputs:result>
+            float inputs:b = 1
+            float outputs:result
+        }
+
+        def BrainLogicNode "LStanceZ"
+        {
+            uniform string brain:id = "townNpc.node.lStanceZ"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/LSlide.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Stride.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "LSwingRaw"
+        {
+            uniform string brain:id = "townNpc.node.lSwingRaw"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/Phase.outputs:result>
+            float inputs:b = 0.5
+            float outputs:result
+        }
+
+        def BrainLogicNode "LSwing"
+        {
+            uniform string brain:id = "townNpc.node.lSwing"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/LSwingRaw.outputs:result>
+            float inputs:b = 2
+            float outputs:result
+        }
+
+        def BrainLogicNode "LSwingAngle"
+        {
+            uniform string brain:id = "townNpc.node.lSwingAngle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/LSwing.outputs:result>
+            float inputs:b = 3.1415927
+            float outputs:result
+        }
+
+        def BrainLogicNode "LSwingCos"
+        {
+            uniform string brain:id = "townNpc.node.lSwingCos"
+            uniform token brain:op = "math.cos"
+            float inputs:a.connect = </Biped/Brain/LSwingAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "LSwingSin"
+        {
+            uniform string brain:id = "townNpc.node.lSwingSin"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/LSwingAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "LSwingZRaw"
+        {
+            uniform string brain:id = "townNpc.node.lSwingZRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/LSwingCos.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Stride.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "LSwingZ"
+        {
+            uniform string brain:id = "townNpc.node.lSwingZ"
+            uniform token brain:op = "math.neg"
+            float inputs:a.connect = </Biped/Brain/LSwingZRaw.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "LFootZ"
+        {
+            uniform string brain:id = "townNpc.node.lFootZ"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/LStanceZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/LSwingZ.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/LStance.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "LLiftRaw"
+        {
+            uniform string brain:id = "townNpc.node.lLiftRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/LSwingSin.outputs:result>
+            float inputs:b = 9
+            float outputs:result
+        }
+
+        def BrainLogicNode "LLifted"
+        {
+            uniform string brain:id = "townNpc.node.lLifted"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/LLiftRaw.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Amount.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "LFootY"
+        {
+            uniform string brain:id = "townNpc.node.lFootY"
+            uniform token brain:op = "math.select"
+            float inputs:a = 0
+            float inputs:b.connect = </Biped/Brain/LLifted.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/LStance.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "LToeAngle"
+        {
+            uniform string brain:id = "townNpc.node.lToeAngle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/LSwingAngle.outputs:result>
+            float inputs:b = 2
+            float outputs:result
+        }
+
+        def BrainLogicNode "LToeSin"
+        {
+            uniform string brain:id = "townNpc.node.lToeSin"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/LToeAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "LToeRaw"
+        {
+            uniform string brain:id = "townNpc.node.lToeRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/LToeSin.outputs:result>
+            float inputs:b = 22
+            float outputs:result
+        }
+
+        def BrainLogicNode "LToed"
+        {
+            uniform string brain:id = "townNpc.node.lToed"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/LToeRaw.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Amount.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "LFootPitchValue"
+        {
+            uniform string brain:id = "townNpc.node.lFootPitch"
+            uniform token brain:op = "math.select"
+            float inputs:a = 0
+            float inputs:b.connect = </Biped/Brain/LToed.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/LStance.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "PhaseROffset"
+        {
+            uniform string brain:id = "townNpc.node.phaseROffset"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/Phase.outputs:result>
+            float inputs:b = 0.5
+            float outputs:result
+        }
+
+        def BrainLogicNode "PhaseROwn"
+        {
+            uniform string brain:id = "townNpc.node.phaseROwn"
+            uniform token brain:op = "math.wrap"
+            float inputs:a.connect = </Biped/Brain/PhaseROffset.outputs:result>
+            float inputs:max = 1
+            float inputs:min = 0
+            float outputs:result
+        }
+
+        def BrainLogicNode "RStance"
+        {
+            uniform string brain:id = "townNpc.node.rStance"
+            uniform token brain:op = "compare.less"
+            float inputs:a.connect = </Biped/Brain/PhaseROwn.outputs:result>
+            float inputs:b = 0.5
+            bool outputs:result
+        }
+
+        def BrainLogicNode "RSlideRaw"
+        {
+            uniform string brain:id = "townNpc.node.rSlideRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/PhaseROwn.outputs:result>
+            float inputs:b = -4
+            float outputs:result
+        }
+
+        def BrainLogicNode "RSlide"
+        {
+            uniform string brain:id = "townNpc.node.rSlide"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/RSlideRaw.outputs:result>
+            float inputs:b = 1
+            float outputs:result
+        }
+
+        def BrainLogicNode "RStanceZ"
+        {
+            uniform string brain:id = "townNpc.node.rStanceZ"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/RSlide.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Stride.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "RSwingRaw"
+        {
+            uniform string brain:id = "townNpc.node.rSwingRaw"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/PhaseROwn.outputs:result>
+            float inputs:b = 0.5
+            float outputs:result
+        }
+
+        def BrainLogicNode "RSwing"
+        {
+            uniform string brain:id = "townNpc.node.rSwing"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/RSwingRaw.outputs:result>
+            float inputs:b = 2
+            float outputs:result
+        }
+
+        def BrainLogicNode "RSwingAngle"
+        {
+            uniform string brain:id = "townNpc.node.rSwingAngle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/RSwing.outputs:result>
+            float inputs:b = 3.1415927
+            float outputs:result
+        }
+
+        def BrainLogicNode "RSwingCos"
+        {
+            uniform string brain:id = "townNpc.node.rSwingCos"
+            uniform token brain:op = "math.cos"
+            float inputs:a.connect = </Biped/Brain/RSwingAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "RSwingSin"
+        {
+            uniform string brain:id = "townNpc.node.rSwingSin"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/RSwingAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "RSwingZRaw"
+        {
+            uniform string brain:id = "townNpc.node.rSwingZRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/RSwingCos.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Stride.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "RSwingZ"
+        {
+            uniform string brain:id = "townNpc.node.rSwingZ"
+            uniform token brain:op = "math.neg"
+            float inputs:a.connect = </Biped/Brain/RSwingZRaw.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "RFootZ"
+        {
+            uniform string brain:id = "townNpc.node.rFootZ"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/RStanceZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/RSwingZ.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/RStance.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "RLiftRaw"
+        {
+            uniform string brain:id = "townNpc.node.rLiftRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/RSwingSin.outputs:result>
+            float inputs:b = 9
+            float outputs:result
+        }
+
+        def BrainLogicNode "RLifted"
+        {
+            uniform string brain:id = "townNpc.node.rLifted"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/RLiftRaw.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Amount.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "RFootY"
+        {
+            uniform string brain:id = "townNpc.node.rFootY"
+            uniform token brain:op = "math.select"
+            float inputs:a = 0
+            float inputs:b.connect = </Biped/Brain/RLifted.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/RStance.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "RToeAngle"
+        {
+            uniform string brain:id = "townNpc.node.rToeAngle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/RSwingAngle.outputs:result>
+            float inputs:b = 2
+            float outputs:result
+        }
+
+        def BrainLogicNode "RToeSin"
+        {
+            uniform string brain:id = "townNpc.node.rToeSin"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/RToeAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "RToeRaw"
+        {
+            uniform string brain:id = "townNpc.node.rToeRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/RToeSin.outputs:result>
+            float inputs:b = 22
+            float outputs:result
+        }
+
+        def BrainLogicNode "RToed"
+        {
+            uniform string brain:id = "townNpc.node.rToed"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/RToeRaw.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Amount.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "RFootPitchValue"
+        {
+            uniform string brain:id = "townNpc.node.rFootPitch"
+            uniform token brain:op = "math.select"
+            float inputs:a = 0
+            float inputs:b.connect = </Biped/Brain/RToed.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/RStance.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "BobWave"
+        {
+            uniform string brain:id = "townNpc.node.bobWave"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Cos2.outputs:result>
+            float inputs:b = -1
+            float outputs:result
+        }
+
+        def BrainLogicNode "BobSum"
+        {
+            uniform string brain:id = "townNpc.node.bobSum"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/BobWave.outputs:result>
+            float inputs:b = 3.2
+            float outputs:result
+        }
+
+        def BrainLogicNode "BodyY"
+        {
+            uniform string brain:id = "townNpc.node.bodyY"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/BobSum.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Amount.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SwayRaw"
+        {
+            uniform string brain:id = "townNpc.node.swayRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Sin1.outputs:result>
+            float inputs:b = 1.5
+            float outputs:result
+        }
+
+        def BrainLogicNode "BodyX"
+        {
+            uniform string brain:id = "townNpc.node.bodyX"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SwayRaw.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Amount.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TwistRaw"
+        {
+            uniform string brain:id = "townNpc.node.twistRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Cos1.outputs:result>
+            float inputs:b = -6
+            float outputs:result
+        }
+
+        def BrainLogicNode "BodyTwistValue"
+        {
+            uniform string brain:id = "townNpc.node.bodyTwist"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/TwistRaw.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Amount.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "BodyLeanValue"
+        {
+            uniform string brain:id = "townNpc.node.bodyLean"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Amount.outputs:result>
+            float inputs:b = 4
+            float outputs:result
+        }
+
+        def BrainLogicNode "ChestRaw"
+        {
+            uniform string brain:id = "townNpc.node.chestRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Cos1.outputs:result>
+            float inputs:b = 6
+            float outputs:result
+        }
+
+        def BrainLogicNode "ChestTwistValue"
+        {
+            uniform string brain:id = "townNpc.node.chestTwist"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/ChestRaw.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Amount.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SwingRaw"
+        {
+            uniform string brain:id = "townNpc.node.swingRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Cos1.outputs:result>
+            float inputs:b.connect = </Biped/Brain/Amount.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "ArmSwingLValue"
+        {
+            uniform string brain:id = "townNpc.node.armSwingL"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SwingRaw.outputs:result>
+            float inputs:b = 14
+            float outputs:result
+        }
+
+        def BrainLogicNode "ArmSwingRValue"
+        {
+            uniform string brain:id = "townNpc.node.armSwingR"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SwingRaw.outputs:result>
+            float inputs:b = -14
+            float outputs:result
+        }
+
+        def BrainLogicNode "ElbowWave"
+        {
+            uniform string brain:id = "townNpc.node.elbowWave"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SwingRaw.outputs:result>
+            float inputs:b = 10
+            float outputs:result
+        }
+
+        def BrainLogicNode "ElbowLValue"
+        {
+            uniform string brain:id = "townNpc.node.elbowL"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/ElbowWave.outputs:result>
+            float inputs:b = 16
+            float outputs:result
+        }
+
+        def BrainLogicNode "ElbowRValue"
+        {
+            uniform string brain:id = "townNpc.node.elbowR"
+            uniform token brain:op = "math.sub"
+            float inputs:a = -16
+            float inputs:b.connect = </Biped/Brain/ElbowWave.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Moving"
+        {
+            uniform string brain:id = "townNpc.node.moving"
+            uniform token brain:op = "compare.greater"
+            float inputs:a.connect = </Biped/Brain/Speed.outputs:result>
+            float inputs:b = 10
+            bool outputs:result
+        }
+
+        def BrainLogicNode "TravelAngle"
+        {
+            uniform string brain:id = "townNpc.node.travelAngle"
+            uniform token brain:op = "math.atan2"
+            float inputs:x.connect = </Biped/Brain/Ground.outputs:y>
+            float inputs:y.connect = </Biped/Brain/Ground.outputs:x>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TravelDegrees"
+        {
+            uniform string brain:id = "townNpc.node.travelDegrees"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/TravelAngle.outputs:result>
+            float inputs:b = 57.29578
+            float outputs:result
+        }
+
+        def BrainLogicNode "LastHeading"
+        {
+            uniform string brain:id = "townNpc.node.lastHeading"
+            uniform token brain:op = "delay.float"
+            float inputs:a.connect = </Biped/Brain/HeadingValue.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Wanted"
+        {
+            uniform string brain:id = "townNpc.node.wanted"
+            uniform token brain:op = "math.select"
+            float inputs:a.connect = </Biped/Brain/TravelDegrees.outputs:result>
+            float inputs:b.connect = </Biped/Brain/LastHeading.outputs:result>
+            bool inputs:condition.connect = </Biped/Brain/Moving.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TurnRaw"
+        {
+            uniform string brain:id = "townNpc.node.turnRaw"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/Wanted.outputs:result>
+            float inputs:b.connect = </Biped/Brain/LastHeading.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Turn"
+        {
+            uniform string brain:id = "townNpc.node.turn"
+            uniform token brain:op = "math.wrap"
+            float inputs:a.connect = </Biped/Brain/TurnRaw.outputs:result>
+            float inputs:max = 180
+            float inputs:min = -180
+            float outputs:result
+        }
+
+        def BrainLogicNode "TurnStep"
+        {
+            uniform string brain:id = "townNpc.node.turnStep"
+            uniform token brain:op = "math.clamp"
+            float inputs:a.connect = </Biped/Brain/Turn.outputs:result>
+            float inputs:max = 6
+            float inputs:min = -6
+            float outputs:result
+        }
+
+        def BrainLogicNode "HeadingSum"
+        {
+            uniform string brain:id = "townNpc.node.headingSum"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/LastHeading.outputs:result>
+            float inputs:b.connect = </Biped/Brain/TurnStep.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HeadingValue"
+        {
+            uniform string brain:id = "townNpc.node.heading"
+            uniform token brain:op = "math.wrap"
+            float inputs:a.connect = </Biped/Brain/HeadingSum.outputs:result>
+            float inputs:max = 180
+            float inputs:min = -180
+            float outputs:result
+        }
+
+        def BrainLogicNode "WorkTime"
+        {
+            uniform string brain:id = "townNpc.node.workTime"
+            uniform token brain:op = "timer.elapsed"
+            bool inputs:a.connect = </Biped/Brain/ArrivedLatch.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HaulAngle"
+        {
+            uniform string brain:id = "townNpc.node.haulAngle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WorkTime.outputs:result>
+            float inputs:b = 3.1415927
+            float outputs:result
+        }
+
+        def BrainLogicNode "HaulSin"
+        {
+            uniform string brain:id = "townNpc.node.haulSin"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/HaulAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HaulHalf"
+        {
+            uniform string brain:id = "townNpc.node.haulHalf"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/HaulSin.outputs:result>
+            float inputs:b = 0.5
+            float outputs:result
+        }
+
+        def BrainLogicNode "Haul"
+        {
+            uniform string brain:id = "townNpc.node.haul"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/HaulHalf.outputs:result>
+            float inputs:b = 0.5
+            float outputs:result
+        }
+
+        def BrainLogicNode "HaulArmRaw"
+        {
+            uniform string brain:id = "townNpc.node.haulArmRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Haul.outputs:result>
+            float inputs:b = 40
+            float outputs:result
+        }
+
+        def BrainLogicNode "HaulArm"
+        {
+            uniform string brain:id = "townNpc.node.haulArm"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/HaulArmRaw.outputs:result>
+            float inputs:b = 75
+            float outputs:result
+        }
+
+        def BrainLogicNode "HaulElbowRaw"
+        {
+            uniform string brain:id = "townNpc.node.haulElbowRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Haul.outputs:result>
+            float inputs:b = -50
+            float outputs:result
+        }
+
+        def BrainLogicNode "HaulElbowL"
+        {
+            uniform string brain:id = "townNpc.node.haulElbowL"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/HaulElbowRaw.outputs:result>
+            float inputs:b = 40
+            float outputs:result
+        }
+
+        def BrainLogicNode "BrowseAngle"
+        {
+            uniform string brain:id = "townNpc.node.browseAngle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WorkTime.outputs:result>
+            float inputs:b = 1.2566371
+            float outputs:result
+        }
+
+        def BrainLogicNode "BrowseSin"
+        {
+            uniform string brain:id = "townNpc.node.browseSin"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/BrowseAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "BrowseLook"
+        {
+            uniform string brain:id = "townNpc.node.browseLook"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/BrowseSin.outputs:result>
+            float inputs:b = 35
+            float outputs:result
+        }
+
+        def BrainLogicNode "BrowseChest"
+        {
+            uniform string brain:id = "townNpc.node.browseChest"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/BrowseSin.outputs:result>
+            float inputs:b = 12
+            float outputs:result
+        }
+
+        def BrainLogicNode "HammerAngle"
+        {
+            uniform string brain:id = "townNpc.node.hammerAngle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WorkTime.outputs:result>
+            float inputs:b = 7.8539815
+            float outputs:result
+        }
+
+        def BrainLogicNode "HammerSin"
+        {
+            uniform string brain:id = "townNpc.node.hammerSin"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/HammerAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HammerHalf"
+        {
+            uniform string brain:id = "townNpc.node.hammerHalf"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/HammerSin.outputs:result>
+            float inputs:b = 0.5
+            float outputs:result
+        }
+
+        def BrainLogicNode "Hammer"
+        {
+            uniform string brain:id = "townNpc.node.hammer"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/HammerHalf.outputs:result>
+            float inputs:b = 0.5
+            float outputs:result
+        }
+
+        def BrainLogicNode "HammerArmRaw"
+        {
+            uniform string brain:id = "townNpc.node.hammerArmRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Hammer.outputs:result>
+            float inputs:b = -55
+            float outputs:result
+        }
+
+        def BrainLogicNode "HammerArm"
+        {
+            uniform string brain:id = "townNpc.node.hammerArm"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/HammerArmRaw.outputs:result>
+            float inputs:b = 30
+            float outputs:result
+        }
+
+        def BrainLogicNode "HammerElbowRaw"
+        {
+            uniform string brain:id = "townNpc.node.hammerElbowRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Hammer.outputs:result>
+            float inputs:b = -55
+            float outputs:result
+        }
+
+        def BrainLogicNode "HammerElbow"
+        {
+            uniform string brain:id = "townNpc.node.hammerElbow"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/HammerElbowRaw.outputs:result>
+            float inputs:b = 35
+            float outputs:result
+        }
+
+        def BrainLogicNode "DrinkAngle"
+        {
+            uniform string brain:id = "townNpc.node.drinkAngle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WorkTime.outputs:result>
+            float inputs:b = 1.5707963
+            float outputs:result
+        }
+
+        def BrainLogicNode "DrinkSin"
+        {
+            uniform string brain:id = "townNpc.node.drinkSin"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/DrinkAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "DrinkHalf"
+        {
+            uniform string brain:id = "townNpc.node.drinkHalf"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/DrinkSin.outputs:result>
+            float inputs:b = 0.5
+            float outputs:result
+        }
+
+        def BrainLogicNode "Drink"
+        {
+            uniform string brain:id = "townNpc.node.drink"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/DrinkHalf.outputs:result>
+            float inputs:b = 0.5
+            float outputs:result
+        }
+
+        def BrainLogicNode "DrinkArmRaw"
+        {
+            uniform string brain:id = "townNpc.node.drinkArmRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Drink.outputs:result>
+            float inputs:b = -45
+            float outputs:result
+        }
+
+        def BrainLogicNode "DrinkArm"
+        {
+            uniform string brain:id = "townNpc.node.drinkArm"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/DrinkArmRaw.outputs:result>
+            float inputs:b = 20
+            float outputs:result
+        }
+
+        def BrainLogicNode "DrinkElbowRaw"
+        {
+            uniform string brain:id = "townNpc.node.drinkElbowRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/Drink.outputs:result>
+            float inputs:b = -70
+            float outputs:result
+        }
+
+        def BrainLogicNode "DrinkElbow"
+        {
+            uniform string brain:id = "townNpc.node.drinkElbow"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/DrinkElbowRaw.outputs:result>
+            float inputs:b = 50
+            float outputs:result
+        }
+
+        def BrainLogicNode "NodAngle"
+        {
+            uniform string brain:id = "townNpc.node.nodAngle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WorkTime.outputs:result>
+            float inputs:b = 4.1887903
+            float outputs:result
+        }
+
+        def BrainLogicNode "NodSin"
+        {
+            uniform string brain:id = "townNpc.node.nodSin"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/NodAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Nod"
+        {
+            uniform string brain:id = "townNpc.node.nod"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/NodSin.outputs:result>
+            float inputs:b = 8
+            float outputs:result
+        }
+
+        def BrainLogicNode "BreathAngle"
+        {
+            uniform string brain:id = "townNpc.node.breathAngle"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WorkTime.outputs:result>
+            float inputs:b = 1.5707963
+            float outputs:result
+        }
+
+        def BrainLogicNode "BreathSin"
+        {
+            uniform string brain:id = "townNpc.node.breathSin"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/BreathAngle.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "BreathRaw"
+        {
+            uniform string brain:id = "townNpc.node.breathRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/BreathSin.outputs:result>
+            float inputs:b = 1.5
+            float outputs:result
+        }
+
+        def BrainLogicNode "SitDown"
+        {
+            uniform string brain:id = "townNpc.node.sitDown"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/BreathRaw.outputs:result>
+            float inputs:b = 38
+            float outputs:result
+        }
+
+        def BrainLogicNode "DozeRaw"
+        {
+            uniform string brain:id = "townNpc.node.dozeRaw"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/BreathSin.outputs:result>
+            float inputs:b = 3
+            float outputs:result
+        }
+
+        def BrainLogicNode "Doze"
+        {
+            uniform string brain:id = "townNpc.node.doze"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/DozeRaw.outputs:result>
+            float inputs:b = 22
+            float outputs:result
+        }
+
+        def BrainGoal "Home"
+        {
+            uniform double brain:commitTime = 0
+            rel brain:enter = </Biped/Brain/Day/Home>
+            uniform string brain:id = "townNpc.goal.home"
+            rel brain:score = </Biped/Brain/HomeScore.outputs:result>
+        }
+
+        def BrainGoal "Well"
+        {
+            uniform double brain:commitTime = 0
+            rel brain:enter = </Biped/Brain/Day/Well>
+            uniform string brain:id = "townNpc.goal.well"
+            rel brain:score = </Biped/Brain/WellScore.outputs:result>
+        }
+
+        def BrainGoal "Market"
+        {
+            uniform double brain:commitTime = 0
+            rel brain:enter = </Biped/Brain/Day/Market>
+            uniform string brain:id = "townNpc.goal.market"
+            rel brain:score = </Biped/Brain/MarketScore.outputs:result>
+        }
+
+        def BrainGoal "Smithy"
+        {
+            uniform double brain:commitTime = 0
+            rel brain:enter = </Biped/Brain/Day/Smithy>
+            uniform string brain:id = "townNpc.goal.smithy"
+            rel brain:score = </Biped/Brain/SmithyScore.outputs:result>
+        }
+
+        def BrainGoal "Tavern"
+        {
+            uniform double brain:commitTime = 0
+            rel brain:enter = </Biped/Brain/Day/Tavern>
+            uniform string brain:id = "townNpc.goal.tavern"
+            rel brain:score = </Biped/Brain/TavernScore.outputs:result>
+        }
+
+        def BrainStateMachine "Day"
+        {
+            uniform string brain:id = "townNpc.day"
+            rel brain:initial = </Biped/Brain/Day/Home>
+
+            def BrainState "Home"
+            {
+                uniform string brain:id = "townNpc.day.home"
+                uniform bool brain:resetOnEnter = 1
+
+                def BrainStateMachine "Errand"
+                {
+                    uniform string brain:id = "townNpc.day.home.errand"
+                    rel brain:initial = </Biped/Brain/Day/Home/Errand/Walk>
+
+                    def BrainState "Walk"
+                    {
+                        uniform string brain:id = "townNpc.day.home.walk"
+
+                        def BrainTransition "Arrive"
+                        {
+                            uniform double brain:blendTime = 0.4
+                            rel brain:guard = </Biped/Brain/ArrivedLatch.outputs:result>
+                            uniform string brain:id = "townNpc.day.home.walk.arrive"
+                            rel brain:to = </Biped/Brain/Day/Home/Errand/Work>
+                        }
+                    }
+
+                    def BrainState "Work"
+                    {
+                        uniform string brain:id = "townNpc.day.home.work"
+                        rel brain:onUpdate = [
+                            </Biped/Brain/HomeSit>,
+                            </Biped/Brain/HomeSlump>,
+                            </Biped/Brain/HomeDoze>,
+                        ]
+
+                        def BrainTransition "Leave"
+                        {
+                            uniform double brain:blendTime = 0.3
+                            rel brain:guard = </Biped/Brain/Walking.outputs:result>
+                            uniform string brain:id = "townNpc.day.home.work.leave"
+                            rel brain:to = </Biped/Brain/Day/Home/Errand/Walk>
+                        }
+                    }
+                }
+            }
+
+            def BrainState "Well"
+            {
+                uniform string brain:id = "townNpc.day.well"
+                uniform bool brain:resetOnEnter = 1
+
+                def BrainStateMachine "Errand"
+                {
+                    uniform string brain:id = "townNpc.day.well.errand"
+                    rel brain:initial = </Biped/Brain/Day/Well/Errand/Walk>
+
+                    def BrainState "Walk"
+                    {
+                        uniform string brain:id = "townNpc.day.well.walk"
+
+                        def BrainTransition "Arrive"
+                        {
+                            uniform double brain:blendTime = 0.4
+                            rel brain:guard = </Biped/Brain/ArrivedLatch.outputs:result>
+                            uniform string brain:id = "townNpc.day.well.walk.arrive"
+                            rel brain:to = </Biped/Brain/Day/Well/Errand/Work>
+                        }
+                    }
+
+                    def BrainState "Work"
+                    {
+                        uniform string brain:id = "townNpc.day.well.work"
+                        rel brain:onUpdate = [
+                            </Biped/Brain/WellArmL>,
+                            </Biped/Brain/WellArmR>,
+                            </Biped/Brain/WellElbowL>,
+                            </Biped/Brain/WellElbowR>,
+                            </Biped/Brain/WellSpreadL>,
+                            </Biped/Brain/WellSpreadR>,
+                        ]
+
+                        def BrainTransition "Leave"
+                        {
+                            uniform double brain:blendTime = 0.3
+                            rel brain:guard = </Biped/Brain/Walking.outputs:result>
+                            uniform string brain:id = "townNpc.day.well.work.leave"
+                            rel brain:to = </Biped/Brain/Day/Well/Errand/Walk>
+                        }
+                    }
+                }
+            }
+
+            def BrainState "Market"
+            {
+                uniform string brain:id = "townNpc.day.market"
+                uniform bool brain:resetOnEnter = 1
+
+                def BrainStateMachine "Errand"
+                {
+                    uniform string brain:id = "townNpc.day.market.errand"
+                    rel brain:initial = </Biped/Brain/Day/Market/Errand/Walk>
+
+                    def BrainState "Walk"
+                    {
+                        uniform string brain:id = "townNpc.day.market.walk"
+
+                        def BrainTransition "Arrive"
+                        {
+                            uniform double brain:blendTime = 0.4
+                            rel brain:guard = </Biped/Brain/ArrivedLatch.outputs:result>
+                            uniform string brain:id = "townNpc.day.market.walk.arrive"
+                            rel brain:to = </Biped/Brain/Day/Market/Errand/Work>
+                        }
+                    }
+
+                    def BrainState "Work"
+                    {
+                        uniform string brain:id = "townNpc.day.market.work"
+                        rel brain:onUpdate = [
+                            </Biped/Brain/MarketLook>,
+                            </Biped/Brain/MarketTurn>,
+                        ]
+
+                        def BrainTransition "Leave"
+                        {
+                            uniform double brain:blendTime = 0.3
+                            rel brain:guard = </Biped/Brain/Walking.outputs:result>
+                            uniform string brain:id = "townNpc.day.market.work.leave"
+                            rel brain:to = </Biped/Brain/Day/Market/Errand/Walk>
+                        }
+                    }
+                }
+            }
+
+            def BrainState "Smithy"
+            {
+                uniform string brain:id = "townNpc.day.smithy"
+                uniform bool brain:resetOnEnter = 1
+
+                def BrainStateMachine "Errand"
+                {
+                    uniform string brain:id = "townNpc.day.smithy.errand"
+                    rel brain:initial = </Biped/Brain/Day/Smithy/Errand/Walk>
+
+                    def BrainState "Walk"
+                    {
+                        uniform string brain:id = "townNpc.day.smithy.walk"
+
+                        def BrainTransition "Arrive"
+                        {
+                            uniform double brain:blendTime = 0.4
+                            rel brain:guard = </Biped/Brain/ArrivedLatch.outputs:result>
+                            uniform string brain:id = "townNpc.day.smithy.walk.arrive"
+                            rel brain:to = </Biped/Brain/Day/Smithy/Errand/Work>
+                        }
+                    }
+
+                    def BrainState "Work"
+                    {
+                        uniform string brain:id = "townNpc.day.smithy.work"
+                        rel brain:onUpdate = [
+                            </Biped/Brain/SmithyArm>,
+                            </Biped/Brain/SmithyElbow>,
+                            </Biped/Brain/SmithyHold>,
+                            </Biped/Brain/SmithyHoldElbow>,
+                            </Biped/Brain/SmithyLook>,
+                        ]
+
+                        def BrainTransition "Leave"
+                        {
+                            uniform double brain:blendTime = 0.3
+                            rel brain:guard = </Biped/Brain/Walking.outputs:result>
+                            uniform string brain:id = "townNpc.day.smithy.work.leave"
+                            rel brain:to = </Biped/Brain/Day/Smithy/Errand/Walk>
+                        }
+                    }
+                }
+            }
+
+            def BrainState "Tavern"
+            {
+                uniform string brain:id = "townNpc.day.tavern"
+                uniform bool brain:resetOnEnter = 1
+
+                def BrainStateMachine "Errand"
+                {
+                    uniform string brain:id = "townNpc.day.tavern.errand"
+                    rel brain:initial = </Biped/Brain/Day/Tavern/Errand/Walk>
+
+                    def BrainState "Walk"
+                    {
+                        uniform string brain:id = "townNpc.day.tavern.walk"
+
+                        def BrainTransition "Arrive"
+                        {
+                            uniform double brain:blendTime = 0.4
+                            rel brain:guard = </Biped/Brain/ArrivedLatch.outputs:result>
+                            uniform string brain:id = "townNpc.day.tavern.walk.arrive"
+                            rel brain:to = </Biped/Brain/Day/Tavern/Errand/Work>
+                        }
+                    }
+
+                    def BrainState "Work"
+                    {
+                        uniform string brain:id = "townNpc.day.tavern.work"
+                        rel brain:onUpdate = [
+                            </Biped/Brain/TavernArm>,
+                            </Biped/Brain/TavernElbow>,
+                            </Biped/Brain/TavernNod>,
+                        ]
+
+                        def BrainTransition "Leave"
+                        {
+                            uniform double brain:blendTime = 0.3
+                            rel brain:guard = </Biped/Brain/Walking.outputs:result>
+                            uniform string brain:id = "townNpc.day.tavern.work.leave"
+                            rel brain:to = </Biped/Brain/Day/Tavern/Errand/Walk>
+                        }
+                    }
+                }
+            }
+        }
+
+        def BrainRigBinding "Heading"
+        {
+            uniform string brain:id = "townNpc.out.heading"
+            rel brain:source = </Biped/Brain/HeadingValue.outputs:result>
+            rel brain:target = </Biped/Rig/Main.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "LFootForward"
+        {
+            uniform string brain:id = "townNpc.out.lFootForward"
+            rel brain:source = </Biped/Brain/LFootZ.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/L_LegIK.avars:tz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "LFootLift"
+        {
+            uniform string brain:id = "townNpc.out.lFootLift"
+            rel brain:source = </Biped/Brain/LFootY.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/L_LegIK.avars:ty>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "LFootPitch"
+        {
+            uniform string brain:id = "townNpc.out.lFootPitch"
+            rel brain:source = </Biped/Brain/LFootPitchValue.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/L_LegIK.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "RFootForward"
+        {
+            uniform string brain:id = "townNpc.out.rFootForward"
+            rel brain:source = </Biped/Brain/RFootZ.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/R_LegIK.avars:tz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "RFootLift"
+        {
+            uniform string brain:id = "townNpc.out.rFootLift"
+            rel brain:source = </Biped/Brain/RFootY.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/R_LegIK.avars:ty>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "RFootPitch"
+        {
+            uniform string brain:id = "townNpc.out.rFootPitch"
+            rel brain:source = </Biped/Brain/RFootPitchValue.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/R_LegIK.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "BodyBob"
+        {
+            uniform string brain:id = "townNpc.out.bodyBob"
+            rel brain:source = </Biped/Brain/BodyY.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:ty>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "BodySway"
+        {
+            uniform string brain:id = "townNpc.out.bodySway"
+            rel brain:source = </Biped/Brain/BodyX.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:tx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "BodyTwist"
+        {
+            uniform string brain:id = "townNpc.out.bodyTwist"
+            rel brain:source = </Biped/Brain/BodyTwistValue.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "BodyLean"
+        {
+            uniform string brain:id = "townNpc.out.bodyLean"
+            rel brain:source = </Biped/Brain/BodyLeanValue.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "ChestTwist"
+        {
+            uniform string brain:id = "townNpc.out.chestTwist"
+            rel brain:source = </Biped/Brain/ChestTwistValue.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "ArmDownL"
+        {
+            uniform string brain:id = "townNpc.out.armDownL"
+            rel brain:source = </Biped/Brain/Memory.slot:armDownL>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "ArmDownR"
+        {
+            uniform string brain:id = "townNpc.out.armDownR"
+            rel brain:source = </Biped/Brain/Memory.slot:armDownR>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "ArmTwistL"
+        {
+            uniform string brain:id = "townNpc.out.armTwistL"
+            rel brain:source = </Biped/Brain/Memory.slot:twistL>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "ArmTwistR"
+        {
+            uniform string brain:id = "townNpc.out.armTwistR"
+            rel brain:source = </Biped/Brain/Memory.slot:twistR>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "ArmSwingL"
+        {
+            uniform string brain:id = "townNpc.out.armSwingL"
+            rel brain:source = </Biped/Brain/ArmSwingLValue.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "ArmSwingR"
+        {
+            uniform string brain:id = "townNpc.out.armSwingR"
+            rel brain:source = </Biped/Brain/ArmSwingRValue.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "ElbowL"
+        {
+            uniform string brain:id = "townNpc.out.elbowL"
+            rel brain:source = </Biped/Brain/ElbowLValue.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm/L_LoArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "ElbowR"
+        {
+            uniform string brain:id = "townNpc.out.elbowR"
+            rel brain:source = </Biped/Brain/ElbowRValue.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm/R_LoArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLIndexBase"
+        {
+            uniform string brain:id = "townNpc.out.curlLIndexBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLIndexBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_l_bind_fk_follow/L_IndexMeta/L_IndexBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLIndexMid"
+        {
+            uniform string brain:id = "townNpc.out.curlLIndexMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLIndexMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_l_bind_fk_follow/L_IndexMeta/L_IndexBase/L_IndexMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLIndexTip"
+        {
+            uniform string brain:id = "townNpc.out.curlLIndexTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLIndexTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_l_bind_fk_follow/L_IndexMeta/L_IndexBase/L_IndexMid/L_IndexTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLMiddleBase"
+        {
+            uniform string brain:id = "townNpc.out.curlLMiddleBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLMiddleBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_l_bind_fk_follow/L_MiddleMeta/L_MiddleBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLMiddleMid"
+        {
+            uniform string brain:id = "townNpc.out.curlLMiddleMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLMiddleMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_l_bind_fk_follow/L_MiddleMeta/L_MiddleBase/L_MiddleMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLMiddleTip"
+        {
+            uniform string brain:id = "townNpc.out.curlLMiddleTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLMiddleTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_l_bind_fk_follow/L_MiddleMeta/L_MiddleBase/L_MiddleMid/L_MiddleTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLRingBase"
+        {
+            uniform string brain:id = "townNpc.out.curlLRingBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLRingBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_l_bind_fk_follow/L_RingMeta/L_RingBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLRingMid"
+        {
+            uniform string brain:id = "townNpc.out.curlLRingMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLRingMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_l_bind_fk_follow/L_RingMeta/L_RingBase/L_RingMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLRingTip"
+        {
+            uniform string brain:id = "townNpc.out.curlLRingTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLRingTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_l_bind_fk_follow/L_RingMeta/L_RingBase/L_RingMid/L_RingTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLPinkyBase"
+        {
+            uniform string brain:id = "townNpc.out.curlLPinkyBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLPinkyBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_l_bind_fk_follow/L_PinkyCup/L_PinkyMeta/L_PinkyBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLPinkyMid"
+        {
+            uniform string brain:id = "townNpc.out.curlLPinkyMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLPinkyMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_l_bind_fk_follow/L_PinkyCup/L_PinkyMeta/L_PinkyBase/L_PinkyMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLPinkyTip"
+        {
+            uniform string brain:id = "townNpc.out.curlLPinkyTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLPinkyTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_l_bind_fk_follow/L_PinkyCup/L_PinkyMeta/L_PinkyBase/L_PinkyMid/L_PinkyTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLThumbBase"
+        {
+            uniform string brain:id = "townNpc.out.curlLThumbBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLThumbBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_l_bind_fk_follow/L_ThumbMeta/L_ThumbBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLThumbMid"
+        {
+            uniform string brain:id = "townNpc.out.curlLThumbMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLThumbMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_l_bind_fk_follow/L_ThumbMeta/L_ThumbBase/L_ThumbMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlLThumbTip"
+        {
+            uniform string brain:id = "townNpc.out.curlLThumbTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlLThumbTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_l_bind_fk_follow/L_ThumbMeta/L_ThumbBase/L_ThumbMid/L_ThumbTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRIndexBase"
+        {
+            uniform string brain:id = "townNpc.out.curlRIndexBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRIndexBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_r_bind_fk_follow/R_IndexMeta/R_IndexBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRIndexMid"
+        {
+            uniform string brain:id = "townNpc.out.curlRIndexMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRIndexMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_r_bind_fk_follow/R_IndexMeta/R_IndexBase/R_IndexMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRIndexTip"
+        {
+            uniform string brain:id = "townNpc.out.curlRIndexTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRIndexTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/index_001_r_bind_fk_follow/R_IndexMeta/R_IndexBase/R_IndexMid/R_IndexTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRMiddleBase"
+        {
+            uniform string brain:id = "townNpc.out.curlRMiddleBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRMiddleBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_r_bind_fk_follow/R_MiddleMeta/R_MiddleBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRMiddleMid"
+        {
+            uniform string brain:id = "townNpc.out.curlRMiddleMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRMiddleMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_r_bind_fk_follow/R_MiddleMeta/R_MiddleBase/R_MiddleMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRMiddleTip"
+        {
+            uniform string brain:id = "townNpc.out.curlRMiddleTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRMiddleTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/middle_001_r_bind_fk_follow/R_MiddleMeta/R_MiddleBase/R_MiddleMid/R_MiddleTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRRingBase"
+        {
+            uniform string brain:id = "townNpc.out.curlRRingBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRRingBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_r_bind_fk_follow/R_RingMeta/R_RingBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRRingMid"
+        {
+            uniform string brain:id = "townNpc.out.curlRRingMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRRingMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_r_bind_fk_follow/R_RingMeta/R_RingBase/R_RingMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRRingTip"
+        {
+            uniform string brain:id = "townNpc.out.curlRRingTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRRingTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/ring_001_r_bind_fk_follow/R_RingMeta/R_RingBase/R_RingMid/R_RingTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRPinkyBase"
+        {
+            uniform string brain:id = "townNpc.out.curlRPinkyBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRPinkyBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_r_bind_fk_follow/R_PinkyCup/R_PinkyMeta/R_PinkyBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRPinkyMid"
+        {
+            uniform string brain:id = "townNpc.out.curlRPinkyMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRPinkyMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_r_bind_fk_follow/R_PinkyCup/R_PinkyMeta/R_PinkyBase/R_PinkyMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRPinkyTip"
+        {
+            uniform string brain:id = "townNpc.out.curlRPinkyTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRPinkyTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/pinkyCup_r_bind_fk_follow/R_PinkyCup/R_PinkyMeta/R_PinkyBase/R_PinkyMid/R_PinkyTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRThumbBase"
+        {
+            uniform string brain:id = "townNpc.out.curlRThumbBase"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRThumbBase>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_r_bind_fk_follow/R_ThumbMeta/R_ThumbBase.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRThumbMid"
+        {
+            uniform string brain:id = "townNpc.out.curlRThumbMid"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRThumbMid>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_r_bind_fk_follow/R_ThumbMeta/R_ThumbBase/R_ThumbMid.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "CurlRThumbTip"
+        {
+            uniform string brain:id = "townNpc.out.curlRThumbTip"
+            rel brain:source = </Biped/Brain/Memory.slot:curlRThumbTip>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/thumbCup_r_bind_fk_follow/R_ThumbMeta/R_ThumbBase/R_ThumbMid/R_ThumbTip.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "WellArmL"
+        {
+            uniform string brain:id = "townNpc.out.wellArmL"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/HaulArm.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "WellArmR"
+        {
+            uniform string brain:id = "townNpc.out.wellArmR"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/HaulArm.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "WellSpreadL"
+        {
+            uniform string brain:id = "townNpc.out.wellSpreadL"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/Memory.slot:haulSpread>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "WellSpreadR"
+        {
+            uniform string brain:id = "townNpc.out.wellSpreadR"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/Memory.slot:haulSpread>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "WellElbowL"
+        {
+            uniform string brain:id = "townNpc.out.wellElbowL"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/HaulElbowL.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm/L_LoArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "WellElbowR"
+        {
+            uniform string brain:id = "townNpc.out.wellElbowR"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/HaulElbowL.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm/R_LoArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "MarketLook"
+        {
+            uniform string brain:id = "townNpc.out.marketLook"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/BrowseLook.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/M_Neck/M_Head.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "MarketTurn"
+        {
+            uniform string brain:id = "townNpc.out.marketTurn"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/BrowseChest.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest.avars:ry>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "SmithyArm"
+        {
+            uniform string brain:id = "townNpc.out.smithyArm"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/HammerArm.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "SmithyElbow"
+        {
+            uniform string brain:id = "townNpc.out.smithyElbow"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/HammerElbow.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm/R_LoArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "SmithyHold"
+        {
+            uniform string brain:id = "townNpc.out.smithyHold"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/Memory.slot:holdArm>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "SmithyHoldElbow"
+        {
+            uniform string brain:id = "townNpc.out.smithyHoldElbow"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/Memory.slot:holdElbow>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/L_Shldr/L_UpArmSwing/L_UpArm/L_LoArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "SmithyLook"
+        {
+            uniform string brain:id = "townNpc.out.smithyLook"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/Memory.slot:anvilLook>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/M_Neck/M_Head.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "TavernArm"
+        {
+            uniform string brain:id = "townNpc.out.tavernArm"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/DrinkArm.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "TavernElbow"
+        {
+            uniform string brain:id = "townNpc.out.tavernElbow"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/DrinkElbow.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/R_Shldr/R_UpArmSwing/R_UpArm/R_LoArm.avars:rz>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "TavernNod"
+        {
+            uniform string brain:id = "townNpc.out.tavernNod"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/Nod.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/M_Neck/M_Head.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "HomeSit"
+        {
+            uniform string brain:id = "townNpc.out.homeSit"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/SitDown.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:ty>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "HomeSlump"
+        {
+            uniform string brain:id = "townNpc.out.homeSlump"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/Memory.slot:slump>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainRigBinding "HomeDoze"
+        {
+            uniform string brain:id = "townNpc.out.homeDoze"
+            uniform double brain:smoothing = 0.15
+            rel brain:source = </Biped/Brain/Doze.outputs:result>
+            rel brain:target = </Biped/Rig/Main/Shot/Aux/Controls/M_Body/M_Torso/M_Chest/M_ChestTop/M_Neck/M_Head.avars:rx>
+            uniform token brain:targetKind = "hostInput"
+            double brain:weight = 20
+        }
+
+        def BrainEvent "Arrived"
+        {
+            uniform token brain:edge = "rising"
+            uniform string brain:id = "townNpc.out.arrived"
+            rel brain:payload = </Biped/Brain/Memory.slot:errand>
+            rel brain:trigger = </Biped/Brain/ArrivedLatch.outputs:result>
+        }
+
+        def BrainEvent "Departed"
+        {
+            uniform token brain:edge = "falling"
+            uniform string brain:id = "townNpc.out.departed"
+            rel brain:payload = </Biped/Brain/Memory.slot:errand>
+            rel brain:trigger = </Biped/Brain/ArrivedLatch.outputs:result>
+        }
+
+        def BrainLogicNode "RunTime" (
+            "Seconds since the brain started: the input is always true."
+        )
+        {
+            uniform string brain:id = "townNpcView.node.runTime"
+            uniform token brain:op = "timer.elapsed"
+            bool inputs:a = 1
+            float outputs:result
+        }
+
+        def BrainLogicNode "DayHours"
+        {
+            uniform string brain:id = "townNpcView.node.dayHours"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/RunTime.outputs:result>
+            float inputs:b = 0.2
+            float outputs:result
+        }
+
+        def BrainLogicNode "DayHoursSum"
+        {
+            uniform string brain:id = "townNpcView.node.dayHoursSum"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/DayHours.outputs:result>
+            float inputs:b = 5.6
+            float outputs:result
+        }
+
+        def BrainLogicNode "DayClock"
+        {
+            uniform string brain:id = "townNpcView.node.dayClock"
+            uniform token brain:op = "math.wrap"
+            float inputs:a.connect = </Biped/Brain/DayHoursSum.outputs:result>
+            float inputs:max = 24
+            float inputs:min = 0
+            float outputs:result
+        }
+
+        def BrainLogicNode "HeadingRadians" (
+            "The heading the brain kept last tick, for turning the steer from the body's frame to the stage's and the places back."
+        )
+        {
+            uniform string brain:id = "townNpcView.node.headingRadians"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/LastHeading.outputs:result>
+            float inputs:b = 0.017453292
+            float outputs:result
+        }
+
+        def BrainLogicNode "HeadingCos"
+        {
+            uniform string brain:id = "townNpcView.node.headingCos"
+            uniform token brain:op = "math.cos"
+            float inputs:a.connect = </Biped/Brain/HeadingRadians.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HeadingSin"
+        {
+            uniform string brain:id = "townNpcView.node.headingSin"
+            uniform token brain:op = "math.sin"
+            float inputs:a.connect = </Biped/Brain/HeadingRadians.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SteerParts"
+        {
+            uniform string brain:id = "townNpcView.node.steerParts"
+            uniform token brain:op = "vec.break2"
+            float2 inputs:a.connect = </Biped/Brain/Memory.slot:steer>
+            float outputs:x
+            float outputs:y
+        }
+
+        def BrainLogicNode "SteerXCos"
+        {
+            uniform string brain:id = "townNpcView.node.steerXCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SteerParts.outputs:x>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SteerZSin"
+        {
+            uniform string brain:id = "townNpcView.node.steerZSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SteerParts.outputs:y>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SteerXSin"
+        {
+            uniform string brain:id = "townNpcView.node.steerXSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SteerParts.outputs:x>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SteerZCos"
+        {
+            uniform string brain:id = "townNpcView.node.steerZCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SteerParts.outputs:y>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WorldSteerX"
+        {
+            uniform string brain:id = "townNpcView.node.worldSteerX"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/SteerXCos.outputs:result>
+            float inputs:b.connect = </Biped/Brain/SteerZSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WorldSteerZ"
+        {
+            uniform string brain:id = "townNpcView.node.worldSteerZ"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/SteerZCos.outputs:result>
+            float inputs:b.connect = </Biped/Brain/SteerXSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WantVX"
+        {
+            uniform string brain:id = "townNpcView.node.wantVX"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WorldSteerX.outputs:result>
+            float inputs:b = 140
+            float outputs:result
+        }
+
+        def BrainLogicNode "LastVX"
+        {
+            uniform string brain:id = "townNpcView.node.lastVX"
+            uniform token brain:op = "delay.float"
+            float inputs:a.connect = </Biped/Brain/VX.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "VX"
+        {
+            uniform string brain:id = "townNpcView.node.vX"
+            uniform token brain:op = "math.lerp"
+            float inputs:a.connect = </Biped/Brain/LastVX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/WantVX.outputs:result>
+            float inputs:t = 0.05
+            float outputs:result
+        }
+
+        def BrainLogicNode "StepX"
+        {
+            uniform string brain:id = "townNpcView.node.stepX"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/VX.outputs:result>
+            float inputs:b = 0.016666668
+            float outputs:result
+        }
+
+        def BrainLogicNode "LastPX"
+        {
+            uniform string brain:id = "townNpcView.node.lastPX"
+            uniform token brain:op = "delay.float"
+            float inputs:a.connect = </Biped/Brain/PX.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "PX"
+        {
+            uniform string brain:id = "townNpcView.node.pX"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/LastPX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/StepX.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WantVZ"
+        {
+            uniform string brain:id = "townNpcView.node.wantVZ"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WorldSteerZ.outputs:result>
+            float inputs:b = 140
+            float outputs:result
+        }
+
+        def BrainLogicNode "LastVZ"
+        {
+            uniform string brain:id = "townNpcView.node.lastVZ"
+            uniform token brain:op = "delay.float"
+            float inputs:a.connect = </Biped/Brain/VZ.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "VZ"
+        {
+            uniform string brain:id = "townNpcView.node.vZ"
+            uniform token brain:op = "math.lerp"
+            float inputs:a.connect = </Biped/Brain/LastVZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/WantVZ.outputs:result>
+            float inputs:t = 0.05
+            float outputs:result
+        }
+
+        def BrainLogicNode "StepZ"
+        {
+            uniform string brain:id = "townNpcView.node.stepZ"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/VZ.outputs:result>
+            float inputs:b = 0.016666668
+            float outputs:result
+        }
+
+        def BrainLogicNode "LastPZ"
+        {
+            uniform string brain:id = "townNpcView.node.lastPZ"
+            uniform token brain:op = "delay.float"
+            float inputs:a.connect = </Biped/Brain/PZ.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "PZ"
+        {
+            uniform string brain:id = "townNpcView.node.pZ"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/LastPZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/StepZ.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "BodyVelocity"
+        {
+            uniform string brain:id = "townNpcView.node.bodyVelocity"
+            uniform token brain:op = "vec.make2"
+            float inputs:x.connect = </Biped/Brain/VX.outputs:result>
+            float inputs:y.connect = </Biped/Brain/VZ.outputs:result>
+            float2 outputs:result
+        }
+
+        def BrainLogicNode "HomeDX"
+        {
+            uniform string brain:id = "townNpcView.node.homeDX"
+            uniform token brain:op = "math.sub"
+            float inputs:a = 0
+            float inputs:b.connect = </Biped/Brain/LastPX.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HomeDZ"
+        {
+            uniform string brain:id = "townNpcView.node.homeDZ"
+            uniform token brain:op = "math.sub"
+            float inputs:a = 0
+            float inputs:b.connect = </Biped/Brain/LastPZ.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HomeDXCos"
+        {
+            uniform string brain:id = "townNpcView.node.homeDXCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/HomeDX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HomeDZSin"
+        {
+            uniform string brain:id = "townNpcView.node.homeDZSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/HomeDZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HomeDXSin"
+        {
+            uniform string brain:id = "townNpcView.node.homeDXSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/HomeDX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HomeDZCos"
+        {
+            uniform string brain:id = "townNpcView.node.homeDZCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/HomeDZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HomeBodyX"
+        {
+            uniform string brain:id = "townNpcView.node.homeBodyX"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/HomeDXCos.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HomeDZSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HomeBodyZ"
+        {
+            uniform string brain:id = "townNpcView.node.homeBodyZ"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/HomeDXSin.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HomeDZCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "HomeWay"
+        {
+            uniform string brain:id = "townNpcView.node.homeWay"
+            uniform token brain:op = "vec.make3"
+            float inputs:x.connect = </Biped/Brain/HomeBodyX.outputs:result>
+            float inputs:y = 0
+            float inputs:z.connect = </Biped/Brain/HomeBodyZ.outputs:result>
+            float3 outputs:result
+        }
+
+        def BrainLogicNode "HomeFlat"
+        {
+            uniform string brain:id = "townNpcView.node.homeFlat"
+            uniform token brain:op = "vec.make2"
+            float inputs:x.connect = </Biped/Brain/HomeDX.outputs:result>
+            float inputs:y.connect = </Biped/Brain/HomeDZ.outputs:result>
+            float2 outputs:result
+        }
+
+        def BrainLogicNode "HomeDistance"
+        {
+            uniform string brain:id = "townNpcView.node.homeDistance"
+            uniform token brain:op = "vec.length2"
+            float2 inputs:a.connect = </Biped/Brain/HomeFlat.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WellDX"
+        {
+            uniform string brain:id = "townNpcView.node.wellDX"
+            uniform token brain:op = "math.sub"
+            float inputs:a = 450
+            float inputs:b.connect = </Biped/Brain/LastPX.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WellDZ"
+        {
+            uniform string brain:id = "townNpcView.node.wellDZ"
+            uniform token brain:op = "math.sub"
+            float inputs:a = 350
+            float inputs:b.connect = </Biped/Brain/LastPZ.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WellDXCos"
+        {
+            uniform string brain:id = "townNpcView.node.wellDXCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WellDX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WellDZSin"
+        {
+            uniform string brain:id = "townNpcView.node.wellDZSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WellDZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WellDXSin"
+        {
+            uniform string brain:id = "townNpcView.node.wellDXSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WellDX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WellDZCos"
+        {
+            uniform string brain:id = "townNpcView.node.wellDZCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/WellDZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WellBodyX"
+        {
+            uniform string brain:id = "townNpcView.node.wellBodyX"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/WellDXCos.outputs:result>
+            float inputs:b.connect = </Biped/Brain/WellDZSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WellBodyZ"
+        {
+            uniform string brain:id = "townNpcView.node.wellBodyZ"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/WellDXSin.outputs:result>
+            float inputs:b.connect = </Biped/Brain/WellDZCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "WellWay"
+        {
+            uniform string brain:id = "townNpcView.node.wellWay"
+            uniform token brain:op = "vec.make3"
+            float inputs:x.connect = </Biped/Brain/WellBodyX.outputs:result>
+            float inputs:y = 0
+            float inputs:z.connect = </Biped/Brain/WellBodyZ.outputs:result>
+            float3 outputs:result
+        }
+
+        def BrainLogicNode "WellFlat"
+        {
+            uniform string brain:id = "townNpcView.node.wellFlat"
+            uniform token brain:op = "vec.make2"
+            float inputs:x.connect = </Biped/Brain/WellDX.outputs:result>
+            float inputs:y.connect = </Biped/Brain/WellDZ.outputs:result>
+            float2 outputs:result
+        }
+
+        def BrainLogicNode "WellDistance"
+        {
+            uniform string brain:id = "townNpcView.node.wellDistance"
+            uniform token brain:op = "vec.length2"
+            float2 inputs:a.connect = </Biped/Brain/WellFlat.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "MarketDX"
+        {
+            uniform string brain:id = "townNpcView.node.marketDX"
+            uniform token brain:op = "math.sub"
+            float inputs:a = -250
+            float inputs:b.connect = </Biped/Brain/LastPX.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "MarketDZ"
+        {
+            uniform string brain:id = "townNpcView.node.marketDZ"
+            uniform token brain:op = "math.sub"
+            float inputs:a = 650
+            float inputs:b.connect = </Biped/Brain/LastPZ.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "MarketDXCos"
+        {
+            uniform string brain:id = "townNpcView.node.marketDXCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/MarketDX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "MarketDZSin"
+        {
+            uniform string brain:id = "townNpcView.node.marketDZSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/MarketDZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "MarketDXSin"
+        {
+            uniform string brain:id = "townNpcView.node.marketDXSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/MarketDX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "MarketDZCos"
+        {
+            uniform string brain:id = "townNpcView.node.marketDZCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/MarketDZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "MarketBodyX"
+        {
+            uniform string brain:id = "townNpcView.node.marketBodyX"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/MarketDXCos.outputs:result>
+            float inputs:b.connect = </Biped/Brain/MarketDZSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "MarketBodyZ"
+        {
+            uniform string brain:id = "townNpcView.node.marketBodyZ"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/MarketDXSin.outputs:result>
+            float inputs:b.connect = </Biped/Brain/MarketDZCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "MarketWay"
+        {
+            uniform string brain:id = "townNpcView.node.marketWay"
+            uniform token brain:op = "vec.make3"
+            float inputs:x.connect = </Biped/Brain/MarketBodyX.outputs:result>
+            float inputs:y = 0
+            float inputs:z.connect = </Biped/Brain/MarketBodyZ.outputs:result>
+            float3 outputs:result
+        }
+
+        def BrainLogicNode "MarketFlat"
+        {
+            uniform string brain:id = "townNpcView.node.marketFlat"
+            uniform token brain:op = "vec.make2"
+            float inputs:x.connect = </Biped/Brain/MarketDX.outputs:result>
+            float inputs:y.connect = </Biped/Brain/MarketDZ.outputs:result>
+            float2 outputs:result
+        }
+
+        def BrainLogicNode "MarketDistance"
+        {
+            uniform string brain:id = "townNpcView.node.marketDistance"
+            uniform token brain:op = "vec.length2"
+            float2 inputs:a.connect = </Biped/Brain/MarketFlat.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SmithyDX"
+        {
+            uniform string brain:id = "townNpcView.node.smithyDX"
+            uniform token brain:op = "math.sub"
+            float inputs:a = -550
+            float inputs:b.connect = </Biped/Brain/LastPX.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SmithyDZ"
+        {
+            uniform string brain:id = "townNpcView.node.smithyDZ"
+            uniform token brain:op = "math.sub"
+            float inputs:a = 0
+            float inputs:b.connect = </Biped/Brain/LastPZ.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SmithyDXCos"
+        {
+            uniform string brain:id = "townNpcView.node.smithyDXCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SmithyDX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SmithyDZSin"
+        {
+            uniform string brain:id = "townNpcView.node.smithyDZSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SmithyDZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SmithyDXSin"
+        {
+            uniform string brain:id = "townNpcView.node.smithyDXSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SmithyDX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SmithyDZCos"
+        {
+            uniform string brain:id = "townNpcView.node.smithyDZCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/SmithyDZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SmithyBodyX"
+        {
+            uniform string brain:id = "townNpcView.node.smithyBodyX"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/SmithyDXCos.outputs:result>
+            float inputs:b.connect = </Biped/Brain/SmithyDZSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SmithyBodyZ"
+        {
+            uniform string brain:id = "townNpcView.node.smithyBodyZ"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/SmithyDXSin.outputs:result>
+            float inputs:b.connect = </Biped/Brain/SmithyDZCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "SmithyWay"
+        {
+            uniform string brain:id = "townNpcView.node.smithyWay"
+            uniform token brain:op = "vec.make3"
+            float inputs:x.connect = </Biped/Brain/SmithyBodyX.outputs:result>
+            float inputs:y = 0
+            float inputs:z.connect = </Biped/Brain/SmithyBodyZ.outputs:result>
+            float3 outputs:result
+        }
+
+        def BrainLogicNode "SmithyFlat"
+        {
+            uniform string brain:id = "townNpcView.node.smithyFlat"
+            uniform token brain:op = "vec.make2"
+            float inputs:x.connect = </Biped/Brain/SmithyDX.outputs:result>
+            float inputs:y.connect = </Biped/Brain/SmithyDZ.outputs:result>
+            float2 outputs:result
+        }
+
+        def BrainLogicNode "SmithyDistance"
+        {
+            uniform string brain:id = "townNpcView.node.smithyDistance"
+            uniform token brain:op = "vec.length2"
+            float2 inputs:a.connect = </Biped/Brain/SmithyFlat.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TavernDX"
+        {
+            uniform string brain:id = "townNpcView.node.tavernDX"
+            uniform token brain:op = "math.sub"
+            float inputs:a = 300
+            float inputs:b.connect = </Biped/Brain/LastPX.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TavernDZ"
+        {
+            uniform string brain:id = "townNpcView.node.tavernDZ"
+            uniform token brain:op = "math.sub"
+            float inputs:a = -450
+            float inputs:b.connect = </Biped/Brain/LastPZ.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TavernDXCos"
+        {
+            uniform string brain:id = "townNpcView.node.tavernDXCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/TavernDX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TavernDZSin"
+        {
+            uniform string brain:id = "townNpcView.node.tavernDZSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/TavernDZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TavernDXSin"
+        {
+            uniform string brain:id = "townNpcView.node.tavernDXSin"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/TavernDX.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TavernDZCos"
+        {
+            uniform string brain:id = "townNpcView.node.tavernDZCos"
+            uniform token brain:op = "math.mul"
+            float inputs:a.connect = </Biped/Brain/TavernDZ.outputs:result>
+            float inputs:b.connect = </Biped/Brain/HeadingCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TavernBodyX"
+        {
+            uniform string brain:id = "townNpcView.node.tavernBodyX"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </Biped/Brain/TavernDXCos.outputs:result>
+            float inputs:b.connect = </Biped/Brain/TavernDZSin.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TavernBodyZ"
+        {
+            uniform string brain:id = "townNpcView.node.tavernBodyZ"
+            uniform token brain:op = "math.add"
+            float inputs:a.connect = </Biped/Brain/TavernDXSin.outputs:result>
+            float inputs:b.connect = </Biped/Brain/TavernDZCos.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "TavernWay"
+        {
+            uniform string brain:id = "townNpcView.node.tavernWay"
+            uniform token brain:op = "vec.make3"
+            float inputs:x.connect = </Biped/Brain/TavernBodyX.outputs:result>
+            float inputs:y = 0
+            float inputs:z.connect = </Biped/Brain/TavernBodyZ.outputs:result>
+            float3 outputs:result
+        }
+
+        def BrainLogicNode "TavernFlat"
+        {
+            uniform string brain:id = "townNpcView.node.tavernFlat"
+            uniform token brain:op = "vec.make2"
+            float inputs:x.connect = </Biped/Brain/TavernDX.outputs:result>
+            float inputs:y.connect = </Biped/Brain/TavernDZ.outputs:result>
+            float2 outputs:result
+        }
+
+        def BrainLogicNode "TavernDistance"
+        {
+            uniform string brain:id = "townNpcView.node.tavernDistance"
+            uniform token brain:op = "vec.length2"
+            float2 inputs:a.connect = </Biped/Brain/TavernFlat.outputs:result>
+            float outputs:result
+        }
+
+        def BrainRigBinding "RootX"
+        {
+            uniform string brain:id = "townNpcView.out.rootX"
+            custom rel brain:source = </Biped/Brain/PX.outputs:result>
+            custom rel brain:target = </Biped/Rig/Main.avars:tx>
+            uniform token brain:targetKind = "hostInput"
+        }
+
+        def BrainRigBinding "RootZ"
+        {
+            uniform string brain:id = "townNpcView.out.rootZ"
+            custom rel brain:source = </Biped/Brain/PZ.outputs:result>
+            custom rel brain:target = </Biped/Rig/Main.avars:tz>
+            uniform token brain:targetKind = "hostInput"
+        }
+    }
+}
+

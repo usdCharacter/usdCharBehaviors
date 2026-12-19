@@ -278,6 +278,25 @@ of that frame (as `SceneBrain::AdvanceTo` does outside Hydra). The tests
 needs usdRig with the generic tap support and the local
 `0001-bake-authored-op-outputs` patch.
 
+**In usdview.** `examples/usdview` is the town NPC made host free, so it
+runs where no game answers its sensors: the clock is a timer node, the
+body integrates its own velocity, turned by the heading slot, and the five
+places are fixed points (`customData townPlace` on the props in
+`town_set.usda`). `RootX` and `RootZ` bind its position to
+`Main.avars:tx` and `tz`. `make_town_usdview.py` writes it from
+`examples/town/town_npc.usda` and writes `biped_rig_table.json`;
+`brainLoaderTownUsdview` compiles it against that table and runs a day.
+
+```sh
+RIGEXEC_PREFIX=<usdRig install> USDBRAIN_PREFIX=<this install> \
+  bin/usdview_town.sh <usdRig>/examples/biped/Biped.usda
+```
+
+The launcher registers the four plugin paths, composes the brain, the
+biped and the town on a 24 fps timeline, and opens usdview. Play forward
+from the first frame: the brain ticks only on the frames the viewport
+draws.
+
 ## brainbake
 
 ```sh
