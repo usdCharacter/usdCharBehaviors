@@ -107,6 +107,204 @@ void Clamp(const OpContext &, const Value *in, Value *out)
 void Lerp(const OpContext &, const Value *in, Value *out) { out[0] = F(in[0].f[0] + (in[1].f[0] - in[0].f[0]) * in[2].f[0]); }
 void Select(const OpContext &, const Value *in, Value *out) { out[0] = F(in[0].i ? in[1].f[0] : in[2].f[0]); }
 
+// --- trigonometry ---
+// Radians. Computed in double with + - * / and floor only, then rounded
+// once to float: IEEE 754 rounds each of those exactly, so with FMA
+// contraction off (brain_apply_flags) every platform gives the same bits,
+// which std::sin and std::atan2 do not promise.
+constexpr double kPi = 3.14159265358979311600e+00;
+constexpr double kHalfPi = 1.57079632679489655800e+00;
+// pi / 2 in two parts (Cody-Waite, fdlibm's pio2_1 and pio2_1t):
+// kHalfPi1 has 33 significant bits, so k * kHalfPi1 is exact for
+// |k| < 2^20 (|x| up to about 1.6e6); past that the result stays
+// deterministic but loses accuracy.
+constexpr double kHalfPi1 = 1.57079632673412561417e+00;
+constexpr double kHalfPi2 = 6.07710050650619224932e-11;
+
+// sin and cos of r in [-pi/4, pi/4]: Taylor series to the r^17 and r^18
+// terms, whose remainders are below double's precision there.
+double SinPoly(double r)
+{
+    const double r2 = r * r;
+    double p = 1.0 / 355687428096000.0;   // 1/17!
+    p = p * r2 - 1.0 / 1307674368000.0;   // 1/15!
+    p = p * r2 + 1.0 / 6227020800.0;      // 1/13!
+    p = p * r2 - 1.0 / 39916800.0;        // 1/11!
+    p = p * r2 + 1.0 / 362880.0;          // 1/9!
+    p = p * r2 - 1.0 / 5040.0;            // 1/7!
+    p = p * r2 + 1.0 / 120.0;             // 1/5!
+    p = p * r2 - 1.0 / 6.0;               // 1/3!
+    return r + r * r2 * p;
+}
+double CosPoly(double r)
+{
+    const double r2 = r * r;
+    double p = -1.0 / 6402373705728000.0; // 1/18!
+    p = p * r2 + 1.0 / 20922789888000.0;  // 1/16!
+    p = p * r2 - 1.0 / 87178291200.0;     // 1/14!
+    p = p * r2 + 1.0 / 479001600.0;       // 1/12!
+    p = p * r2 - 1.0 / 3628800.0;         // 1/10!
+    p = p * r2 + 1.0 / 40320.0;           // 1/8!
+    p = p * r2 - 1.0 / 720.0;             // 1/6!
+    p = p * r2 + 1.0 / 24.0;              // 1/4!
+    return 1.0 - 0.5 * r2 + r2 * r2 * p;
+}
+// x = r + q * pi / 2 with r in about [-pi/4, pi/4]; q in 0..3.
+double ReduceQuadrant(double x, int *q)
+{
+    const double k = std::floor(x / kHalfPi + 0.5);
+    const double r = (x - k * kHalfPi1) - k * kHalfPi2;
+    const double m = k - 4.0 * std::floor(k / 4.0); // 0, 1, 2 or 3
+    *q = int(m);
+    return r;
+}
+double DetSin(double x)
+{
+    int q = 0;
+    const double r = ReduceQuadrant(x, &q);
+    switch (q) {
+    case 0: return SinPoly(r);
+    case 1: return CosPoly(r);
+    case 2: return -SinPoly(r);
+    default: return -CosPoly(r);
+    }
+}
+double DetCos(double x)
+{
+    int q = 0;
+    const double r = ReduceQuadrant(x, &q);
+    switch (q) {
+    case 0: return CosPoly(r);
+    case 1: return -SinPoly(r);
+    case 2: return -CosPoly(r);
+    default: return SinPoly(r);
+    }
+}
+// atan of t in [0, 1]: t above tan(pi/8) moves to (t - 1) / (t + 1) about
+// pi/4, then one half-angle step, atan(u) = 2 atan(u / (1 + sqrt(1 + u^2)))
+// (sqrt is correctly rounded), leaves |v| <= 0.2 for a series to v^25.
+double AtanUnit(double t)
+{
+    double base = 0;
+    if (t > 0.41421356237309503) {
+        base = kPi / 4;
+        t = (t - 1.0) / (t + 1.0);
+    }
+    const double v = t / (1.0 + std::sqrt(1.0 + t * t));
+    const double v2 = v * v;
+    double p = 1.0 / 25.0;
+    for (int n = 23; n >= 1; n -= 2)
+        p = (n % 4 == 1 ? 1.0 / n : -1.0 / n) + v2 * p;
+    return base + 2.0 * v * p;
+}
+double DetAtan2(double y, double x)
+{
+    if (y != y || x != x)
+        return y + x; // NaN
+    const double ay = y < 0 ? -y : y;
+    const double ax = x < 0 ? -x : x;
+    if (ay == 0 && ax == 0)
+        return 0; // atan2(+-0, +-0) is taken as 0 here, signs ignored
+    double a;
+    if (ay <= ax) {
+        a = ax == ay ? kPi / 4 : AtanUnit(ay / ax); // inf / inf
+        if (ax == INFINITY && ay != INFINITY) a = 0;
+    } else {
+        a = kHalfPi - (ay == INFINITY && ax != INFINITY ? 0 : AtanUnit(ax / ay));
+    }
+    if (x < 0) a = kPi - a;
+    return y < 0 ? -a : a;
+}
+void Sin(const OpContext &, const Value *in, Value *out) { out[0] = F(float(DetSin(double(in[0].f[0])))); }
+void Cos(const OpContext &, const Value *in, Value *out) { out[0] = F(float(DetCos(double(in[0].f[0])))); }
+void Atan2(const OpContext &, const Value *in, Value *out) { out[0] = F(float(DetAtan2(double(in[0].f[0]), double(in[1].f[0])))); }
+// a moved into [min, max) by whole periods of (max - min); a when the
+// range is empty or not finite.
+void Wrap(const OpContext &, const Value *in, Value *out)
+{
+    const double a = in[0].f[0], lo = in[1].f[0], hi = in[2].f[0];
+    const double span = hi - lo;
+    if (!(span > 0) || span == INFINITY || a - a != 0) {
+        out[0] = F(in[0].f[0]);
+        return;
+    }
+    double w = a - std::floor((a - lo) / span) * span;
+    float r = float(w);
+    // Rounding to float can land on max itself; that is min's turn.
+    if (r >= in[2].f[0]) r = in[1].f[0];
+    if (r < in[1].f[0]) r = in[1].f[0];
+    out[0] = F(r);
+}
+
+// --- rotation ---
+// The orientation an angular velocity turns something to: input a is the
+// velocity in radians per second about the parent's x, y and z axes, and
+// each tick turns the orientation by a * dt about those fixed axes. The
+// orientation lives in the state as a unit quaternion (x, y, z, w; all
+// zero at reset reads as no rotation). The output is that orientation as
+// rigExec control Euler degrees (rx, ry, rz) in the controls' default XYZ
+// order, so R = Rz(rz) Ry(ry) Rx(rx) for column vectors. Near ry = +-90
+// the split is ambiguous, and rz is taken as 0. Uses the same + - * /,
+// floor and sqrt arithmetic as math.sin, so it stays deterministic.
+void RotationIntegrate(const OpContext &ctx, const Value *in, Value *out)
+{
+    double qx = BitsFloat(ctx.state[0]), qy = BitsFloat(ctx.state[1]);
+    double qz = BitsFloat(ctx.state[2]), qw = BitsFloat(ctx.state[3]);
+    if (qx == 0 && qy == 0 && qz == 0 && qw == 0)
+        qw = 1;
+    const double dt = ctx.dt;
+    const double wx = double(in[0].f[0]) * dt, wy = double(in[0].f[1]) * dt;
+    const double wz = double(in[0].f[2]) * dt;
+    const double angle = std::sqrt(wx * wx + wy * wy + wz * wz);
+    if (angle > 0 && angle - angle == 0) {
+        // dq = (axis sin(angle / 2), cos(angle / 2)); q = dq q turns the
+        // current orientation about the parent's axes.
+        const double s = DetSin(angle * 0.5) / angle;
+        const double dx = wx * s, dy = wy * s, dz = wz * s;
+        const double dw = DetCos(angle * 0.5);
+        const double nx = dw * qx + dx * qw + dy * qz - dz * qy;
+        const double ny = dw * qy - dx * qz + dy * qw + dz * qx;
+        const double nz = dw * qz + dx * qy - dy * qx + dz * qw;
+        const double nw = dw * qw - dx * qx - dy * qy - dz * qz;
+        qx = nx; qy = ny; qz = nz; qw = nw;
+    }
+    const double len = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+    if (len > 0) {
+        qx /= len; qy /= len; qz /= len; qw /= len;
+    } else {
+        qx = qy = qz = 0; qw = 1;
+    }
+    ctx.state[0] = FloatBits(float(qx));
+    ctx.state[1] = FloatBits(float(qy));
+    ctx.state[2] = FloatBits(float(qz));
+    ctx.state[3] = FloatBits(float(qw));
+
+    // The rotation matrix entries the split needs.
+    const double r00 = 1 - 2 * (qy * qy + qz * qz);
+    const double r10 = 2 * (qx * qy + qw * qz);
+    const double r20 = 2 * (qx * qz - qw * qy);
+    const double r21 = 2 * (qy * qz + qw * qx);
+    const double r22 = 1 - 2 * (qx * qx + qy * qy);
+    const double r11 = 1 - 2 * (qx * qx + qz * qz);
+    const double r12 = 2 * (qy * qz - qw * qx);
+    double sb = -r20;
+    if (sb > 1) sb = 1;
+    if (sb < -1) sb = -1;
+    const double cb = std::sqrt(1 - sb * sb);
+    const double ry = DetAtan2(sb, cb);
+    double rx, rz;
+    if (cb < 1e-6) {
+        // Gimbal lock: only rx -+ rz is defined; put it all in rx.
+        rx = DetAtan2(-r12, r11);
+        rz = 0;
+    } else {
+        rx = DetAtan2(r21, r22);
+        rz = DetAtan2(r10, r00);
+    }
+    const double deg = 180.0 / kPi;
+    out[0] = Value::Float3(float(rx * deg), float(ry * deg), float(rz * deg));
+}
+
 // --- vectors ---
 // sqrt is correctly rounded under IEEE 754, so these stay bit-exact.
 void Length2(const OpContext &, const Value *in, Value *out) { out[0] = F(std::sqrt(in[0].f[0] * in[0].f[0] + in[0].f[1] * in[0].f[1])); }
@@ -334,6 +532,26 @@ AddBuiltins(Registry &r)
         OpInfo c = Make(confident.c_str(), {m.t, f}, {b}, Confident<VT::Bool>);
         c.inputNames[0] = "value"; c.inputNames[1] = "min";
         r.Add(c);
+    }
+    // Added after the first 47: appended, so the ops before keep their
+    // registration order.
+    r.Add(Make("math.sin", {f}, {f}, Sin));
+    r.Add(Make("math.cos", {f}, {f}, Cos));
+    {
+        OpInfo o = Make("math.atan2", {f, f}, {f}, Atan2);
+        o.inputNames[0] = "y"; o.inputNames[1] = "x";
+        r.Add(o);
+    }
+    {
+        OpInfo o = Make("math.wrap", {f, f, f}, {f}, Wrap);
+        o.inputNames[1] = "min"; o.inputNames[2] = "max";
+        o.inputDefaults[2] = F(1);
+        r.Add(o);
+    }
+    {
+        OpInfo o = Make("rotation.integrate", {f3}, {f3}, RotationIntegrate, 4);
+        o.inputNames[0] = "angularVelocity";
+        r.Add(o);
     }
 }
 

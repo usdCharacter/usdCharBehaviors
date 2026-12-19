@@ -6,6 +6,7 @@
 
 #include "brainOps/ops.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -271,6 +272,85 @@ MathSelect()
     CHECK(n.Out({}) == F(0));
 }
 
+// --- trigonometry ---
+// The oracle is the C library in double, rounded once to float: the
+// kernels must agree with it to the last bit on these arguments (they
+// are correctly rounded there), and their own exact values are literals.
+
+void
+MathSin()
+{
+    Node n("math.sin");
+    CHECK(Bits(n.Out({F(0)}).f[0]) == Bits(0.0f));
+    CHECK(n.Out({}) == F(0));
+    CHECK(n.Out({F(1.5707963705062866f)}) == F(1));
+    for (int i = -4000; i <= 4000; ++i) {
+        const float x = float(i) * 0.0123f;
+        CHECK(n.Out({F(x)}) == F(float(std::sin(double(x)))));
+    }
+    CHECK(std::isnan(n.Out({F(kNaN)}).f[0]));
+    // Odd: sin(-x) is -sin(x) to the bit.
+    CHECK(n.Out({F(-2.5f)}) == F(-n.Out({F(2.5f)}).f[0]));
+}
+
+void
+MathCos()
+{
+    Node n("math.cos");
+    CHECK(n.Out({F(0)}) == F(1));
+    CHECK(n.Out({}) == F(1));
+    for (int i = -4000; i <= 4000; ++i) {
+        const float x = float(i) * 0.0123f;
+        CHECK(n.Out({F(x)}) == F(float(std::cos(double(x)))));
+    }
+    CHECK(n.Out({F(-2.5f)}) == n.Out({F(2.5f)}));
+}
+
+void
+MathAtan2()
+{
+    Node n("math.atan2");
+    const float pi = 3.14159265358979f, halfPi = 1.57079632679490f;
+    CHECK(n.Out({F(0), F(1)}) == F(0));
+    CHECK(n.Out({F(1), F(0)}) == F(halfPi));
+    CHECK(n.Out({F(-1), F(0)}) == F(-halfPi));
+    CHECK(n.Out({F(0), F(-1)}) == F(pi));
+    CHECK(n.Out({F(1), F(1)}) == F(pi / 4));
+    CHECK(n.Out({F(0), F(0)}) == F(0)); // and the default inputs
+    CHECK(n.Out({}) == F(0));
+    CHECK(n.Out({F(kInf), F(1)}) == F(halfPi));
+    CHECK(n.Out({F(1), F(kInf)}) == F(0));
+    for (int i = 0; i < 4000; ++i) {
+        const float y = float(std::sin(i * 0.37)) * float(i % 7 + 1);
+        const float x = float(std::cos(i * 0.53)) * float(i % 5 + 1);
+        CHECK(n.Out({F(y), F(x)}) ==
+              F(float(std::atan2(double(y), double(x)))));
+    }
+    CHECK(std::isnan(n.Out({F(kNaN), F(1)}).f[0]));
+}
+
+void
+MathWrap()
+{
+    Node n("math.wrap");
+    CHECK(n.Out({F(370), F(-180), F(180)}) == F(10));
+    CHECK(n.Out({F(-190), F(-180), F(180)}) == F(170));
+    CHECK(n.Out({F(180), F(-180), F(180)}) == F(-180)); // max is min's
+    CHECK(n.Out({F(-180), F(-180), F(180)}) == F(-180));
+    CHECK(n.Out({F(2.25f)}) == F(0.25f)); // defaults [0, 1)
+    CHECK(n.Out({F(-0.25f)}) == F(0.75f));
+    CHECK(n.Out({F(0.5f), F(0), F(1)}) == F(0.5f));
+    // An empty or reversed range leaves a as it is.
+    CHECK(n.Out({F(7), F(1), F(1)}) == F(7));
+    CHECK(n.Out({F(7), F(2), F(1)}) == F(7));
+    CHECK(n.Out({F(kInf), F(0), F(1)}) == F(kInf));
+    // The result is always in [min, max).
+    for (int i = -3000; i <= 3000; ++i) {
+        const float r = n.Out({F(float(i) * 0.731f), F(-3.25f), F(4.5f)}).f[0];
+        CHECK(r >= -3.25f && r < 4.5f);
+    }
+}
+
 // --- vectors ---
 
 void
@@ -513,6 +593,101 @@ DelayFloat()
     CHECK(n.Emit().type == ValueType::Float);
 }
 
+// --- rotation ---
+
+using Mat3 = std::array<std::array<double, 3>, 3>;
+
+Mat3
+MatMul(const Mat3 &a, const Mat3 &b)
+{
+    Mat3 m{};
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            for (int k = 0; k < 3; ++k)
+                m[i][j] += a[i][k] * b[k][j];
+    return m;
+}
+
+/// Rodrigues: a turn of |w| radians about w, for column vectors.
+Mat3
+AxisAngle(double wx, double wy, double wz)
+{
+    const double t = std::sqrt(wx * wx + wy * wy + wz * wz);
+    Mat3 m{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    if (t == 0)
+        return m;
+    const double x = wx / t, y = wy / t, z = wz / t;
+    const double c = std::cos(t), s = std::sin(t), v = 1 - c;
+    m = {{{c + x * x * v, x * y * v - z * s, x * z * v + y * s},
+          {y * x * v + z * s, c + y * y * v, y * z * v - x * s},
+          {z * x * v - y * s, z * y * v + x * s, c + z * z * v}}};
+    return m;
+}
+
+/// rigExec's XYZ control Euler: Rz(rz) Ry(ry) Rx(rx), degrees.
+Mat3
+FromEuler(const Value &e)
+{
+    const double d = 3.14159265358979323846 / 180.0;
+    return MatMul(AxisAngle(0, 0, e.f[2] * d),
+                  MatMul(AxisAngle(0, e.f[1] * d, 0), AxisAngle(e.f[0] * d, 0, 0)));
+}
+
+bool
+Near(const Mat3 &a, const Mat3 &b, double tol)
+{
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            if (!(std::fabs(a[i][j] - b[i][j]) <= tol))
+                return false;
+    return true;
+}
+
+bool
+NearEuler(const Value &e, float rx, float ry, float rz)
+{
+    return e.type == kF3 && std::fabs(e.f[0] - rx) < 1e-3f &&
+           std::fabs(e.f[1] - ry) < 1e-3f && std::fabs(e.f[2] - rz) < 1e-3f;
+}
+
+void
+RotationIntegrate()
+{
+    const float pi = 3.14159265f;
+    // From reset, standing still: no rotation, and the state reads so.
+    Node n("rotation.integrate");
+    CHECK(NearEuler(n.Out({Value::Float3(0, 0, 0)}), 0, 0, 0));
+    // dt is 0.25: two ticks at pi rad/s turn a quarter.
+    n.Out({Value::Float3(pi, 0, 0)});
+    CHECK(NearEuler(n.Out({Value::Float3(pi, 0, 0)}), 90, 0, 0));
+    // Then a quarter about the parent's z, applied after: Rz(90) Rx(90).
+    n.Out({Value::Float3(0, 0, pi)});
+    CHECK(NearEuler(n.Out({Value::Float3(0, 0, pi)}), 90, 0, 90));
+    // A quarter about x, then about y: Ry(90) Rx(90), gimbal lock, all in rx.
+    Node g("rotation.integrate");
+    for (int k = 0; k < 2; ++k)
+        g.Out({Value::Float3(pi, 0, 0)});
+    g.Out({Value::Float3(0, pi, 0)});
+    CHECK(NearEuler(g.Out({Value::Float3(0, pi, 0)}), 90, 90, 0));
+    // A wandering velocity, as a rolling ball turns: the Euler out must
+    // compose back to the product of every tick's turn.
+    Node w("rotation.integrate");
+    Mat3 want{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+    bool all = true;
+    for (int k = 0; k < 200; ++k) {
+        const double a = 0.05 * k;
+        const float vx = float(3 * std::cos(a)), vz = float(3 * std::sin(1.7 * a));
+        const Value e = w.Out({Value::Float3(vz, 0.5f, -vx)});
+        want = MatMul(AxisAngle(double(vz) * 0.25, 0.5 * 0.25, double(-vx) * 0.25), want);
+        all = all && e.type == kF3 && Near(FromEuler(e), want, 2e-4);
+    }
+    CHECK(all);
+    // A non-finite velocity leaves the orientation as it was.
+    const Value before = w.Out({Value::Float3(0, 0, 0)});
+    const Value after = w.Out({Value::Float3(kNaN, 0, 0)});
+    CHECK(NearEuler(after, before.f[0], before.f[1], before.f[2]));
+}
+
 // --- random ---
 
 /// 24-bit draws of the generator for a few (seed, tick, node, stream),
@@ -738,6 +913,11 @@ Table()
         {"confident.float", {{{kF, kF}, {kB}, 0, false}, ConfidentFloat}},
         {"confident.float2", {{{kF2, kF}, {kB}, 0, false}, ConfidentFloat2}},
         {"confident.float3", {{{kF3, kF}, {kB}, 0, false}, ConfidentFloat3}},
+        {"math.sin", {{{kF}, {kF}, 0, false}, MathSin}},
+        {"math.cos", {{{kF}, {kF}, 0, false}, MathCos}},
+        {"math.atan2", {{{kF, kF}, {kF}, 0, false}, MathAtan2}},
+        {"math.wrap", {{{kF, kF, kF}, {kF}, 0, false}, MathWrap}},
+        {"rotation.integrate", {{{kF3}, {kF3}, 4, false}, RotationIntegrate}},
     };
     return table;
 }

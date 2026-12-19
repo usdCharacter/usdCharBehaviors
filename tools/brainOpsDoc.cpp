@@ -76,6 +76,20 @@ const Note kNotes[] = {
     {"confident.float", nullptr},
     {"confident.float2", nullptr},
     {"confident.float3", nullptr},
+    {"math.sin", "sine of `a` radians; deterministic: computed in double with "
+                 "+ - * / and floor only, rounded once to float"},
+    {"math.cos", "cosine of `a` radians; deterministic, as `math.sin`"},
+    {"math.atan2", "angle of (`x`, `y`) in radians, in [-pi, pi]; 0 for "
+                   "(0, 0); deterministic, as `math.sin`"},
+    {"math.wrap", "`a` moved by whole periods of `max - min` into [`min`, "
+                  "`max`), e.g. an angle into [-180, 180) or a phase into "
+                  "[0, 1); `a` unchanged when `max <= min`"},
+    {"rotation.integrate",
+     "the orientation that `angularVelocity` (radians per second about the "
+     "parent's x, y, z) turns to, tick by tick from no rotation, as rigExec "
+     "XYZ Euler degrees (rx, ry, rz), R = Rz Ry Rx; rz is 0 at ry = +-90. "
+     "Kept as a quaternion, so a ball rolls in any direction without its "
+     "angles fighting; deterministic, as `math.sin`"},
 };
 
 const char *const kFreshNote =
