@@ -356,7 +356,8 @@ SceneBrain::_Tick(const std::vector<brain::InputEvent> *replay)
     for (size_t i = before; i < _releases.size(); ++i)
         _releases[i].tick = _brain->GetTick();
     _AfterTick();
-    _Evaluate(true);
+    if (_options.evaluateRig)
+        _Evaluate(true);
     _CommitReleases(before);
 }
 
@@ -386,6 +387,28 @@ const rigExec::RigExecRigPose &
 SceneBrain::GetPose() const
 {
     return *_pose;
+}
+
+std::vector<SdfPath>
+SceneBrain::GetPublishedTapSources() const
+{
+    return _taps ? _taps->GetMovedPropertySources() : std::vector<SdfPath>();
+}
+
+size_t
+SceneBrain::GetUnpublishedTapCount() const
+{
+    if (!_taps)
+        return 0;
+    return _taps->GetTapCount() -
+           _taps->GetRouteCount(LiveTapRoute::MovedProperty);
+}
+
+void
+SceneBrain::StagePublishedTaps(const std::map<SdfPath, VtValue> &values)
+{
+    if (_taps)
+        _taps->CollectMoved(values);
 }
 
 const brain::RigHost &

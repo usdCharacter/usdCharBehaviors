@@ -19,6 +19,7 @@
 #include <pxr/base/vt/array.h>
 #include <pxr/base/vt/types.h>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -422,18 +423,57 @@ LiveTapReader::Collect(const rigExec::RigExecRigPose &pose)
                     break;
                 tap.cached = size_t(it - pose.movedProperties.begin());
             }
-            const VtValue &v = it->second;
-            if (v.IsHolding<float>())
-                _staged.emplace_back(tap.index,
-                                     brain::Value::Float(v.UncheckedGet<float>()));
-            else if (v.IsHolding<double>())
-                _staged.emplace_back(
-                    tap.index, brain::Value::Float(float(v.UncheckedGet<double>())));
+            _StageMoved(tap, it->second);
             break;
         }
         case LiveTapRoute::None:
             break;
         }
+    }
+}
+
+void
+LiveTapReader::_StageMoved(const Tap &tap, const VtValue &v)
+{
+    if (v.IsHolding<float>())
+        _staged.emplace_back(tap.index,
+                             brain::Value::Float(v.UncheckedGet<float>()));
+    else if (v.IsHolding<double>())
+        _staged.emplace_back(
+            tap.index, brain::Value::Float(float(v.UncheckedGet<double>())));
+}
+
+size_t
+LiveTapReader::GetRouteCount(LiveTapRoute route) const
+{
+    size_t count = 0;
+    for (const Tap &tap : _taps)
+        count += tap.route == route ? 1 : 0;
+    return count;
+}
+
+std::vector<SdfPath>
+LiveTapReader::GetMovedPropertySources() const
+{
+    std::vector<SdfPath> sources;
+    for (const Tap &tap : _taps)
+        if (tap.route == LiveTapRoute::MovedProperty &&
+            std::find(sources.begin(), sources.end(), tap.source) ==
+                sources.end())
+            sources.push_back(tap.source);
+    return sources;
+}
+
+void
+LiveTapReader::CollectMoved(const std::map<SdfPath, VtValue> &values)
+{
+    _staged.clear();
+    for (const Tap &tap : _taps) {
+        if (tap.route != LiveTapRoute::MovedProperty)
+            continue;
+        const auto found = values.find(tap.source);
+        if (found != values.end())
+            _StageMoved(tap, found->second);
     }
 }
 

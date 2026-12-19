@@ -1,0 +1,32 @@
+{
+    "Plugins": [
+        {
+            "Info": {
+                "Types": {
+                    "BrainImagingAdapter": {
+                        "bases": [
+                            "UsdImagingAPISchemaAdapter"
+                        ],
+                        "displayName": "usdBrain BrainRoot time trigger and stage key",
+                        "apiSchemaName": ""
+                    },
+                    "BrainImagingInputSceneIndexPlugin": {
+                        "bases": [
+                            "HdSceneIndexPlugin"
+                        ],
+                        "displayName": "usdBrain brain inputs (upstream of rigExec)",
+                        "priority": 0,
+                        "rigExecUpstream": {
+                            "order": 100
+                        }
+                    }
+                }
+            },
+            "LibraryPath": "@BRAIN_IMAGING_LIBRARY_PATH@",
+            "Name": "brainImaging",
+            "ResourcePath": "resources",
+            "Root": "..",
+            "Type": "library"
+        }
+    ]
+}
