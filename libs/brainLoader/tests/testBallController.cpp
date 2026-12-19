@@ -2,8 +2,9 @@
 // examples/ball/ball_controller.usda compiled against the ball's .rigexec,
 // then run in a loop that plays the engine's part. The stick drives capsule
 // locomotion; the game pushes the body's velocity back; the brain turns that
-// into the ball's orientation (Spin rx, ry, rz), and its Spin and Jump
-// tricks into the Squash and Move controls.
+// into the ball's orientation (Spin rx, ry, rz), its Spin and Jump
+// tricks into the Squash and Move controls, and a wall stopping the body
+// into a short squash against the wall.
 #include "testSupport.h"
 
 #include "brainBinary/binary.h"
@@ -215,6 +216,7 @@ main(int argc, char **argv)
     // One engine frame: the stick, the body's velocity from the last capsule
     // move, a tick, the rig.
     float vx = 0, vz = 0;
+    bool wallAtX = false; // a collider stops the body moving +X
     auto frame = [&](float sx, float sz) {
         CHECK(brain->PushInput(move, player, Value::Float2(sx, sz)));
         CHECK(brain->PushInput(velocity, body, Value::Float2(vx, vz)));
@@ -226,6 +228,8 @@ main(int argc, char **argv)
         } else {
             vx = vz = 0; // inactive locomotion forgets its velocity
         }
+        if (wallAtX)
+            vx = std::min(vx, 0.0f); // the engine's slide stops at the wall
         CHECK(rig->Execute(&error));
     };
 
@@ -320,6 +324,46 @@ main(int argc, char **argv)
     for (int i = 0; i < 30; ++i)
         frame(0, 0);
     CHECK_EQ(brain->GetActiveState(0), idle);
+    CHECK_EQ(host.GetFailureCount(), 0u);
+    // Speeding up, braking, spinning and hopping never read as a bump.
+    CHECK_EQ(game.events["Bumped"], 0);
+
+    // A wall: roll +X at full speed, then a collider stops the body. The
+    // brain sees the velocity it lost, fires Bumped and squashes the ball
+    // against the wall for 0.3 s: narrower along X, wider along Z, a
+    // little taller, and slid toward the wall by as much as it flattened.
+    const uint32_t squashZ = HostInput(*rig, "Move/Squash", "sz");
+    const uint32_t pressX = HostInput(*rig, "Move", "tx");
+    const uint32_t pressZ = HostInput(*rig, "Move", "tz");
+    for (int i = 0; i < 60; ++i)
+        frame(1, 0);
+    CHECK(vx > 5.9f);
+    CHECK(std::fabs(Written(*brain, squashX) - 1.0f) < 1e-4f);
+    wallAtX = true;
+    float flattest = 1, widest = 1, tallest = 1, pressed = 0;
+    bool keptContact = true;
+    for (int i = 0; i < 30; ++i) {
+        frame(1, 0); // the stick still pushes into the wall
+        const float sxNow = Written(*brain, squashX);
+        flattest = std::min(flattest, sxNow);
+        widest = std::max(widest, Written(*brain, squashZ));
+        tallest = std::max(tallest, Written(*brain, squashY));
+        const float press = Written(*brain, pressX);
+        pressed = std::max(pressed, press);
+        // The wall side of the ball, press + radius * sx, stays at 1.
+        keptContact = keptContact && std::fabs(press + sxNow - 1.0f) < 1e-3f;
+        CHECK(std::fabs(Written(*brain, pressZ)) < 1e-4f);
+    }
+    CHECK_EQ(game.events["Bumped"], 1);
+    // 6 m/s at 4% per m/s caps at 22%.
+    CHECK(flattest < 0.80f && flattest >= 0.78f - 1e-3f);
+    CHECK(widest > 1.10f && widest <= 1.111f);
+    CHECK(tallest > 1.10f && tallest <= 1.111f);
+    CHECK(pressed > 0.2f && pressed <= 0.221f);
+    CHECK(keptContact);
+    // Half a second later the bump is over and the ball is round again.
+    CHECK(std::fabs(Written(*brain, squashX) - 1.0f) < 1e-4f);
+    CHECK(std::fabs(Written(*brain, pressX)) < 1e-4f);
     CHECK_EQ(host.GetFailureCount(), 0u);
 
     return loaderTest::Finish(name);

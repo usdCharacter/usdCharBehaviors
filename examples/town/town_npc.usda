@@ -47,7 +47,7 @@
       sway, lean and twist (M_Body), the chest's counter-twist (M_Chest)
       and a gentle arm swing (L/R_UpArm rz, L/R_LoArm rz), from one phase.
       The hands hang relaxed: each finger joint is curled a little (rz),
-      more toward the pinky, the thumb only a touch. The stride
+      more toward the pinky, and the thumb tucked in (negative rz). The stride
       grows with speed, 0.25 cm per cm/s up to the clip's 22 cm, and the
       cadence is the clip's 1 Hz up to 0.0114 Hz per cm/s above it, so
       the feet keep pace with the ground. Standing still, every amplitude
@@ -455,37 +455,39 @@ def Xform "Biped"
             float slot:armDownR = 38
             float slot:twistL = 40
             float slot:twistR = 40
-            # A relaxed hand: each finger joint's curl, degrees.
-            float slot:curlLIndexBase = 12
-            float slot:curlLIndexMid = 18
-            float slot:curlLIndexTip = 10
-            float slot:curlLMiddleBase = 16
-            float slot:curlLMiddleMid = 22
-            float slot:curlLMiddleTip = 12
-            float slot:curlLRingBase = 20
-            float slot:curlLRingMid = 26
-            float slot:curlLRingTip = 14
-            float slot:curlLPinkyBase = 24
-            float slot:curlLPinkyMid = 30
-            float slot:curlLPinkyTip = 16
-            float slot:curlLThumbBase = 6
-            float slot:curlLThumbMid = 10
-            float slot:curlLThumbTip = 6
-            float slot:curlRIndexBase = 12
-            float slot:curlRIndexMid = 18
-            float slot:curlRIndexTip = 10
-            float slot:curlRMiddleBase = 16
-            float slot:curlRMiddleMid = 22
-            float slot:curlRMiddleTip = 12
-            float slot:curlRRingBase = 20
-            float slot:curlRRingMid = 26
-            float slot:curlRRingTip = 14
-            float slot:curlRPinkyBase = 24
-            float slot:curlRPinkyMid = 30
-            float slot:curlRPinkyTip = 16
-            float slot:curlRThumbBase = 6
-            float slot:curlRThumbMid = 10
-            float slot:curlRThumbTip = 6
+            # A relaxed hand: each finger joint's curl, degrees. Fingers curl
+            # more toward the pinky; the thumb's negative curl tucks it in
+            # against the index finger instead of letting it stick out.
+            float slot:curlLIndexBase = 18
+            float slot:curlLIndexMid = 30
+            float slot:curlLIndexTip = 15
+            float slot:curlLMiddleBase = 22
+            float slot:curlLMiddleMid = 34
+            float slot:curlLMiddleTip = 18
+            float slot:curlLRingBase = 26
+            float slot:curlLRingMid = 38
+            float slot:curlLRingTip = 20
+            float slot:curlLPinkyBase = 30
+            float slot:curlLPinkyMid = 40
+            float slot:curlLPinkyTip = 22
+            float slot:curlLThumbBase = -15
+            float slot:curlLThumbMid = -15
+            float slot:curlLThumbTip = -5
+            float slot:curlRIndexBase = 18
+            float slot:curlRIndexMid = 30
+            float slot:curlRIndexTip = 15
+            float slot:curlRMiddleBase = 22
+            float slot:curlRMiddleMid = 34
+            float slot:curlRMiddleTip = 18
+            float slot:curlRRingBase = 26
+            float slot:curlRRingMid = 38
+            float slot:curlRRingTip = 20
+            float slot:curlRPinkyBase = 30
+            float slot:curlRPinkyMid = 40
+            float slot:curlRPinkyTip = 22
+            float slot:curlRThumbBase = -15
+            float slot:curlRThumbMid = -15
+            float slot:curlRThumbTip = -5
             # Held poses of the gestures, degrees and cm.
             float slot:haulSpread = 12
             float slot:holdArm = -35

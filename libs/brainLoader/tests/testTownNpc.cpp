@@ -247,7 +247,7 @@ main(int argc, char **argv)
     // Relaxed hands: every finger joint holds its small curl.
     const uint32_t curl = rigInputOf("CurlLMiddleMid");
     CHECK(curl != kNone);
-    CHECK_EQ(written(curl), 22.0f);
+    CHECK_EQ(written(curl), 34.0f);
     // The arms turn in so the palms face the thighs.
     const uint32_t twist = rigInputOf("ArmTwistL");
     CHECK(twist != kNone);
