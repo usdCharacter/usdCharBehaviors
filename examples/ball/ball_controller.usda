@@ -46,7 +46,10 @@
       along that direction by sin(pi t), 4% per m/s of impact up to 22%,
       widens across it and grows a little taller, and Move.avars:tx, tz
       slide it toward the wall by the same amount, so its wall side stays
-      on the collider while it squashes.
+      on the collider while it squashes. Sliding along a wall, an engine's
+      collider can let go for a single frame; the speed then jumps by more
+      than the capsule can accelerate, and the drop that follows is not
+      counted as a hit. Nor is anything during a bump.
 
     The radius is 1 rig unit, as in usdRig's tutorial rig, so one metre per
     second of travel turns the ball one radian per second. The rolling turn
@@ -572,13 +575,106 @@ def Xform "BallAsset"
             float outputs:result
         }
 
-        # More than 1.5 m/s gone in one tick (60 Hz) is a hit.
-        def BrainLogicNode "Hit"
+        # More than 1.5 m/s gone in one tick (60 Hz) looks like a hit.
+        def BrainLogicNode "LostFast"
         {
-            uniform string brain:id = "ballController.node.hit"
+            uniform string brain:id = "ballController.node.lostFast"
             uniform token brain:op = "compare.greater"
             float inputs:a.connect = </BallAsset/Brain/LostSpeed.outputs:result>
             float inputs:b = 1.5
+            bool outputs:result
+        }
+
+        def BrainLogicNode "LastSpeed"
+        {
+            uniform string brain:id = "ballController.node.lastSpeed"
+            uniform token brain:op = "delay.float"
+            float inputs:a.connect = </BallAsset/Brain/Speed.outputs:result>
+            float outputs:result
+        }
+
+        def BrainLogicNode "Gained"
+        {
+            uniform string brain:id = "ballController.node.gained"
+            uniform token brain:op = "math.sub"
+            float inputs:a.connect = </BallAsset/Brain/Speed.outputs:result>
+            float inputs:b.connect = </BallAsset/Brain/LastSpeed.outputs:result>
+            float outputs:result
+        }
+
+        # The capsule cannot gain 1.5 m/s in a tick (maxAccel 12 is 0.2), so a jump
+        # is the collider letting go for a frame while the ball slides along
+        # it; the drop back on the next tick is that flicker ending, not a hit.
+        def BrainLogicNode "Jumped"
+        {
+            uniform string brain:id = "ballController.node.jumped"
+            uniform token brain:op = "compare.greater"
+            float inputs:a.connect = </BallAsset/Brain/Gained.outputs:result>
+            float inputs:b = 1.5
+            bool outputs:result
+        }
+
+        def BrainLogicNode "JumpedBefore"
+        {
+            uniform string brain:id = "ballController.node.jumpedBefore"
+            uniform token brain:op = "delay.bool"
+            bool inputs:a.connect = </BallAsset/Brain/Jumped.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "BumpingBefore"
+        {
+            uniform string brain:id = "ballController.node.bumpingBefore"
+            uniform token brain:op = "delay.bool"
+            bool inputs:a.connect = </BallAsset/Brain/Bumping.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Busy"
+        {
+            uniform string brain:id = "ballController.node.busy"
+            uniform token brain:op = "bool.or"
+            bool inputs:a.connect = </BallAsset/Brain/JumpedBefore.outputs:result>
+            bool inputs:b.connect = </BallAsset/Brain/BumpingBefore.outputs:result>
+            bool outputs:result
+        }
+
+        def BrainLogicNode "Clear"
+        {
+            uniform string brain:id = "ballController.node.clear"
+            uniform token brain:op = "bool.not"
+            bool inputs:a.connect = </BallAsset/Brain/Busy.outputs:result>
+            bool outputs:result
+        }
+
+        # The ball got slower: a flicker's jump up also changes the velocity
+        # by more than 1.5 m/s, but only a hit takes speed away.
+        def BrainLogicNode "Slowed"
+        {
+            uniform string brain:id = "ballController.node.slowed"
+            uniform token brain:op = "compare.less"
+            float inputs:a.connect = </BallAsset/Brain/Gained.outputs:result>
+            float inputs:b = 0
+            bool outputs:result
+        }
+
+        def BrainLogicNode "SlowedClear"
+        {
+            uniform string brain:id = "ballController.node.slowedClear"
+            uniform token brain:op = "bool.and"
+            bool inputs:a.connect = </BallAsset/Brain/Slowed.outputs:result>
+            bool inputs:b.connect = </BallAsset/Brain/Clear.outputs:result>
+            bool outputs:result
+        }
+
+        # A hit: velocity lost fast and the ball slower, not after a flicker,
+        # not during a bump.
+        def BrainLogicNode "Hit"
+        {
+            uniform string brain:id = "ballController.node.hit"
+            uniform token brain:op = "bool.and"
+            bool inputs:a.connect = </BallAsset/Brain/LostFast.outputs:result>
+            bool inputs:b.connect = </BallAsset/Brain/SlowedClear.outputs:result>
             bool outputs:result
         }
 

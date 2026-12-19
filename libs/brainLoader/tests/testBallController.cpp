@@ -364,6 +364,17 @@ main(int argc, char **argv)
     // Half a second later the bump is over and the ball is round again.
     CHECK(std::fabs(Written(*brain, squashX) - 1.0f) < 1e-4f);
     CHECK(std::fabs(Written(*brain, pressX)) < 1e-4f);
+    // Still pushing into the wall, the collider lets go for one frame (the
+    // body moves at the capsule's full speed) and catches it again: that
+    // flicker is not a second hit.
+    wallAtX = false;
+    frame(1, 0);
+    CHECK(vx > 5.0f);
+    wallAtX = true;
+    for (int i = 0; i < 20; ++i)
+        frame(1, 0);
+    CHECK_EQ(game.events["Bumped"], 1);
+    CHECK(std::fabs(Written(*brain, squashX) - 1.0f) < 1e-4f);
     CHECK_EQ(host.GetFailureCount(), 0u);
 
     return loaderTest::Finish(name);
