@@ -13,16 +13,6 @@
       "notice_in": "README.md",
       "files": [
         {
-          "path": "libs/brainRig/tests/fixtures/minimal.rigexec",
-          "origin": "tests/fixtures/minimal.rigexec",
-          "sha256": "23684d0c97ef1674d5da83c58f807ad03dd4183d6142900eefe70d62e384db78"
-        },
-        {
-          "path": "libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec",
-          "origin": "docs/examples/tutorial_rolling_ball.rigexec",
-          "sha256": "16aac40f0c2f7acc6736083059b1a9c830a00b7b7b5e73aae2ef517e6feec207"
-        },
-        {
           "path": "libs/brainScene/tests/fixtures/two_bone_ik.usda",
           "origin": "docs/examples/two_bone_ik.usda",
           "sha256": "74175c6d516705382659ce25e86c659fb099802ff25736fe743be85b9d5af7f9"
@@ -35,24 +25,46 @@
       ]
     },
     {
+      "id": "usdrig-main-fixtures",
+      "category": "third-party",
+      "spdx": "MIT",
+      "holder": "Nick Burkard",
+      "source": "https://github.com/usdCharacter/usdRig",
+      "source_commit": "037342f3262cbee55d0cc193f4bfd2cf427ff843",
+      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Copied from usdRig main plus PR #321 (037342f), .rigexec format 80",
+      "notice_in": "README.md",
+      "files": [
+        {
+          "path": "libs/brainRig/tests/fixtures/minimal.rigexec",
+          "origin": "tests/fixtures/minimal.rigexec",
+          "sha256": "60a0a4813456cadf0177637756db2378b78188d3b585c664853b79a5e8df9b27"
+        },
+        {
+          "path": "libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec",
+          "origin": "docs/examples/tutorial_rolling_ball.rigexec",
+          "sha256": "8a5abfaa3b72eb828aa5ab9200cdfd63925fe299b5999b17696fe24c918bd968"
+        }
+      ]
+    },
+    {
       "id": "usdrig-bakes",
       "category": "third-party",
       "spdx": "MIT",
       "holder": "Nick Burkard",
       "source": "https://github.com/usdCharacter/usdRig",
       "source_commit": "05aec37a8e440f105fa27cd7b344872a10189cf5",
-      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Baked from usdRig stages at 05aec37 (content equal to 590ed15) with OpenUSD v26.08 by RigExecBakeToBinary (default options, the stage's start time); two_bone_ik_taps.rigexec was baked with the local usdRig patch 0001-bake-authored-op-outputs (rigExec:bake:opOutputs), which is not upstream",
+      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Baked from usdRig stages at 05aec37 (content equal to 590ed15, the copies in libs/brainScene/tests/fixtures) with OpenUSD v26.08 by usdRig's rigExecBake at 037342f (usdRig main plus PR #321, .rigexec format 80; default options, the stage's start time); two_bone_ik_taps.rigexec authors rigExec:bake:opOutputs, which PR #321 adds to the bake. The patch file is the local change to usdRig at 05aec37 that PR #321 upstreams",
       "notice_in": "README.md",
       "files": [
         {
           "path": "examples/ik/two_bone_ik_taps.rigexec",
-          "origin": "bake of tests: two_bone_ik_taps.usda over docs/examples/two_bone_ik.usda, with patch 0001-bake-authored-op-outputs",
-          "sha256": "398bb6e2cfb608c0156457541d2c2c5ed79ee12a78f2c6230d0b9e7c0a3c01ac"
+          "origin": "bake of tests: two_bone_ik_taps.usda over docs/examples/two_bone_ik.usda, rigExec:bake:opOutputs published by usdRig PR #321",
+          "sha256": "54ae249d8991688d42497596450dfc815d0114a37f921674b4bbbc8648fc636b"
         },
         {
           "path": "examples/layers/anim_layers.rigexec",
           "origin": "bake of tests/fixtures/anim_layers.usda",
-          "sha256": "c49b6e8691959eb82629a7f498b941eba38abf8684533ecb7e591425892c4b62"
+          "sha256": "103f09194d567d8506f083da39cbbf227084c018d753191ffb452bb285e7454a"
         },
         {
           "path": "docs/usdrig-patches/0001-bake-authored-op-outputs.patch",
