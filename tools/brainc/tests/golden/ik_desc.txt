@@ -1,6 +1,6 @@
 brain /IkAsset/Brain
   tickRate 60 seed 0 entry 0
-  rig rigexecFormat 80 registryAbi 16 tableHash 0x71524f2ad258cf02 inputs 223 opOutputs 2
+  rig rigexecFormat 81 registryAbi 16 tableHash 0x71524f2ad258cf02 inputs 223 opOutputs 2
   manip releaseBlend 0.2 heldSlot - commit none layerInput -
   innerRate 0 rigJoints 3 upAxis Y metersPerUnit 0.01
 slot 0 Memory.slot:goal float3 initial float3(5.6089, 0, 0) merge none

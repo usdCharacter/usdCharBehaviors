@@ -30,19 +30,19 @@
       "spdx": "MIT",
       "holder": "Nick Burkard",
       "source": "https://github.com/usdCharacter/usdRig",
-      "source_commit": "4a55ff91d289715c3e50ea1f688e7fc254a6d198",
-      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Copied from usdRig main plus PR #321 (4a55ff9), .rigexec format 80",
+      "source_commit": "b1df492819e8a6227d22962929518fee2dc7c446",
+      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Copied from usdRig main plus PR #321 (b1df492), .rigexec format 81",
       "notice_in": "README.md",
       "files": [
         {
           "path": "libs/brainRig/tests/fixtures/minimal.rigexec",
           "origin": "tests/fixtures/minimal.rigexec",
-          "sha256": "60a0a4813456cadf0177637756db2378b78188d3b585c664853b79a5e8df9b27"
+          "sha256": "0d08df3e193f2657643c4ac970010eb8187e9345ca251ca44355244f15eb7735"
         },
         {
           "path": "libs/brainRig/tests/fixtures/tutorial_rolling_ball.rigexec",
           "origin": "docs/examples/tutorial_rolling_ball.rigexec",
-          "sha256": "8a5abfaa3b72eb828aa5ab9200cdfd63925fe299b5999b17696fe24c918bd968"
+          "sha256": "6279e638985c860d7a40126ec9fff46dcecb8c45ab3bfd6452828e4007d9e789"
         }
       ]
     },
@@ -53,18 +53,18 @@
       "holder": "Nick Burkard",
       "source": "https://github.com/usdCharacter/usdRig",
       "source_commit": "05aec37a8e440f105fa27cd7b344872a10189cf5",
-      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Baked from usdRig stages at 05aec37 (content equal to 590ed15, the copies in libs/brainScene/tests/fixtures) with OpenUSD v26.08 by usdRig's rigExecBake at 4a55ff9 (usdRig main plus PR #321, .rigexec format 80; default options, the stage's start time); two_bone_ik_taps.rigexec authors rigExec:bake:opOutputs, which PR #321 adds to the bake. The patch file is the local change to usdRig at 05aec37 that PR #321 upstreams",
+      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Baked from usdRig stages at 05aec37 (content equal to 590ed15, the copies in libs/brainScene/tests/fixtures) with OpenUSD v26.08 by usdRig's rigExecBake at b1df492 (usdRig main plus PR #321, .rigexec format 81; default options, the stage's start time); two_bone_ik_taps.rigexec authors rigExec:bake:opOutputs, which PR #321 adds to the bake. The patch file is the local change to usdRig at 05aec37 that PR #321 upstreams",
       "notice_in": "README.md",
       "files": [
         {
           "path": "examples/ik/two_bone_ik_taps.rigexec",
           "origin": "bake of tests: two_bone_ik_taps.usda over docs/examples/two_bone_ik.usda, rigExec:bake:opOutputs published by usdRig PR #321",
-          "sha256": "54ae249d8991688d42497596450dfc815d0114a37f921674b4bbbc8648fc636b"
+          "sha256": "641a2adb1763c982c286095b3bb9558fb402ae6f42cf4d148584c8140306b5ea"
         },
         {
           "path": "examples/layers/anim_layers.rigexec",
           "origin": "bake of tests/fixtures/anim_layers.usda",
-          "sha256": "103f09194d567d8506f083da39cbbf227084c018d753191ffb452bb285e7454a"
+          "sha256": "9ccfc6871aa89e1929bb553793024f9fb3f5a7bb5eb7d7db78442d2d65553c64"
         },
         {
           "path": "docs/usdrig-patches/0001-bake-authored-op-outputs.patch",

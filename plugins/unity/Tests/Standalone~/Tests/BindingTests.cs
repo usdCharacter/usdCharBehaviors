@@ -91,7 +91,7 @@ namespace UsdBrain.Tests
             Check.Equal(BrainProgram.LibraryApiVersion, BrainC.brain_api_version(), "managed api version");
             Check.Equal(BrainProgram.LibraryFormatVersion, BrainC.brain_format_version(), "managed format version");
             Check.Equal(RigProgram.LibraryApiVersion, BrainRigC.brain_rig_api_version(), "managed rig api version");
-            Check.Equal(80u, BrainRigC.brain_rig_rigexec_format(), "the SDK's .rigexec format");
+            Check.Equal(81u, BrainRigC.brain_rig_rigexec_format(), "the SDK's .rigexec format");
             Check.Equal(16u, BrainRigC.brain_rig_registry_abi(), "the SDK's registry ABI");
             Check.Equal(RigProgram.RigexecFormat, BrainRigC.brain_rig_rigexec_format(), "managed rigexec format");
             Check.Equal(RigProgram.RegistryAbi, BrainRigC.brain_rig_registry_abi(), "managed registry ABI");
@@ -227,9 +227,9 @@ namespace UsdBrain.Tests
             // Program lookups.
             Check.True(BrainC.brain_program_tick_rate(program) == 60, "brain_program_tick_rate");
             Check.True(BrainC.brain_program_rig_hash(program) == BrainRigC.brain_rig_table_hash(rig), "brain_program_rig_hash");
-            Check.Equal(80u, BrainC.brain_program_rigexec_format(program), "brain_program_rigexec_format");
+            Check.Equal(81u, BrainC.brain_program_rigexec_format(program), "brain_program_rigexec_format");
             Check.Equal(16u, BrainC.brain_program_registry_abi(program), "brain_program_registry_abi");
-            Check.Equal(1, BrainC.brain_program_check_rig(program, BrainRigC.brain_rig_table_hash(rig), 80, 16, out error), "brain_program_check_rig");
+            Check.Equal(1, BrainC.brain_program_check_rig(program, BrainRigC.brain_rig_table_hash(rig), 81, 16, out error), "brain_program_check_rig");
             Check.Equal(2u, BrainC.brain_program_channel_count(program), "brain_program_channel_count");
             Check.Equal(BrainC.None, BrainC.brain_program_find_channel(program, null), "brain_program_find_channel(NULL)");
             Check.Equal("Move", NativeText.FromUtf8(BrainC.brain_program_channel_label(program, 0)), "brain_program_channel_label");

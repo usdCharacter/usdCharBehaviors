@@ -29,13 +29,13 @@ permissions:
 env:
   # The usdRig ref brainRig is built against: a commit, tag or branch of
   # usdCharacter/usdRig. It is pinned to a commit so that a moving branch
-  # cannot change what CI builds: 4a55ff9 is usdRig main (8892e71) plus
+  # cannot change what CI builds: b1df492 is usdRig main (6184bb1) plus
   # usdRig PR #321, which publishes the op outputs a rig authors in its bake
   # (rigExec:bake:opOutputs). Move it to that PR's merge commit on main once
   # it lands.
   # docs/compat.md records the .rigexec format and op registry ABI of the
   # ref; update both together.
-  USDRIG_REF: 4a55ff91d289715c3e50ea1f688e7fc254a6d198
+  USDRIG_REF: b1df492819e8a6227d22962929518fee2dc7c446
   USDRIG_REPOSITORY: usdCharacter/usdRig
   # OpenUSD for the usd job (brainLoader and brainc), built core-only.
   OPENUSD_TAG: v26.08

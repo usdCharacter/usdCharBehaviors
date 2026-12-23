@@ -101,8 +101,8 @@ it), and the static C++ libraries.
 
 ## Built against
 
-usdRig commit `4a55ff9`, usdRig main with PR #321 (op outputs published
-in the bake) on top: rigExec 0.2.0, `.rigexec` format 80, op registry
+usdRig commit `b1df492`, usdRig main with PR #321 (op outputs published
+in the bake) on top: rigExec 0.2.0, `.rigexec` format 81, op registry
 ABI 16. OpenUSD 26.08 for `brainLoader` and `brainc`;
 `usd-core` 26.x for the schema tests. A compiled brain is pinned to the rig
 it was compiled against and refuses any other ([docs/compat.md](docs/compat.md));
