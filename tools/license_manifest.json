@@ -30,8 +30,8 @@
       "spdx": "MIT",
       "holder": "Nick Burkard",
       "source": "https://github.com/usdCharacter/usdRig",
-      "source_commit": "95be8d0d792127849f11d2c58a0a98681af9b4ca",
-      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Copied from usdRig main plus PR #321 (95be8d0), .rigexec format 81",
+      "source_commit": "0a8da5c66f2613a0b8570c23ca1ffecbe10b03cb",
+      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Copied from usdRig main plus PR #321 (0a8da5c), .rigexec format 81",
       "notice_in": "README.md",
       "files": [
         {
@@ -53,7 +53,7 @@
       "holder": "Nick Burkard",
       "source": "https://github.com/usdCharacter/usdRig",
       "source_commit": "05aec37a8e440f105fa27cd7b344872a10189cf5",
-      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Baked from usdRig stages at 05aec37 (content equal to 590ed15, the copies in libs/brainScene/tests/fixtures) with OpenUSD v26.08 by usdRig's rigExecBake at 95be8d0 (usdRig main plus PR #321, .rigexec format 81; default options, the stage's start time); two_bone_ik_taps.rigexec authors rigExec:bake:opOutputs, which PR #321 adds to the bake. The patch file is the local change to usdRig at 05aec37 that PR #321 upstreams",
+      "license_text": "usdRig LICENSE (MIT, 'Copyright (c) 2026 Nick Burkard'); the permission text is the one in this repository's LICENSE, and README.md carries the copyright line. Baked from usdRig stages at 05aec37 (content equal to 590ed15, the copies in libs/brainScene/tests/fixtures) with OpenUSD v26.08 by usdRig's rigExecBake at 0a8da5c (usdRig main plus PR #321, .rigexec format 81; default options, the stage's start time); two_bone_ik_taps.rigexec authors rigExec:bake:opOutputs, which PR #321 adds to the bake. The patch file is the local change to usdRig at 05aec37 that PR #321 upstreams",
       "notice_in": "README.md",
       "files": [
         {

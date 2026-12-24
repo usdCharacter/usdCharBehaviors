@@ -20,7 +20,7 @@ is a prototype ([STATUS.md](../STATUS.md)).
 | `.rigexec` format it pins brains to | **81** | rigExec's `RigExecFormatVersion` (`rigExecBinary/format.h`), compiled into brainRig | `CheckRigPin` refuses a brain pinned to another |
 | rigExec op registry ABI it pins brains to | **16** | rigExec's `kRigExecRegistryAbiVersion` (`rigExec/api/registry.h`), compiled into brainRig | `CheckRigPin` refuses a brain pinned to another |
 | rigExec package | **0.2.0** | `find_package(rigExec)` | CMake |
-| usdRig ref | commit `95be8d0`: usdRig main (`06e2c38`) plus PR #321, which publishes authored op outputs in the bake | `USDRIG_REF` in `.github/workflows/ci.yml` | CI builds that ref |
+| usdRig ref | commit `0a8da5c`: usdRig main (`d5f64f9`) plus PR #321, which publishes authored op outputs in the bake | `USDRIG_REF` in `.github/workflows/ci.yml` | CI builds that ref |
 
 The installed CMake package reports the same numbers:
 `usdBrain_FORMAT_VERSION`, `usdBrain_C_API_VERSION`,
@@ -52,7 +52,7 @@ The row usdBrain adds to usdRig's "Sidecar compatibility" table:
 
 | Repository | What it consumes | Pin today | `.rigexec` it reads | Plugin API |
 |---|---|---|---|---|
-| usdBrain | the installed USD-free rigExec SDK (`find_package(rigExec)`): `rigExec::rigExecRuntime` and `rigExec::rigExecBuiltins`, through `rigExec/api/hostInputs.h`, `rigExec/api/registry.h`, `rigExecRuntime/runtime.h`, `rigExecBinary/format.h`, `rigExecStdTypes/stdTypes.h` and `rigExecRigTypes/rigTypes.h`. `libs/brainRigOps` also links `rigExec::rigExecOpCore` (`rigExec/api/opPorts.h`, `payloadCodec.h`, `rigDesc.h`, `rigExecStdTypes/array.h`). Only those two libraries use rigExec; the rest of usdBrain builds without usdRig. | usdRig `95be8d0` (main plus PR #321), set as `USDRIG_REF` in its CI | 81, through `RigExecRuntimeReader`; it does not parse the file itself. A compiled brain is also pinned to the rig's host input and op output tables | op registry ABI 16, stamped into each compiled brain and checked at bind. `libs/brainRigOps` is an op library of four ops (name space `brain`) handed to the registry through `RigExecRegistryInit`; it is not an OpenUSD plugin and brings no binder ([rigexec-additions.md](rigexec-additions.md)) |
+| usdBrain | the installed USD-free rigExec SDK (`find_package(rigExec)`): `rigExec::rigExecRuntime` and `rigExec::rigExecBuiltins`, through `rigExec/api/hostInputs.h`, `rigExec/api/registry.h`, `rigExecRuntime/runtime.h`, `rigExecBinary/format.h`, `rigExecStdTypes/stdTypes.h` and `rigExecRigTypes/rigTypes.h`. `libs/brainRigOps` also links `rigExec::rigExecOpCore` (`rigExec/api/opPorts.h`, `payloadCodec.h`, `rigDesc.h`, `rigExecStdTypes/array.h`). Only those two libraries use rigExec; the rest of usdBrain builds without usdRig. | usdRig `0a8da5c` (main plus PR #321), set as `USDRIG_REF` in its CI | 81, through `RigExecRuntimeReader`; it does not parse the file itself. A compiled brain is also pinned to the rig's host input and op output tables | op registry ABI 16, stamped into each compiled brain and checked at bind. `libs/brainRigOps` is an op library of four ops (name space `brain`) handed to the registry through `RigExecRegistryInit`; it is not an OpenUSD plugin and brings no binder ([rigexec-additions.md](rigexec-additions.md)) |
 
 And for usdRig's bump checklist: after a `.rigexec` format or registry ABI
 bump, rebuild usdBrain against the new SDK, update the table above and
